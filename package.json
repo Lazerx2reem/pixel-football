@@ -1,0 +1,18 @@
+{
+  "name": "pixel-football",
+  "private": true,
+  "type": "module",
+  "description": "Floodlight Fives - a pixel-art 5v5 arcade football game in raw WebGL2. No runtime dependencies; devDependencies are for headless testing only.",
+  "scripts": {
+    "serve": "python3 -m http.server 8080",
+    "test": "node tools/playtest.mjs",
+    "sim": "node tools/sim_matches.mjs",
+    "test:engine": "node tools/engine_test.mjs",
+    "test:career": "node tools/career_test.mjs",
+    "test:career-ui": "node tools/playtest_career.mjs",
+    "calibrate": "node tools/career_calibrate.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

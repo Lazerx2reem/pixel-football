@@ -1,0 +1,5 @@
+node_modules/
+assets/raw/
+.playtest/
+.DS_Store
+__pycache__/

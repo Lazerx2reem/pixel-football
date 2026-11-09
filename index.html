@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floodlight Fives</title>
+<meta name="description" content="Five-a-side pixel football under the floodlights. WebGL2, no dependencies.">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #game {
+    display: block; width: 100vw; height: 100vh; background: #000; outline: none;
+    image-rendering: pixelated; image-rendering: crisp-edges; touch-action: none;
+  }
+  #msg {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 2rem; box-sizing: border-box; text-align: center;
+    color: #e8e4d0; background: #0b0d16; font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  }
+  #msg[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="msg" role="alert" hidden></div>
+<noscript><div id="msg">Floodlight Fives needs JavaScript and WebGL2.</div></noscript>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
