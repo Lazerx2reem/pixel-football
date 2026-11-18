@@ -1,0 +1,556 @@
+// Team AI. Fills the same per-player `cmd` struct a human fills, so the AI kicks,
+// charges, tackles and dives through exactly the same code paths as a player.
+//
+// Fairness: the AI never reads the true ball after a strike. It reads team.perc,
+// a perceived ball that keeps dead-reckoning the last motion it saw for
+// `skill.reaction` seconds after every opposition touch, and it predicts with the
+// same friction model a human eyeballs. No look-ahead into the simulation.
+//
+// Nothing here allocates: scratch values live in module-level variables.
+
+import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION } from '../config.js';
+import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
+
+// ---- scratch ----------------------------------------------------------------
+// Scratch values live in one Float64Array. The engine boxes a fractional number on the
+// heap whenever it is stored to a module-level `let`, passed as an argument to a call it
+// did not inline, or returned from one - which would put garbage in the tick loop. So the
+// helpers that run every tick take their fractional inputs, and leave their results, here.
+const S = new Float64Array(24);
+const IX = 0, IY = 1;            // predicted ball position / intercept point
+const SEGT = 2;                  // param of closest point from segDist()
+const HX = 3, HY = 4;            // home position
+const BX = 5, BY = 6, BDX = 7, BDY = 8, BSP = 9, BSTOP = 10;   // prepared ball
+const PSCORE = 11;               // score of the pass left in _pass
+const TX = 12, TY = 13;          // in: moveTo() target
+const BXN = 14, BYN = 15;        // in: perceived ball, normalised to our half / pitch height
+const PHASE = 16, HPH = 17;      // team phase push; in: push used by home()
+const MAXSP = 18, IT = 19;       // in: interceptTime() runner speed; out: its time
+const BT = 20;                   // in: ballAt() time
+const EX = 21, EY = 22;          // in: segment end for segDist(), query point for nearestOpp()
+const OUT = 23;                  // out: segDist() / nearestOpp() distance
+let _pass = null;
+
+const DR_N = 7;
+const DR_COS = new Float32Array(DR_N), DR_SIN = new Float32Array(DR_N);
+{
+  const a = [0, 0.5, -0.5, 1.05, -1.05, 1.65, -1.65];
+  for (let i = 0; i < DR_N; i++) { DR_COS[i] = Math.cos(a[i]); DR_SIN[i] = Math.sin(a[i]); }
+}
+
+function clearCmd(c) {
+  c.mx = 0; c.my = 0; c.sprint = false; c.shoot = false; c.passPressed = false;
+  c.tacklePressed = false; c.divePressed = false; c.passTo = null; c.hasAim = false; c.err = 0;
+}
+
+// Distance from `o` to the segment a -> (S[EX], S[EY]): -> S[OUT], closest-point param -> S[SEGT].
+function segDist(o, a) {
+  const px = o.x, py = o.y, ax = a.x, ay = a.y;
+  const dx = S[EX] - ax, dy = S[EY] - ay;
+  const l2 = dx * dx + dy * dy;
+  let t = l2 > 1e-6 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  S[SEGT] = t;
+  S[OUT] = Math.sqrt((px - (ax + dx * t)) * (px - (ax + dx * t)) + (py - (ay + dy * t)) * (py - (ay + dy * t)));
+}
+
+// ---- perception -------------------------------------------------------------
+function perceive(m, team, dt) {
+  const b = m.ball, pc = team.perc;
+  if (b.shotId !== team.seenShot) {
+    team.seenShot = b.shotId;
+    // You know where your own kick is going; reading someone else's takes time.
+    team.percDelay = (b.lastTouch !== null && b.lastTouch.team === team) ? 0 : team.skill.reaction;
+  }
+  if (team.percDelay > 0 && b.owner === null) {
+    team.percDelay -= dt;
+    const sp = Math.sqrt(pc.vx * pc.vx + pc.vy * pc.vy);
+    if (sp > 1) {
+      const ns = Math.max(0, sp - (BALL.rollDecel + BALL.groundDrag * sp) * dt) / sp;
+      pc.vx *= ns; pc.vy *= ns;
+    }
+    pc.x += pc.vx * dt; pc.y += pc.vy * dt;
+  } else {
+    team.percDelay = 0;
+    pc.x = b.x; pc.y = b.y; pc.z = b.z; pc.vx = b.vx; pc.vy = b.vy; pc.vz = b.vz;
+  }
+}
+
+// Closed-form roll prediction (dv/dt = -(a + k v)) of the perceived ball.
+function prepBall(pc) {
+  S[BX] = pc.x; S[BY] = pc.y;
+  S[BSP] = Math.sqrt(pc.vx * pc.vx + pc.vy * pc.vy);
+  if (S[BSP] > 1) {
+    S[BDX] = pc.vx / S[BSP]; S[BDY] = pc.vy / S[BSP];
+    S[BSTOP] = Math.log(1 + BALL.groundDrag * S[BSP] / BALL.rollDecel) / BALL.groundDrag;
+  } else { S[BDX] = 0; S[BDY] = 0; S[BSP] = 0; S[BSTOP] = 0; }
+}
+
+function ballAt() {
+  if (S[BSP] === 0) { S[IX] = S[BX]; S[IY] = S[BY]; return; }
+  const t = S[BT] > S[BSTOP] ? S[BSTOP] : S[BT];
+  const k = BALL.groundDrag, a = BALL.rollDecel;
+  const s = (S[BSP] + a / k) * (1 - Math.exp(-k * t)) / k - (a / k) * t;
+  S[IX] = Math.min(Math.max(S[BX] + S[BDX] * s, FIELD.x0 - WALL_PAD + 3), FIELD.x1 + WALL_PAD - 3);
+  S[IY] = Math.min(Math.max(S[BY] + S[BDY] * s, FIELD.y0 - WALL_PAD + 3), FIELD.y1 + WALL_PAD - 3);
+}
+
+// Earliest time `p` can meet the ball running at S[MAXSP]: time in S[IT], spot in S[IX]/S[IY].
+function interceptTime(p) {
+  const maxSp = S[MAXSP];
+  for (let k = 0; k < 15; k++) {
+    const t = 0.03 + k * 0.14;
+    S[BT] = t; ballAt();
+    if (Math.sqrt((S[IX] - p.x) * (S[IX] - p.x) + (S[IY] - p.y) * (S[IY] - p.y)) - PLAYER.controlR <= maxSp * t) { S[IT] = t; return; }
+  }
+  S[BT] = 2.2; ballAt();
+  S[IT] = 2.2 + Math.sqrt((S[IX] - p.x) * (S[IX] - p.x) + (S[IY] - p.y) * (S[IY] - p.y)) / maxSp;
+}
+
+// ---- steering ---------------------------------------------------------------
+// Steer `p` toward (S[TX], S[TY]), easing off inside `arrive` px.
+function moveTo(p, sprint, arrive) {
+  const c = p.cmd;
+  const dx = S[TX] - p.x, dy = S[TY] - p.y, d = Math.sqrt(dx * dx + dy * dy);
+  if (d < 1.2) { c.mx = 0; c.my = 0; return; }
+  const s = Math.min(1, 0.35 + 0.65 * d / arrive);
+  c.mx = (dx / d) * s; c.my = (dy / d) * s;
+  c.sprint = sprint && d > 12;
+}
+
+// Formation spot for player i given the ball (S[BXN], S[BYN]) and push S[HPH]: -> S[HX], S[HY].
+function home(team, i) {
+  const nb = FORMATION.base[i];
+  const nx = Math.min(Math.max(nb[0] + (S[BXN] - 0.5) * FORMATION.followX[i] + (i === 0 ? 0 : S[HPH]), 0.05), 0.93);
+  const ny = Math.min(Math.max(nb[1] + (S[BYN] - 0.5) * FORMATION.followY[i], 0.07), 0.93);
+  S[HX] = team.side > 0 ? FIELD.x0 + nx * FIELD.w : FIELD.x1 - nx * FIELD.w;
+  S[HY] = FIELD.y0 + ny * FIELD.h;
+}
+
+// Distance from (S[EX], S[EY]) to the nearest opponent: -> S[OUT].
+function nearestOpp(opp) {
+  const x = S[EX], y = S[EY];
+  let best = 1e9;
+  for (let i = 0; i < 5; i++) {
+    const o = opp.players[i];
+    const d = Math.sqrt((o.x - x) * (o.x - x) + (o.y - y) * (o.y - y));
+    if (d < best) best = d;
+  }
+  S[OUT] = best;
+}
+
+// ---- passing ----------------------------------------------------------------
+// Scores every team-mate as a pass target for `p`. Result in _pass / S[PSCORE].
+function evalPass(team, opp, p) {
+  const side = team.side, own = ownGoalX(team), gx = oppGoalX(team), gy = FIELD.cy;
+  const adv = (p.x - own) * side / FIELD.w;
+  _pass = null; S[PSCORE] = -1e9;
+  for (let i = 0; i < 5; i++) {
+    const q = team.players[i];
+    if (q === p || q.state !== PS.NORMAL) continue;
+    const d = Math.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+    if (d < 22 || d > 235) continue;
+    const qadv = (q.x - own) * side / FIELD.w;
+    let sc = (qadv - adv) * 1.1;
+    S[EX] = q.x; S[EY] = q.y; nearestOpp(opp);
+    sc += Math.min(Math.max(S[OUT], 0), 40) / 40 * 0.35;
+    let risk = 0;
+    for (let j = 0; j < 5; j++) {
+      const o = opp.players[j];
+      S[EX] = q.x; S[EY] = q.y; segDist(o, p);
+      const dd = S[OUT];
+      if (S[SEGT] < 0.03) continue;
+      const margin = dd - (4 + S[SEGT] * d * 0.2);
+      const r = margin < 0 ? 1 : margin < 12 ? 1 - margin / 12 : 0;
+      if (r > risk) risk = r;
+    }
+    if (d > KICK.passLoftDist) risk *= 0.55;      // lofted, sails over the middle
+    sc -= risk * 0.9;
+    if (q.keeper) sc -= 0.45;
+    const qD = Math.sqrt((gx - q.x) * (gx - q.x) + (gy - q.y) * (gy - q.y));
+    if (qD < 100) sc += 0.1 + 0.25 * (1 - qD / 100);
+    if (sc > S[PSCORE]) { S[PSCORE] = sc; _pass = q; }
+  }
+}
+
+// ---- carrier ----------------------------------------------------------------
+function decide(m, team, opp, p) {
+  const a = p.ai, sk = team.skill, rng = m.rng, side = team.side;
+  const gx = oppGoalX(team), gy = FIELD.cy;
+  S[EX] = p.x; S[EY] = p.y; nearestOpp(opp);
+  const dOpp = S[OUT];
+  const pressure = dOpp < 20;
+  const D = Math.sqrt((gx - p.x) * (gx - p.x) + (gy - p.y) * (gy - p.y));
+
+  // Shot: three targets, judged on the gap to the keeper and bodies in the way.
+  let shootScore = -1, aimY = gy;
+  if (D < sk.shootRange && (gx - p.x) * side > 6) {
+    const k = opp.players[0];
+    const lim = GOAL.half - KICK.cornerInset;
+    for (let s = -1; s <= 1; s++) {
+      const ay = gy + s * lim;
+      S[EX] = gx; S[EY] = ay; segDist(k, p);
+      const gap = S[OUT];
+      let block = 1e9;
+      for (let i = 1; i < 5; i++) {
+        const o = opp.players[i];
+        S[EX] = gx; S[EY] = ay; segDist(o, p);
+        const dd = S[OUT];
+        if (S[SEGT] > 0.04 && dd < block) block = dd;
+      }
+      const dist = Math.sqrt((gx - p.x) * (gx - p.x) + (ay - p.y) * (ay - p.y));
+      const open = Math.min(Math.max((gap - 5) / 20, 0), 1);
+      let sc = (0.3 + 0.7 * open) * Math.min(Math.max(1.4 - dist / sk.shootRange, 0), 1)
+        * (0.35 + 0.65 * Math.abs(gx - p.x) / dist);
+      if (block < 5) sc -= 0.4;
+      if (sc > shootScore) { shootScore = sc; aimY = ay; }
+    }
+    if (pressure) shootScore += 0.06;
+    if (D < 45) shootScore += 0.3;          // point blank: just hit it
+    if (a.holdT > 3.5) shootScore += 0.15;
+  }
+
+  evalPass(team, opp, p);
+
+  // Dribble: fan of directions around "toward goal", scored on space and progress.
+  let bx = gx - p.x, by = gy - p.y;
+  if (D > 70) by *= 0.35;                 // far out: mostly run upfield, not at the centre
+  const bl = Math.sqrt(bx * bx + by * by) || 1;
+  bx /= bl; by /= bl;
+  let bestDr = -1e9, ddx = bx, ddy = by, bestClr = 0;
+  for (let i = 0; i < DR_N; i++) {
+    const dx = bx * DR_COS[i] - by * DR_SIN[i], dy = bx * DR_SIN[i] + by * DR_COS[i];
+    const lx = p.x + dx * 24, ly = p.y + dy * 24;
+    let sc = DR_COS[i] * 0.45;
+    if (lx < FIELD.x0 + 5 || lx > FIELD.x1 - 5 || ly < FIELD.y0 + 5 || ly > FIELD.y1 - 5) sc -= 0.7;
+    let clr = 1e9;
+    for (let j = 0; j < 5; j++) {
+      const o = opp.players[j];
+      S[EX] = lx; S[EY] = ly; segDist(o, p);
+      const dd = S[OUT];
+      if (dd < clr) clr = dd;
+    }
+    sc += Math.min(Math.max(clr, 0), 36) / 36 * 0.6;
+    if (clr < 9) sc -= 0.5;
+    if (dx * a.dribX + dy * a.dribY > 0.9) sc += 0.08;
+    if (sc > bestDr) { bestDr = sc; ddx = dx; ddy = dy; bestClr = clr; }
+  }
+  a.dribX = ddx; a.dribY = ddy;
+  a.dribSprint = bestClr > 26 && dOpp > 14;
+
+  if (shootScore > sk.shootThr) {
+    a.act = ACT.SHOOT; a.aimY = aimY;
+    a.wantCharge = Math.min(Math.max(0.2 + D / 240 + rng.sym(0.08), 0.15), 0.85);
+    return;
+  }
+  let bias = pressure ? 0.25 : 0;
+  if (a.holdT > 2.5) bias += 0.2;
+  if (_pass !== null && (pressure || a.holdT > 0.6) && S[PSCORE] + bias > (pressure ? 0.25 : 0.4) + 0.5 * bestDr) {
+    a.act = ACT.PASS; a.passTo = _pass;
+    return;
+  }
+  if (a.holdT > 5) {
+    // Stop dithering: get rid of it.
+    if (D < sk.shootRange * 1.25 && (gx - p.x) * side > 6) {
+      a.act = ACT.SHOOT; a.aimY = aimY; a.wantCharge = 0.6;
+    } else if (_pass !== null) { a.act = ACT.PASS; a.passTo = _pass; }
+  }
+}
+
+function carrierThink(m, team, opp, p, dt) {
+  const a = p.ai, c = p.cmd, sk = team.skill, rng = m.rng;
+  a.holdT += dt;
+  if (p.state !== PS.NORMAL) return;
+  const gx = oppGoalX(team);
+
+  // Career lock mode: the human's player called for it. (Only lock mode draws here.)
+  if (a.act !== ACT.SHOOT && team.lock >= 0 && team.call > 0 && callPass(m, team, p)) {
+    c.mx = a.dribX; c.my = a.dribY;
+    a.act = ACT.NONE;
+    return;
+  }
+
+  if (a.act !== ACT.SHOOT) {
+    a.decT -= dt;
+    if (a.decT <= 0) {
+      a.decT = sk.decide * (0.7 + 0.6 * rng.next());
+      decide(m, team, opp, p);
+    }
+  }
+  if (a.act === ACT.SHOOT) {
+    // Hold the button for real time, exactly like a player would.
+    c.hasAim = true; c.aimX = gx; c.aimY = a.aimY; c.err = sk.aimErr * p.aim;
+    const dx = gx - p.x, dy = a.aimY - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+    c.mx = dx / d; c.my = dy / d;
+    c.shoot = p.charge < a.wantCharge;
+    return;
+  }
+  if (a.act === ACT.PASS) {
+    c.passTo = a.passTo; c.passPressed = true; c.err = (rng.next() * 2 - 1) * (sk.passErr * p.pas);   // = rng.sym()
+    c.mx = a.dribX; c.my = a.dribY;
+    a.act = ACT.NONE;
+    return;
+  }
+  c.mx = a.dribX; c.my = a.dribY; c.sprint = a.dribSprint;
+}
+
+// Lock mode: if the human's (locked) player is free and not on top of the carrier, play
+// it to him. Fills p.cmd and clears the call; false if the call cannot be served now.
+function callPass(m, team, p) {
+  const hp = team.players[team.lock];
+  if (hp === p || hp.state !== PS.NORMAL) return false;
+  const dx = hp.x - p.x, dy = hp.y - p.y;
+  if (dx * dx + dy * dy <= 14 * 14) return false;
+  const c = p.cmd;
+  // (rng.sym written out: no fractional argument or return across a call)
+  c.passTo = hp; c.passPressed = true; c.err = (m.rng.next() * 2 - 1) * (team.skill.passErr * p.pas);
+  team.call = 0;
+  return true;
+}
+
+// ---- keeper -----------------------------------------------------------------
+function keeperThink(m, team, opp, p, dt) {
+  const b = m.ball, pc = team.perc, sk = team.skill, a = p.ai, c = p.cmd, rng = m.rng;
+  const side = team.side, gx = ownGoalX(team), gy = FIELD.cy;
+
+  if (b.owner === p) {
+    a.holdT += dt;
+    c.mx = side * 0.5;
+    if (p.state !== PS.NORMAL) return;
+    if (team.lock >= 0 && team.call > 0 && callPass(m, team, p)) return;
+    if (a.holdT >= MATCH.keeperHold || !p.holding) {
+      evalPass(team, opp, p);
+      if (_pass !== null && (S[PSCORE] > 0.15 || a.holdT > 2.0 || !p.holding)) {
+        c.passTo = _pass; c.passPressed = true; c.err = (rng.next() * 2 - 1) * (sk.passErr * p.pas);   // = rng.sym()
+      } else if (a.holdT > 2.0 || !p.holding) {
+        c.mx = side; c.my = 0; c.passPressed = true;      // hoof it
+      }
+    }
+    return;
+  }
+  a.act = ACT.NONE;
+  if (p.state !== PS.NORMAL) return;
+
+  const loose = b.owner === null;
+  const dxg = pc.x - gx, dyg = pc.y - gy;
+  const dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
+
+  // Incoming shot? Read where it crosses our depth and get across (or dive).
+  if (loose && -pc.vx * side > 90) {
+    const tt = (p.x - pc.x) / pc.vx;
+    const yg = pc.y + pc.vy * (gx - pc.x) / pc.vx;
+    if (tt > 0 && tt < 1.3 && Math.abs(yg - gy) < GOAL.half + 12) {
+      if (a.readShot !== team.seenShot) {
+        a.readShot = team.seenShot;
+        a.readOff = rng.next() < sk.keeperRead ? 0 : rng.sym(20);
+      }
+      const ty = Math.min(Math.max(pc.y + pc.vy * tt + a.readOff, gy - GOAL.half - 4), gy + GOAL.half + 4);
+      const dy = ty - p.y;
+      if (Math.abs(dy) > 9 && tt < 0.42) { c.divePressed = true; c.diveDir = dy > 0 ? 1 : -1; }
+      S[TX] = p.x; S[TY] = ty; moveTo(p, true, 1.5);
+      return;
+    }
+  }
+
+  // Claim a loose ball near goal if we get there first.
+  if (loose && (dg < KEEPER.rushDist || inOwnArea(team, pc)) && pc.z < KEEPER.reachZ + 10) {
+    S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd; interceptTime(p);
+    const tk = S[IT], kx = S[IX], ky = S[IY];
+    if (Math.sqrt((kx - gx) * (kx - gx) + (ky - gy) * (ky - gy)) < KEEPER.rushDist + 6) {
+      let to = 1e9;
+      for (let i = 1; i < 5; i++) {
+        const o = opp.players[i];
+        const t = Math.sqrt((o.x - kx) * (o.x - kx) + (o.y - ky) * (o.y - ky)) / PLAYER.sprint;
+        if (t < to) to = t;
+      }
+      if (tk < to * 0.9 + 0.05) { S[TX] = kx; S[TY] = ky; moveTo(p, true, 1.5); return; }
+    }
+  }
+
+  // Otherwise sit on the ball-to-goal line, narrowing the angle as it gets close.
+  const out = Math.min(Math.max(dg < 60 ? dg * 0.45 : dg * 0.2, KEEPER.lineMin), KEEPER.lineMax);
+  const tx = gx + (dxg / dg) * out;
+  const ty = Math.min(Math.max(gy + (dyg / dg) * out, gy - GOAL.half + 3), gy + GOAL.half - 3);
+  S[TX] = tx; S[TY] = ty; moveTo(p, dg < 90, 3);
+}
+
+// ---- off the ball -----------------------------------------------------------
+function supportThink(m, team, opp, p, carrier, dt) {
+  const a = p.ai, sk = team.skill, rng = m.rng, side = team.side;
+  const own = ownGoalX(team);
+  a.supT -= dt;
+  if (a.supT <= 0) {
+    a.supT = 0.35 + 0.25 * rng.next();
+    S[HPH] = sk.push; home(team, p.idx);
+    const hx = S[HX], hy = S[HY];
+    let best = -1e9, sx = hx, sy = hy;
+    for (let k = 0; k < 6; k++) {
+      let cx, cy, sc = 0;
+      if (k === 0) { cx = a.supX; cy = a.supY; sc = 0.08; }
+      else if (k === 1) { cx = hx; cy = hy; }
+      else { cx = hx + rng.sym(46) * sk.support; cy = hy + rng.sym(52) * sk.support; }
+      cx = Math.min(Math.max(cx, FIELD.x0 + 10), FIELD.x1 - 10); cy = Math.min(Math.max(cy, FIELD.y0 + 10), FIELD.y1 - 10);
+      S[EX] = cx; S[EY] = cy; nearestOpp(opp);
+      sc += Math.min(Math.max(S[OUT], 0), 45) / 45 * 0.5;
+      let clear = 1e9;
+      for (let j = 0; j < 5; j++) {
+        const o = opp.players[j];
+        S[EX] = cx; S[EY] = cy; segDist(o, carrier);
+        const dd = S[OUT];
+        if (S[SEGT] > 0.03 && dd < clear) clear = dd;
+      }
+      sc += Math.min(Math.max(clear, 0), 20) / 20 * 0.4;
+      const advN = (cx - own) * side / FIELD.w;
+      sc += advN * 0.35;
+      if (advN > 0.955) sc -= 0.4;
+      const dc = Math.sqrt((cx - carrier.x) * (cx - carrier.x) + (cy - carrier.y) * (cy - carrier.y));
+      if (dc < 40) sc -= 0.5; else if (dc > 190) sc -= 0.3;
+      if (p.idx === 1 && advN > S[BXN]) sc -= 0.5;      // one defender always stays behind the ball
+      for (let j = 1; j < 5; j++) {
+        const q = team.players[j];
+        if (q === p || q === carrier) continue;
+        if (Math.sqrt((q.ai.supX - cx) * (q.ai.supX - cx) + (q.ai.supY - cy) * (q.ai.supY - cy)) < 45) sc -= 0.4;
+      }
+      sc -= Math.sqrt((cx - p.x) * (cx - p.x) + (cy - p.y) * (cy - p.y)) / 400;
+      if (sc > best) { best = sc; sx = cx; sy = cy; }
+    }
+    a.supX = sx; a.supY = sy;
+  }
+  const d = Math.sqrt((a.supX - p.x) * (a.supX - p.x) + (a.supY - p.y) * (a.supY - p.y));
+  S[TX] = a.supX; S[TY] = a.supY; moveTo(p, d > 40, 5);
+}
+
+function defendThink(team, opp, p, owner) {
+  S[HPH] = S[PHASE]; home(team, p.idx);
+  let tx = S[HX], ty = S[HY];
+  if (p.role === 1) {
+    // Mark the most dangerous free opponent near our zone, goal-side.
+    let best = null, bd = 75;
+    for (let i = 1; i < 5; i++) {
+      const o = opp.players[i];
+      if (o === owner || o === team.marked) continue;
+      const d = Math.sqrt((o.x - S[HX]) * (o.x - S[HX]) + (o.y - S[HY]) * (o.y - S[HY]));
+      if (d < bd) { bd = d; best = o; }
+    }
+    if (best !== null) {
+      if (p.idx === 1) team.marked = best;
+      const gx = ownGoalX(team);
+      const dx = gx - best.x, dy = FIELD.cy - best.y, dl = Math.sqrt(dx * dx + dy * dy) || 1;
+      tx = (best.x + (dx / dl) * 12) * 0.7 + S[HX] * 0.3;
+      ty = (best.y + (dy / dl) * 12) * 0.7 + S[HY] * 0.3;
+    }
+  }
+  p.ai.supX = tx; p.ai.supY = ty;
+  const d = Math.sqrt((tx - p.x) * (tx - p.x) + (ty - p.y) * (ty - p.y));
+  S[TX] = tx; S[TY] = ty; moveTo(p, d > 50, 5);
+}
+
+// ---- entry ------------------------------------------------------------------
+export function thinkTeam(m, team, dt) {
+  const b = m.ball, sk = team.skill, rng = m.rng, side = team.side;
+  const opp = m.teams[1 - team.idx];
+  perceive(m, team, dt);
+  const pc = team.perc;
+  const owner = b.owner;
+  const weHave = owner !== null && owner.team === team;
+  const theyHave = owner !== null && !weHave;
+  const human = team.ctrl ? team.selected : -1;
+  // assist: a human picks his player and the mates help him (1p/2p, career manager). In
+  // lock mode (career pro) the human only ever plays team.lock, so the mates play on.
+  const assist = human >= 0 && team.lock < 0;
+  if (team.call > 0) team.call -= dt;
+  const gx = ownGoalX(team), gy = FIELD.cy;
+  const bxN = Math.min(Math.max((pc.x - gx) * side / FIELD.w, 0), 1);
+  const byN = Math.min(Math.max((pc.y - FIELD.y0) / FIELD.h, 0), 1);
+  team.marked = null;
+
+  // Who goes to the ball: best intercept time, with hysteresis.
+  let chaser = null, cover = null;
+  if (!weHave) {
+    prepBall(pc);
+    let bt = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const p = team.players[i];
+      // The locked player is only a candidate while a pass is on its way to him.
+      if (!assist && i === human && p !== m.passTarget) { p.ai.it = 9; continue; }
+      if (p.state !== PS.NORMAL) { p.ai.it = 9; continue; }
+      S[MAXSP] = PLAYER.sprint * sk.speed * p.spd;
+      interceptTime(p);
+      let t = S[IT];
+      p.ai.it = t; p.ai.ix = S[IX]; p.ai.iy = S[IY];
+      if (p === team.chaser) t -= 0.18;
+      if (p === m.passTarget) t -= 0.5;
+      if (t < bt) { bt = t; chaser = p; }
+    }
+    if (assist) {
+      // Mates leave the ball to the human unless a loose one is clearly theirs.
+      const hp = team.players[human];
+      if (chaser !== hp && (theyHave || chaser === null || chaser.ai.it > hp.ai.it - 0.3)) chaser = hp;
+    }
+    // Second man: goal-side cover.
+    const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
+    // (A human side's cover man steps in and challenges once the ball nears our box.)
+    const cd = assist && theyHave && dg < 115 ? 0 : Math.min(30 * sk.pressDist, dg * 0.6);
+    const cx = pc.x + (dxg / dg) * cd, cy = pc.y + (dyg / dg) * cd;
+    let bd = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const p = team.players[i];
+      if (p === chaser || i === human || p.state !== PS.NORMAL) continue;
+      let d = Math.sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy));
+      if (p === team.cover) d -= 10;
+      if (d < bd) { bd = d; cover = p; }
+    }
+    if (cover !== null) { cover.ai.ix = cx; cover.ai.iy = cy; }
+  }
+  team.chaser = chaser; team.cover = cover;
+  S[PHASE] = weHave ? sk.push : theyHave ? -sk.drop : 0;
+  S[BXN] = bxN; S[BYN] = byN;
+
+  for (let i = 0; i < 5; i++) {
+    if (i === human) {
+      // Lock mode: the pro's support spot is where he actually is, so mates space around him.
+      if (!assist) { const hp = team.players[i]; hp.ai.supX = hp.x; hp.ai.supY = hp.y; }
+      continue;
+    }
+    const p = team.players[i], a = p.ai, c = p.cmd;
+    clearCmd(c);
+    if (a.slideCd > 0) a.slideCd -= dt;
+    if (p.keeper) { keeperThink(m, team, opp, p, dt); continue; }
+    if (owner === p) { carrierThink(m, team, opp, p, dt); continue; }
+    a.act = ACT.NONE;
+    if (p.state !== PS.NORMAL) continue;
+
+    if (p === chaser) {
+      if (!theyHave) {
+        S[TX] = a.ix; S[TY] = a.iy; moveTo(p, true, 1.5);
+      } else if (owner.holding) {
+        defendThink(team, opp, p, owner);
+      } else {
+        // Close the carrier down; timid teams stand off, bold ones dive in.
+        let stand = (1 - sk.aggression) * 10 * sk.pressDist;
+        const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
+        if (dg < 150) stand *= 0.3;
+        if (Math.sqrt(owner.vx * owner.vx + owner.vy * owner.vy) < 20) stand = 0;      // standing still: go and take it
+        const d = Math.sqrt((pc.x - p.x) * (pc.x - p.x) + (pc.y - p.y) * (pc.y - p.y));
+        const lead = Math.min(0.3, d / 90);
+        const tx = pc.x + owner.vx * lead + (dxg / dg) * stand;
+        const ty = pc.y + owner.vy * lead + (dyg / dg) * stand;
+        S[TX] = tx; S[TY] = ty; moveTo(p, d > 24, 1.5);
+        if (d < 18 && d > 8 && a.slideCd <= 0 && rng.next() < sk.slide * dt) {
+          const sx = pc.x + owner.vx * 0.2 - p.x, sy = pc.y + owner.vy * 0.2 - p.y;
+          const sl = Math.sqrt(sx * sx + sy * sy) || 1;
+          c.mx = sx / sl; c.my = sy / sl; c.tacklePressed = true;
+          a.slideCd = 1.6;
+        }
+      }
+    } else if (weHave) {
+      supportThink(m, team, opp, p, owner, dt);
+    } else if (p === cover) {
+      const d = Math.sqrt((a.ix - p.x) * (a.ix - p.x) + (a.iy - p.y) * (a.iy - p.y));
+      a.supX = a.ix; a.supY = a.iy;
+      S[TX] = a.ix; S[TY] = a.iy; moveTo(p, d > 30, 4);
+    } else {
+      defendThink(team, opp, p, owner);
+    }
+  }
+}
