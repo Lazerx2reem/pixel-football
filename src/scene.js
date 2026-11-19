@@ -1,0 +1,317 @@
+// World drawing: pitch layer, crowd, towers, y-sorted players / ball / goals,
+// the camera and the light list. One sprite batch for the pitch quad and one
+// for everything from the atlas. Nothing here allocates per frame.
+
+import {
+  VIEW_W, VIEW_H, WORLD_W, WORLD_H, FIELD, WALL_PAD, GOAL, LIGHTING, TOWERS, TOWER_H, CAMERA, DT,
+} from './config.js';
+import { SPR, KIT } from './procgen.js';
+import { ST, EV } from './sim/defs.js';
+
+const MAX_ENT = 16;
+const MAX_SPARK = 24;
+const GOAL_KEY = FIELD.cy + GOAL.half + 0.5;
+const CAM_MAX_X = WORLD_W - VIEW_W, CAM_MAX_Y = WORLD_H - VIEW_H;
+const STAND_TOP = 6;                         // first crowd row (world y)
+const BOARD_TOP = FIELD.y0 - WALL_PAD - 10;  // top edge of the advertising boards
+const N_POOLS = LIGHTING.pools.length, N_STATIC = N_POOLS + TOWERS.length;
+const KEEP_SIDE = 40, KEEP_TOP = 60, KEEP_BOTTOM = 12;   // keepFocus margins (feet, view px)
+
+export class Scene {
+  constructor(renderer, atlasTex, pitchTex) {
+    this.r = renderer;
+    this.atlas = atlasTex;
+    this.pitch = pitchTex;
+    // (Fractional fields are born holding 0.5, then zeroed below: see D in sim/match.js.)
+    this.cx = 0.5; this.cy = 0.5; this.pcx = 0.5; this.pcy = 0.5;   // camera (float, top-left) + previous tick
+    this.camX = 0; this.camY = 0;                           // whole-pixel camera used by the last draw
+    this.shake = 0.5;
+    this.flash = 0.5; this.flashX = 0.5; this.flashY = 0.5;       // goal light burst
+    this.time = 0.5;
+    this.excite = 0.5;
+    this._tx = 0.5; this._ty = 0.5;                         // camera target
+    // Per-frame values read by draw() and the HUD. They live here (not in call
+    // arguments) because engines box fractional numbers passed between functions.
+    this.alpha = 0.5;    // interpolation between the last two sim ticks
+    this.clock = 0.5;    // real seconds, for UI blinks
+    this.cx = this.cy = this.pcx = this.pcy = this.shake = this.flash = this.flashX = this.flashY = 0;
+    this.time = this.excite = this.alpha = this.clock = this._tx = this._ty = 0;
+    // Career pro mode: clamp the camera itself so the focus player stays well inside
+    // the view (see _keep). Off in every other mode.
+    this.keepFocus = false;
+    this._lastState = -1;   // m.state seen by the last tick/snap (keepFocus kick-off snap)
+    this.order = new Uint8Array(MAX_ENT);
+    this.keys = new Float32Array(MAX_ENT);
+    this.sparkX = new Float32Array(MAX_SPARK);
+    this.sparkY = new Float32Array(MAX_SPARK);
+    this.sparkT = new Float32Array(MAX_SPARK);
+    this.sparkI = 0;
+
+    // Lights as flat [x, y, radius, intensity, r, g, b] records (world space).
+    const L = LIGHTING;
+    const sl = this.staticLights = new Float32Array(N_STATIC * 7);
+    for (let i = 0; i < N_POOLS; i++) {
+      const p = L.pools[i];
+      sl.set([p[0] * WORLD_W, p[1] * WORLD_H, p[2], p[3], L.poolColor[0], L.poolColor[1], L.poolColor[2]], i * 7);
+    }
+    for (let i = 0; i < TOWERS.length; i++) {
+      sl.set([TOWERS[i][0], TOWERS[i][1] - TOWER_H + 4, L.lampRadius, L.lampIntensity,
+        L.lampColor[0], L.lampColor[1], L.lampColor[2]], (N_POOLS + i) * 7);
+    }
+    // [0..6] ball glow, [7..13] goal flash
+    this.dynLights = new Float32Array([
+      0, 0, L.ballRadius, L.ballIntensity, L.ballColor[0], L.ballColor[1], L.ballColor[2],
+      0, 0, L.goalFlashRadius, 0, L.goalFlashColor[0], L.goalFlashColor[1], L.goalFlashColor[2],
+    ]);
+  }
+
+  _target(m, focus) {
+    const b = m.ball;
+    let tx = b.x + Math.min(Math.max(b.vx * CAMERA.leadX, -42), 42);
+    let ty = b.y - b.z * 0.35 + Math.min(Math.max(b.vy * CAMERA.leadY, -22), 22);
+    if (focus !== null && m.state === ST.PLAY) {
+      tx += (focus.x - tx) * CAMERA.playerBias;
+      ty += (focus.y - ty) * CAMERA.playerBias;
+    }
+    this._tx = Math.min(Math.max(tx - VIEW_W / 2, 0), CAM_MAX_X);
+    this._ty = Math.min(Math.max(ty - VIEW_H / 2 - 4, 0), CAM_MAX_Y);
+    if (this.keepFocus && focus !== null) {
+      this._tx = Math.min(Math.max(
+        Math.min(Math.max(this._tx, focus.x - (VIEW_W - KEEP_SIDE)), focus.x - KEEP_SIDE), 0), CAM_MAX_X);
+      this._ty = Math.min(Math.max(
+        Math.min(Math.max(this._ty, focus.y - (VIEW_H - KEEP_BOTTOM)), focus.y - KEEP_TOP), 0), CAM_MAX_Y);
+    }
+  }
+
+  // keepFocus: the camera (not only its target) keeps the focus player's feet at
+  // least KEEP_SIDE px from the left/right edges, KEEP_TOP px from the top (clear of
+  // the scoreboard, the sprite and its marker) and KEEP_BOTTOM px from the bottom.
+  _keep(focus) {
+    this.cx = Math.min(Math.max(
+      Math.min(Math.max(this.cx, focus.x - (VIEW_W - KEEP_SIDE)), focus.x - KEEP_SIDE), 0), CAM_MAX_X);
+    this.cy = Math.min(Math.max(
+      Math.min(Math.max(this.cy, focus.y - (VIEW_H - KEEP_BOTTOM)), focus.y - KEEP_TOP), 0), CAM_MAX_Y);
+  }
+
+  snap(m, focus) {
+    this._target(m, focus);
+    this.cx = this._tx; this.cy = this._ty;
+    if (this.keepFocus && focus !== null) this._keep(focus);
+    this.pcx = this.cx; this.pcy = this.cy;
+    this.shake = 0; this.flash = 0;
+    this._lastState = m.state;
+  }
+
+  // Once per sim tick.
+  tick(m, focus) {
+    this._target(m, focus);
+    const k = 1 - Math.exp(-CAMERA.stiffness * DT);
+    this.pcx = this.cx; this.pcy = this.cy;
+    if (this.keepFocus && focus !== null && m.state === ST.KICKOFF && this._lastState !== ST.KICKOFF) {
+      // Kick-off: the players were just teleported to their marks. Cut once, cleanly, to
+      // the kick-off framing (no interpolated smear of a clamp jump, no slide after it).
+      this.cx = this._tx; this.cy = this._ty;
+      this._keep(focus);
+      this.pcx = this.cx; this.pcy = this.cy;
+    } else {
+      this.cx += (this._tx - this.cx) * k;
+      this.cy += (this._ty - this.cy) * k;
+      if (this.keepFocus && focus !== null) this._keep(focus);
+    }
+    this._lastState = m.state;
+    this.time += DT;
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - DT);
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - DT * 0.7);
+    const want = m.state === ST.GOAL ? 1 : (m.state === ST.FULLTIME || m.state === ST.HALFTIME) ? 0.45 : this._danger(m);
+    this.excite += (want - this.excite) * (want > this.excite ? 0.12 : 0.02);
+    for (let i = 0; i < MAX_SPARK; i++) if (this.sparkT[i] > 0) this.sparkT[i] -= DT;
+    // Cameras pop in the stands while the crowd is up.
+    if (this.excite > 0.6 && Math.random() < 0.5) this._spark();
+  }
+
+  _danger(m) {
+    // Crowd gets louder as the ball nears either goal.
+    const b = m.ball;
+    const d = Math.min(Math.abs(b.x - FIELD.x0), Math.abs(b.x - FIELD.x1));
+    return m.state === ST.PLAY ? Math.min(Math.max(0.5 - d / 240, 0), 0.5) : 0;
+  }
+
+  _spark() {
+    const i = this.sparkI = (this.sparkI + 1) % MAX_SPARK;
+    const side = Math.random();
+    if (side < 0.6) {
+      this.sparkX[i] = this.camX + Math.random() * VIEW_W;
+      this.sparkY[i] = STAND_TOP + Math.random() * (BOARD_TOP - STAND_TOP - 6);
+    } else {
+      this.sparkX[i] = side < 0.8 ? Math.random() * 46 : WORLD_W - 46 + Math.random() * 46;
+      this.sparkY[i] = this.camY + Math.random() * VIEW_H;
+    }
+    this.sparkT[i] = 0.09;
+  }
+
+  onEvent(type, a, x, y) {
+    if (type === EV.GOAL) {
+      this.shake = CAMERA.shakeGoal; this.flash = 1; this.flashX = x; this.flashY = y;
+    } else if (type === EV.POST) {
+      this.shake = Math.max(this.shake, CAMERA.shakePost);
+    }
+  }
+
+  // Draws the world into the scene buffer and runs the lighting/quantize pass.
+  // `dim` (0..1) darkens the floodlights behind menus. Uses this.alpha.
+  draw(m, dim) {
+    const r = this.r, alpha = this.alpha;
+    let camX = Math.round(this.pcx + (this.cx - this.pcx) * alpha);
+    let camY = Math.round(this.pcy + (this.cy - this.pcy) * alpha);
+    if (this.shake > 0) {
+      const s = Math.ceil(this.shake * 6);
+      camX += Math.round(Math.sin(this.time * 71) * s);
+      camY += Math.round(Math.cos(this.time * 53) * s * 0.6);
+    }
+    camX = Math.min(Math.max(camX, 0), CAM_MAX_X); camY = Math.min(Math.max(camY, 0), CAM_MAX_Y);
+    this.camX = camX; this.camY = camY;
+
+    r.beginWorld(camX, camY);
+    r.add(camX, camY, VIEW_W, VIEW_H, 0, 0, VIEW_W, VIEW_H, -1, 1);
+    r.flush(this.pitch);
+
+    this._crowd(camX, camY);
+    this._towers(camX, camY);
+    this._entities(m, camX, camY);
+    r.flush(this.atlas);
+
+    // ---- lights ----
+    const L = LIGHTING, lit = 1 - dim * 0.62;
+    r.ambient[0] = L.ambient[0] * (1 - dim * 0.45);
+    r.ambient[1] = L.ambient[1] * (1 - dim * 0.45);
+    r.ambient[2] = L.ambient[2] * (1 - dim * 0.3);
+    r.clearLights();
+    const SL = this.staticLights;
+    for (let i = 0; i < N_POOLS; i++) r.addLight(SL, i * 7, camX, camY, lit);
+    for (let i = N_POOLS; i < N_STATIC; i++) r.addLight(SL, i * 7, camX, camY, 1);
+    const b = m.ball, D = this.dynLights;
+    D[0] = b.px + (b.x - b.px) * alpha;
+    D[1] = b.py + (b.y - b.py) * alpha - (b.pz + (b.z - b.pz) * alpha);
+    r.addLight(D, 0, camX, camY, lit);
+    if (this.flash > 0) {
+      D[7] = this.flashX; D[8] = this.flashY; D[10] = this.flash * this.flash * 0.9;
+      r.addLight(D, 7, camX, camY, 1);
+    }
+    r.post();
+  }
+
+  _crowd(camX, camY) {
+    const r = this.r;
+    const S = SPR.CROWD, B = SPR.CROWD_BACK;
+    const fps = 2.2 + this.excite * 6;
+    const beat = Math.floor(this.time * fps);
+    const tx0 = Math.floor(camX / 16), tx1 = Math.floor((camX + VIEW_W - 1) / 16);
+    // Top stand: three rows behind the boards.
+    for (let row = 0; row < 3; row++) {
+      const wy = STAND_TOP + row * 16;
+      if (wy + 16 <= camY || wy >= camY + VIEW_H) continue;
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const v = (tx * 5 + row * 3) & 3, f = (beat + tx + row * 2) % 3;
+        r.add(S[0] + f * 16, S[1] + v * 16, 16, 16, tx * 16 - camX, wy - camY, 16, 16, -1, 1);
+      }
+    }
+    // End stands (both sides), from the top stand down.
+    const ty0 = Math.max(3, Math.floor((camY - STAND_TOP) / 16));
+    const ty1 = Math.min(19, Math.floor((camY + VIEW_H - 1 - STAND_TOP) / 16));
+    for (let ty = ty0; ty <= ty1; ty++) {
+      const wy = STAND_TOP + ty * 16;
+      for (let k = 0; k < 6; k++) {
+        const wx = k < 3 ? k * 16 : WORLD_W - 48 + (k - 3) * 16;
+        if (wx + 16 <= camX || wx >= camX + VIEW_W) continue;
+        const v = (k * 5 + ty * 3) & 3, f = (beat + k + ty * 2) % 3;
+        r.add(S[0] + f * 16, S[1] + v * 16, 16, 16, wx - camX, wy - camY, 16, 16, -1, 1);
+      }
+    }
+    // Camera flashes.
+    const F = SPR.FLASH;
+    for (let i = 0; i < MAX_SPARK; i++) {
+      if (this.sparkT[i] <= 0) continue;
+      r.add(F[0], F[1], 3, 3, Math.round(this.sparkX[i]) - camX, Math.round(this.sparkY[i]) - camY, 3, 3, -1, 1);
+    }
+    // Foreground: backs of heads along the bottom edge.
+    const by = WORLD_H - 18;
+    if (by < camY + VIEW_H) {
+      const f = Math.floor(this.time * (1.2 + this.excite * 4));
+      for (let tx = tx0; tx <= tx1; tx++) {
+        r.add(B[0], B[1] + ((f + tx) & 1) * 16, 16, 16, tx * 16 - camX, by - camY + ((tx * 7) & 3), 16, 16, -1, 1);
+      }
+    }
+  }
+
+  _towers(camX, camY) {
+    const r = this.r, T = SPR.TOWER;
+    for (let i = 0; i < TOWERS.length; i++) {
+      // The base disappears behind the boards.
+      const h = TOWER_H - (TOWERS[i][1] - BOARD_TOP);
+      r.add(T[0], T[1], 12, h, TOWERS[i][0] - 6 - camX, TOWERS[i][1] - TOWER_H - camY, 12, h, -1, 1);
+    }
+  }
+
+  _entities(m, camX, camY) {
+    const r = this.r, ps = m.players, b = m.ball, alpha = this.alpha;
+    const keys = this.keys, order = this.order;
+    // entity ids: 0..9 players, 10 ball, 11 left goal, 12 right goal
+    for (let i = 0; i < 10; i++) keys[i] = ps[i].py + (ps[i].y - ps[i].py) * alpha;
+    const bx = Math.round(b.px + (b.x - b.px) * alpha);
+    const byf = b.py + (b.y - b.py) * alpha;
+    const by = Math.round(byf);
+    const bz = Math.round(b.pz + (b.z - b.pz) * alpha);
+    keys[10] = byf + 0.2;
+    keys[11] = GOAL_KEY; keys[12] = GOAL_KEY;
+    for (let i = 0; i < 13; i++) order[i] = i;
+    for (let i = 1; i < 13; i++) {          // insertion sort: nearly sorted frame to frame
+      const id = order[i], k = keys[id];
+      let j = i - 1;
+      while (j >= 0 && keys[order[j]] > k) { order[j + 1] = order[j]; j--; }
+      order[j + 1] = id;
+    }
+
+    // Shadows first, on the grass.
+    const SP = SPR.SHADOW_P;
+    for (let i = 0; i < 10; i++) {
+      const p = ps[i];
+      const x = Math.round(p.px + (p.x - p.px) * alpha), y = Math.round(keys[i]);
+      r.add(SP[0], SP[1], 12, 5, x - 6 - camX, y - 3 - camY, 12, 5, -1, 0.42);
+    }
+    if (bz < 10) {
+      const SB = SPR.SHADOW_B;
+      r.add(SB[0], SB[1], 6, 3, bx - 3 - camX, by - 1 - camY, 6, 3, -1, 0.5);
+    } else {
+      const SB = SPR.SHADOW_B2;
+      r.add(SB[0], SB[1], 4, 2, bx - 2 - camX, by - camY, 4, 2, -1, 0.4);
+    }
+
+    const G = SPR.GOAL;
+    for (let n = 0; n < 13; n++) {
+      const id = order[n];
+      if (id < 10) {
+        const p = ps[id];
+        const c = KIT.cell[p.sheet];             // feet anchor: bottom-centre of the cell
+        const x = Math.round(p.px + (p.x - p.px) * alpha) - (c >> 1) - camX;
+        const y = Math.round(keys[id]) - (c - 1) - p.jump - camY;
+        if (x < -c || x > VIEW_W || y < -c || y > VIEW_H) continue;
+        const sx = KIT.x[p.sheet] + p.frame * c, sy = KIT.y[p.sheet] + p.dir * c;
+        if (p.flip) r.add(sx + c, sy, -c, c, x, y, c, c, -1, 1);
+        else r.add(sx, sy, c, c, x, y, c, c, -1, 1);
+      } else if (id === 10) {
+        const f = Math.floor(b.roll / 3) & 3;
+        if (bz > 16) {
+          const S = SPR.BALL_BIG;
+          r.add(S[0] + f * 8, S[1], 8, 8, bx - 4 - camX, by - 6 - bz - camY, 8, 8, -1, 1);
+        } else {
+          const S = SPR.BALL;
+          r.add(S[0] + f * 8, S[1], 6, 6, bx - 3 - camX, by - 4 - bz - camY, 6, 6, -1, 1);
+        }
+      } else if (id === 11) {
+        r.add(G[0], G[1], 16, 80, FIELD.x0 - 14 - camX, FIELD.cy - GOAL.half - GOAL.height - camY, 16, 80, -1, 1);
+      } else {
+        r.add(G[0] + 16, G[1], -16, 80, FIELD.x1 - 1 - camX, FIELD.cy - GOAL.half - GOAL.height - camY, 16, 80, -1, 1);
+      }
+    }
+  }
+}
