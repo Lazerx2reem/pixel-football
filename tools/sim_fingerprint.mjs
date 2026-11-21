@@ -1,0 +1,112 @@
+// Regression fingerprint of the match engine for the non-career modes.
+//   node tools/sim_fingerprint.mjs            compare against tools/sim_baseline.json
+//   node tools/sim_fingerprint.mjs --write    record a new baseline (only when a change
+//                                             to 1-player / 2-player / demo play is intended)
+//
+// Each case plays a whole match from a seed with scripted pad input and hashes the full
+// physical state every 600 ticks and at full time. The hash covers every bit of every
+// position, so any change to the simulation (including the order or number of random
+// draws) shows up. Career-mode hooks must leave these cases untouched.
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
+import { ST } from '../src/sim/defs.js';
+
+const BASELINE = resolve(dirname(fileURLToPath(import.meta.url)), 'sim_baseline.json');
+const f64 = new Float64Array(1), u32 = new Uint32Array(f64.buffer);
+
+function mix(h, v) {                      // FNV-1a over the 8 bytes of a double
+  f64[0] = v;
+  for (let k = 0; k < 2; k++) {
+    let w = u32[k];
+    for (let i = 0; i < 4; i++) { h ^= w & 255; h = Math.imul(h, 16777619); w >>>= 8; }
+  }
+  return h >>> 0;
+}
+
+function hashState(h, m) {
+  const b = m.ball;
+  h = mix(h, m.tick); h = mix(h, m.state); h = mix(h, m.half); h = mix(h, m.time);
+  h = mix(h, m.score[0]); h = mix(h, m.score[1]);
+  h = mix(h, m.shots[0]); h = mix(h, m.shots[1]); h = mix(h, m.saves[0]); h = mix(h, m.saves[1]);
+  h = mix(h, b.x); h = mix(h, b.y); h = mix(h, b.z); h = mix(h, b.vx); h = mix(h, b.vy); h = mix(h, b.vz);
+  h = mix(h, b.spin); h = mix(h, b.owner ? b.owner.team.idx * 5 + b.owner.idx : -1);
+  for (const p of m.players) {
+    h = mix(h, p.x); h = mix(h, p.y); h = mix(h, p.vx); h = mix(h, p.vy);
+    h = mix(h, p.state); h = mix(h, p.frame); h = mix(h, p.dir); h = mix(h, p.charge);
+  }
+  h = mix(h, m.teams[0].selected); h = mix(h, m.teams[1].selected);
+  return h;
+}
+
+// Scripted pad: a seeded sequence of stick directions and button presses, so the
+// human-control paths (aim assist, charging, switching, slide tackles) are exercised.
+function makePad(seed) {
+  return { s: seed >>> 0 || 1, hold: 0, slot: makeInputSlot() };
+}
+function rnd(pad) {
+  pad.s = (Math.imul(pad.s, 1103515245) + 12345) >>> 0;
+  return (pad.s >>> 8) / 16777216;
+}
+function drive(pad) {
+  const s = pad.slot;
+  s.passPressed = false; s.shootPressed = false; s.sprintPressed = false;
+  if (pad.hold-- > 0) return;
+  pad.hold = 4 + Math.floor(rnd(pad) * 22);
+  const dirs = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, 0.7071], [-0.7071, -0.7071]];
+  const d = dirs[Math.floor(rnd(pad) * dirs.length)];
+  s.mx = d[0]; s.my = d[1];
+  const shoot = rnd(pad) < 0.3, sprint = rnd(pad) < 0.45, pass = rnd(pad) < 0.3;
+  s.shootPressed = shoot && !s.shoot; s.shoot = shoot;
+  s.sprintPressed = sprint && !s.sprint; s.sprint = sprint;
+  s.passPressed = pass && !s.pass; s.pass = pass;
+}
+
+function run(c) {
+  const p0 = makePad(c.seed * 31 + 7), p1 = makePad(c.seed * 131 + 3);
+  const opts = { mode: c.mode, difficulty: c.difficulty, seed: c.seed, ctrl0: p0.slot, ctrl1: p1.slot };
+  if (c.skills) opts.skills = c.skills;
+  if (c.halfSeconds) opts.halfSeconds = c.halfSeconds;
+  const m = createMatch(opts);
+  let h = 2166136261, guard = 0;
+  while (m.state !== ST.FULLTIME) {
+    if (m.state === ST.HALFTIME && (c.seed & 1)) m.skip = true;
+    if (c.mode !== 'demo') { drive(p0); if (c.mode === '2p') drive(p1); }
+    stepMatch(m);
+    if (m.tick % 600 === 0) h = hashState(h, m);
+    if (++guard > 60 * 900) throw new Error(`match did not finish: ${c.id}`);
+  }
+  for (let i = 0; i < 90; i++) stepMatch(m);          // the celebration after full time
+  h = hashState(h, m);
+  return { hash: h.toString(16).padStart(8, '0'), score: `${m.score[0]}-${m.score[1]}`, ticks: m.tick };
+}
+
+const cases = [];
+for (const difficulty of ['easy', 'normal', 'hard']) {
+  for (let i = 0; i < 6; i++) cases.push({ id: `1p/${difficulty}/${i}`, mode: '1p', difficulty, seed: 9001 + i * 613 + difficulty.length });
+}
+for (let i = 0; i < 6; i++) cases.push({ id: `2p/${i}`, mode: '2p', difficulty: 'normal', seed: 4242 + i * 977 });
+for (let i = 0; i < 6; i++) cases.push({ id: `demo/${i}`, mode: 'demo', difficulty: 'normal', seed: 55 + i * 104729 });
+for (let i = 0; i < 4; i++) cases.push({ id: `skills/${i}`, mode: 'demo', difficulty: 'normal', seed: 811 + i * 37, skills: i & 1 ? ['hard', 'easy'] : ['easy', 'hard'], halfSeconds: 60 });
+
+const out = {};
+for (const c of cases) out[c.id] = run(c);
+
+if (process.argv.includes('--write')) {
+  writeFileSync(BASELINE, JSON.stringify(out, null, 1) + '\n');
+  console.log(`wrote ${cases.length} cases to ${BASELINE}`);
+  process.exit(0);
+}
+const base = JSON.parse(readFileSync(BASELINE, 'utf8'));
+let bad = 0;
+for (const c of cases) {
+  const a = out[c.id], b = base[c.id];
+  if (!b || a.hash !== b.hash || a.score !== b.score || a.ticks !== b.ticks) {
+    bad++;
+    console.log(`DIFF  ${c.id}: now ${a.hash} ${a.score} ${a.ticks}  baseline ${b ? `${b.hash} ${b.score} ${b.ticks}` : 'missing'}`);
+  }
+}
+console.log(bad ? `${bad}/${cases.length} cases differ from the baseline` : `${cases.length}/${cases.length} cases identical to the baseline`);
+process.exit(bad ? 1 : 0);
