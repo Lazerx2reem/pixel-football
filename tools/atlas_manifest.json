@@ -1,0 +1,30 @@
+{
+  "sprites": [
+    { "name": "kit0", "size": [288, 72], "cells": [12, 3], "outline": "INK", "stand": 20, "tolerance": 90, "dark_boost": 1.8, "parts": [
+      {"file": "player_act_down.png", "grid": [2, 2], "to": [[[0, 0]], [[1, 0]], [[6, 0]], [[7, 0]]], "ref": [0, 1]},
+      {"file": "player_run_down.png", "grid": [2, 2], "to": [[[2, 0]], [[3, 0]], [[4, 0]], [[5, 0]]]},
+      {"file": "player_act_up.png", "grid": [2, 2], "to": [[[0, 1]], [[1, 1]], [[6, 1]], [[7, 1]]], "ref": [0, 1]},
+      {"file": "player_run_up.png", "grid": [2, 2], "to": [[[2, 1]], [[3, 1]], [[4, 1]], [[5, 1]]]},
+      {"file": "player_act_side.png", "grid": [2, 2], "to": [[[0, 2]], [[1, 2]], [[6, 2]], [[7, 2]]], "ref": [0, 1]},
+      {"file": "player_run_side.png", "grid": [2, 2], "to": [[[2, 2]], [[3, 2]], [[4, 2]], [[5, 2]]]},
+      {"file": "player_slide_down.png", "grid": [2, 2], "to": [[], [[8, 0]], [[9, 0]], []], "ref": [0]},
+      {"file": "player_slide_up.png", "grid": [2, 2], "to": [[], [[8, 1]], [[9, 1]], []], "ref": [0]},
+      {"file": "player_slide_side.png", "grid": [2, 2], "to": [[], [[8, 2]], [[9, 2]], []], "ref": [0]},
+      {"file": "player_cheer.png", "grid": [2, 2], "to": [[], [[10, 0], [10, 1], [10, 2]], [[11, 0], [11, 1], [11, 2]], []], "ref": [0]}
+    ] },
+    {"name": "kit1", "from": "kit0", "remap": {"SKIN": "TAN", "TAN": "BROWN1", "SALMON": "TAN", "BROWN0": "INK", "BROWN1": "NIGHT"}},
+    {"name": "kit2", "from": "kit0", "remap": {"BROWN0": "ORANGE", "BROWN1": "YELLOW"}},
+    {"name": "kit3", "from": "kit0", "remap": {"SKY": "YELLOW", "BLUE": "ORANGE", "CYAN": "CREAM", "CHALK": "NAVY", "WHITE": "SLATE", "PALE": "NIGHT", "BROWN0": "MAROON", "BROWN1": "RUST"}},
+    {"name": "kit4", "from": "kit0", "remap": {"SKY": "RED", "BLUE": "MAROON", "CYAN": "SALMON", "CHALK": "NAVY", "WHITE": "SLATE", "PALE": "NIGHT", "SKIN": "BROWN1", "TAN": "BROWN0", "SALMON": "BROWN1", "BROWN0": "INK", "BROWN1": "NIGHT"}},
+    {"name": "kit5", "from": "kit0", "remap": {"SKY": "RED", "BLUE": "MAROON", "CYAN": "SALMON", "CHALK": "NAVY", "WHITE": "SLATE", "PALE": "NIGHT"}},
+    {"name": "kit6", "from": "kit0", "remap": {"SKY": "RED", "BLUE": "MAROON", "CYAN": "SALMON", "CHALK": "NAVY", "WHITE": "SLATE", "PALE": "NIGHT", "BROWN0": "MAROON", "BROWN1": "RUST"}},
+    {"name": "kit7", "from": "kit0", "remap": {"SKY": "LIME", "BLUE": "G4", "CYAN": "CREAM", "CHALK": "NAVY", "WHITE": "SLATE", "PALE": "NIGHT", "SKIN": "TAN", "TAN": "BROWN1", "SALMON": "TAN", "BROWN0": "INK", "BROWN1": "NIGHT"}},
+    {"name": "emblem", "file": "title_emblem.png", "tolerance": 90},
+    {"name": "tower", "file": "tower.png"},
+    {"name": "ball", "file": "ball.png", "grid": [4, 1], "cell": [6, 6], "pitch": [8, 6]},
+    {"name": "ball_big", "file": "ball.png", "grid": [4, 1], "cell": [8, 8], "pitch": [8, 8]},
+    {"name": "crowd", "file": "crowd.png", "grid": [3, 4], "bg": "keep"},
+    {"name": "goal", "file": "goal.png"},
+    {"name": "pitch", "file": "pitch.png", "bg": "keep"}
+  ]
+}
