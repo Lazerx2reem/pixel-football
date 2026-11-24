@@ -83,10 +83,16 @@ function makeTeam(idx, side, skill, ctrl) {
     // Lock mode, stats only: ticks since the human's slot last had any stick/button input
     // (an integer, saturating; born idle so a pad nobody touches earns no control share).
     idleTicks: IDLE_TICKS,
+    // Opt-in (createMatch autoSwitch / mateDefend). autoSwitch state: swCd cooldown before
+    // the next automatic switch, swT time to the next loose-ball check, swTick the tick it
+    // last ran (a gap = a stoppage), swOwn the team that last owned the ball, swPassN the
+    // m.passSeq seen, swLost / swPass pending "lost the ball" / "the CPU passed" switches.
+    autoSwitch: false, mateDefend: false,
+    swCd: D, swT: D, swTick: -10, swOwn: -1, swPassN: 0, swLost: false, swPass: false,
   };
   const pc = team.perc;
   pc.x = FIELD.cx; pc.y = FIELD.cy; pc.z = pc.vx = pc.vy = pc.vz = 0; team.percDelay = 0;
-  team.call = 0;
+  team.call = 0; team.swCd = 0; team.swT = 0;
   for (let i = 0; i < 5; i++) team.players.push(makePlayer(team, i));
   return team;
 }
@@ -100,6 +106,12 @@ function makeTeam(idx, side, skill, ctrl) {
 //   lock     [l0, l1]          1..4 = the only player that side's human controls, -1 = none
 //   info     [{ name, chip }, { name, chip }] -> m.info (default TEAM_INFO)
 //   names    string[10]        -> m.pname, indexed by player gi (default null)
+// Opt-in options (any mode; off by default, and with them off nothing changes):
+//   autoSwitch [b0, b1]  automatic player switching for that side's human (no effect without
+//                        ctrl, or in lock mode): see autoSwitch() below
+//   mateDefend [b0, b1]  the human side's AI mates help defend: while the opposition has the
+//                        ball and the human is not on it, the cover man presses the carrier
+//                        (with the side's aggression / slide; see ai.js thinkTeam)
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
@@ -125,6 +137,7 @@ export function createMatch(opts) {
     kickoffTeam: 0, firstKick: 0, scorer: null, lastGoalTeam: -1,
     restart: { x: D, y: D, team: 0, keeper: false },
     passTarget: null, passT: D, skip: false,
+    passSeq: 0,                     // targeted passes played so far (autoSwitch reads it)
     // Career presentation: team names/chips for the HUD, player names by gi (or null).
     info: opts.info || TEAM_INFO, pname: opts.names || null,
     // Statistics, written by the sim and never read by it.
@@ -158,6 +171,10 @@ export function createMatch(opts) {
       if (l !== -1 && !(l >= 1 && l <= 4 && (l | 0) === l)) throw new Error(`createMatch: bad lock ${l}`);
       m.teams[t].lock = l;
     }
+  }
+  for (let t = 0; t < 2; t++) {
+    m.teams[t].autoSwitch = !!(opts.autoSwitch && opts.autoSwitch[t]);
+    m.teams[t].mateDefend = !!(opts.mateDefend && opts.mateDefend[t]);
   }
   setupKickoff(m, 0);
   return m;
@@ -330,7 +347,7 @@ function doPass(m, p) {
   kick(m, p, rx, ry, loft ? spd * 0.92 : spd, loft, 0);
   m.shotBy = null;
   stat(m, p, PSTAT.PASSES); m.passFrom = p;
-  m.passTarget = t; m.passT = 0;
+  m.passTarget = t; m.passT = 0; m.passSeq++;
   if (team.ctrl && !t.keeper && team.lock < 0) team.selected = t.idx;
 }
 
@@ -871,6 +888,114 @@ function switchSelection(m, team) {
   if (pick > 0 && pick !== team.selected) {
     team.selected = pick;
     emit(m, EV.SWITCH, team.idx, 0, 0);
+    // A manual switch wins: no automatic one for a moment, and nothing pending.
+    if (team.autoSwitch) { team.swCd = SW_COOLDOWN; team.swLost = false; team.swPass = false; }
+  }
+}
+
+// ---- automatic player switching (opt-in: team.autoSwitch) ------------------------------
+// Runs at the start of every live tick, before the AI thinks, for a side with autoSwitch on.
+// It acts only for a human (ctrl) outside lock mode, while his side does not have the ball
+// and his player is not mid-slide/dive, never within SW_COOLDOWN of any switch, and never
+// picks the keeper. Three triggers, in this order:
+//   1 lost the ball: possession went from us to them (tackle, interception, steal; not a
+//     keeper's catch) -> the mate quickest to the carrier (switchSelection's distance, +60 when
+//     not on his feet), a little in favour of one goal-side of the ball; kept if it is already
+//     the selected player;
+//   2 the CPU passed: an opponent played a targeted pass -> the mate nearest the point where
+//     the receiver meets the ball (the receiver projected onto the ball's path);
+//   3 loose ball: no owner, no pass in flight (ours is handled by takeBall) -> checked every
+//     SW_LOOSE_EVERY s; switches when a mate is clearly nearer: SW_LOOSE_PX closer AND within
+//     SW_LOOSE_K of the selected player's distance. The band works both ways (hysteresis):
+//     going back needs the old player to be clearly nearer in turn.
+// A trigger that cannot act yet (cooldown, a slide) stays pending while it still applies.
+// No random draws, no allocation.
+const SW_COOLDOWN = 0.35;
+const SW_LOOSE_EVERY = 0.25;
+const SW_LOOSE_PX = 24;
+const SW_LOOSE_K = 0.7;
+const SW_GOALSIDE = 12;
+
+function autoSelect(m, team, pick) {
+  team.swLost = false; team.swPass = false; team.swCd = SW_COOLDOWN;
+  if (pick <= 0 || pick === team.selected) return;
+  team.selected = pick;
+  emit(m, EV.SWITCH, team.idx, 0, 0);
+}
+
+function autoSwitch(m, team, dt) {
+  const b = m.ball, o = b.owner;
+  const fresh = m.tick !== team.swTick + 1;
+  team.swTick = m.tick;
+  if (team.swCd > 0) team.swCd -= dt;
+  if (team.swT > 0) team.swT -= dt;
+  if (fresh) {
+    // First live tick after a stoppage: start tracking, nothing carried over.
+    team.swLost = false; team.swPass = false; team.swT = 0;
+    team.swOwn = o === null ? -1 : o.team.idx; team.swPassN = m.passSeq;
+    return;
+  }
+  // Events since the last tick.
+  if (o !== null) {
+    const ot = o.team.idx;
+    if (ot === team.idx) { team.swLost = false; team.swPass = false; }
+    else if (team.swOwn === team.idx && !o.holding) team.swLost = true;
+    team.swOwn = ot;
+  } else team.swLost = false;
+  if (m.passSeq !== team.swPassN) {
+    team.swPassN = m.passSeq;
+    if (m.passTarget !== null && m.passTarget.team !== team) team.swPass = true;
+  }
+  if (m.passTarget === null || m.passTarget.team === team || o !== null) team.swPass = false;
+
+  if (!team.ctrl || team.lock >= 0) return;
+  if (o !== null && o.team === team) return;
+  const sel = team.players[team.selected];
+  if (sel.state === PS.SLIDE || sel.state === PS.DIVE || team.swCd > 0) return;
+
+  if (team.swLost) {
+    let best = team.selected, bd = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const p = team.players[i];
+      let d = Math.sqrt((p.x - b.x) * (p.x - b.x) + (p.y - b.y) * (p.y - b.y));
+      if (p.state !== PS.NORMAL) d += 60;
+      if ((p.x - b.x) * team.side < 0) d -= SW_GOALSIDE;
+      if (d < bd || (d === bd && i === team.selected)) { bd = d; best = i; }
+    }
+    autoSelect(m, team, best);
+    return;
+  }
+  if (team.swPass) {
+    const t = m.passTarget;
+    let px = t.x, py = t.y;
+    const sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+    if (sp > 1) {
+      const ux = b.vx / sp, uy = b.vy / sp;
+      let s = (t.x - b.x) * ux + (t.y - b.y) * uy;
+      if (s < 0) s = 0;
+      px = b.x + ux * s; py = b.y + uy * s;
+    }
+    let best = team.selected, bd = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const p = team.players[i];
+      let d = Math.sqrt((p.x - px) * (p.x - px) + (p.y - py) * (p.y - py));
+      if (p.state !== PS.NORMAL) d += 60;
+      if (d < bd) { bd = d; best = i; }
+    }
+    autoSelect(m, team, best);
+    return;
+  }
+  if (o === null && m.passTarget === null && team.swT <= 0) {
+    team.swT = SW_LOOSE_EVERY;
+    let best = -1, bd = 1e9, ds = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const p = team.players[i];
+      let d = Math.sqrt((p.x - b.x) * (p.x - b.x) + (p.y - b.y) * (p.y - b.y));
+      if (p.state !== PS.NORMAL) d += 60;
+      if (i === team.selected) ds = d;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best > 0 && best !== team.selected && bd <= ds - SW_LOOSE_PX && bd <= ds * SW_LOOSE_K) autoSelect(m, team, best);
   }
 }
 
@@ -908,6 +1033,8 @@ function humanCmd(m, team) {
 // ---- flow -------------------------------------------------------------------
 function simulate(m, dt, live) {
   if (live) {
+    if (m.teams[0].autoSwitch) autoSwitch(m, m.teams[0], dt);
+    if (m.teams[1].autoSwitch) autoSwitch(m, m.teams[1], dt);
     thinkTeam(m, m.teams[0], dt);
     thinkTeam(m, m.teams[1], dt);
     if (m.teams[0].ctrl) humanCmd(m, m.teams[0]);

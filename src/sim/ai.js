@@ -445,6 +445,38 @@ function defendThink(team, opp, p, owner) {
   S[TX] = tx; S[TY] = ty; moveTo(p, d > 50, 5);
 }
 
+// Close the carrier down; timid teams stand off, bold ones dive in (and may slide).
+function pressCarrier(m, team, p, owner, dt) {
+  const pc = team.perc, sk = team.skill, a = p.ai, c = p.cmd;
+  const gx = ownGoalX(team), gy = FIELD.cy;
+  let stand = (1 - sk.aggression) * 10 * sk.pressDist;
+  const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
+  if (dg < 150) stand *= 0.3;
+  if (Math.sqrt(owner.vx * owner.vx + owner.vy * owner.vy) < 20) stand = 0;      // standing still: go and take it
+  const d = Math.sqrt((pc.x - p.x) * (pc.x - p.x) + (pc.y - p.y) * (pc.y - p.y));
+  const lead = Math.min(0.3, d / 90);
+  const tx = pc.x + owner.vx * lead + (dxg / dg) * stand;
+  const ty = pc.y + owner.vy * lead + (dyg / dg) * stand;
+  S[TX] = tx; S[TY] = ty; moveTo(p, d > 24, 1.5);
+  if (d < 18 && d > 8 && a.slideCd <= 0 && m.rng.next() < sk.slide * dt) slideAt(team, p, owner);
+}
+
+function slideAt(team, p, owner) {
+  const pc = team.perc, a = p.ai, c = p.cmd;
+  const sx = pc.x + owner.vx * 0.2 - p.x, sy = pc.y + owner.vy * 0.2 - p.y;
+  const sl = Math.sqrt(sx * sx + sy * sy) || 1;
+  c.mx = sx / sl; c.my = sy / sl; c.tacklePressed = true;
+  a.slideCd = 1.6;
+}
+
+// mateDefend (opt-in, a human side outside lock mode, the opposition on the ball): the
+// cover man - goal-side of the ball - steps up and presses the carrier once it is within
+// MATE_PRESS_NEAR of him, unless the human is already on it (within MATE_PRESS_CLEAR of the
+// ball and goal-side of it). Holding his cover spot he may still slide in when the carrier
+// passes close (8..18 px, at the side's slide rate). The human always stays the chaser.
+const MATE_PRESS_CLEAR = 24;
+const MATE_PRESS_NEAR = 22;
+
 // ---- entry ------------------------------------------------------------------
 export function thinkTeam(m, team, dt) {
   const b = m.ball, sk = team.skill, rng = m.rng, side = team.side;
@@ -465,7 +497,7 @@ export function thinkTeam(m, team, dt) {
   team.marked = null;
 
   // Who goes to the ball: best intercept time, with hysteresis.
-  let chaser = null, cover = null;
+  let chaser = null, cover = null, press = false, mateHelp = false;
   if (!weHave) {
     prepBall(pc);
     let bt = 1e9;
@@ -501,6 +533,14 @@ export function thinkTeam(m, team, dt) {
       if (d < bd) { bd = d; cover = p; }
     }
     if (cover !== null) { cover.ai.ix = cx; cover.ai.iy = cy; }
+    if (cover !== null && assist && theyHave && team.mateDefend && !owner.holding) {
+      mateHelp = true;
+      const hp = team.players[human];
+      const hOn = (hp.x - pc.x) * side < 0 &&
+        Math.sqrt((hp.x - pc.x) * (hp.x - pc.x) + (hp.y - pc.y) * (hp.y - pc.y)) <= MATE_PRESS_CLEAR;
+      press = !hOn && (cover.x - pc.x) * side < 0 &&
+        Math.sqrt((cover.x - pc.x) * (cover.x - pc.x) + (cover.y - pc.y) * (cover.y - pc.y)) < MATE_PRESS_NEAR;
+    }
   }
   team.chaser = chaser; team.cover = cover;
   S[PHASE] = weHave ? sk.push : theyHave ? -sk.drop : 0;
@@ -526,29 +566,20 @@ export function thinkTeam(m, team, dt) {
       } else if (owner.holding) {
         defendThink(team, opp, p, owner);
       } else {
-        // Close the carrier down; timid teams stand off, bold ones dive in.
-        let stand = (1 - sk.aggression) * 10 * sk.pressDist;
-        const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
-        if (dg < 150) stand *= 0.3;
-        if (Math.sqrt(owner.vx * owner.vx + owner.vy * owner.vy) < 20) stand = 0;      // standing still: go and take it
-        const d = Math.sqrt((pc.x - p.x) * (pc.x - p.x) + (pc.y - p.y) * (pc.y - p.y));
-        const lead = Math.min(0.3, d / 90);
-        const tx = pc.x + owner.vx * lead + (dxg / dg) * stand;
-        const ty = pc.y + owner.vy * lead + (dyg / dg) * stand;
-        S[TX] = tx; S[TY] = ty; moveTo(p, d > 24, 1.5);
-        if (d < 18 && d > 8 && a.slideCd <= 0 && rng.next() < sk.slide * dt) {
-          const sx = pc.x + owner.vx * 0.2 - p.x, sy = pc.y + owner.vy * 0.2 - p.y;
-          const sl = Math.sqrt(sx * sx + sy * sy) || 1;
-          c.mx = sx / sl; c.my = sy / sl; c.tacklePressed = true;
-          a.slideCd = 1.6;
-        }
+        pressCarrier(m, team, p, owner, dt);
       }
     } else if (weHave) {
       supportThink(m, team, opp, p, owner, dt);
+    } else if (p === cover && press) {
+      pressCarrier(m, team, p, owner, dt);
     } else if (p === cover) {
       const d = Math.sqrt((a.ix - p.x) * (a.ix - p.x) + (a.iy - p.y) * (a.iy - p.y));
       a.supX = a.ix; a.supY = a.iy;
       S[TX] = a.ix; S[TY] = a.iy; moveTo(p, d > 30, 4);
+      if (mateHelp) {
+        const db = Math.sqrt((pc.x - p.x) * (pc.x - p.x) + (pc.y - p.y) * (pc.y - p.y));
+        if (db < 18 && db > 8 && a.slideCd <= 0 && rng.next() < sk.slide * dt) slideAt(team, p, owner);
+      }
     } else {
       defendThink(team, opp, p, owner);
     }

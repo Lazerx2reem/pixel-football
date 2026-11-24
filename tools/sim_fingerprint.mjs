@@ -68,6 +68,7 @@ function run(c) {
   const p0 = makePad(c.seed * 31 + 7), p1 = makePad(c.seed * 131 + 3);
   const opts = { mode: c.mode, difficulty: c.difficulty, seed: c.seed, ctrl0: p0.slot, ctrl1: p1.slot };
   if (c.skills) opts.skills = c.skills;
+  if (c.autoSwitch) opts.autoSwitch = c.autoSwitch;
   if (c.halfSeconds) opts.halfSeconds = c.halfSeconds;
   const m = createMatch(opts);
   let h = 2166136261, guard = 0;
@@ -90,6 +91,9 @@ for (const difficulty of ['easy', 'normal', 'hard']) {
 for (let i = 0; i < 6; i++) cases.push({ id: `2p/${i}`, mode: '2p', difficulty: 'normal', seed: 4242 + i * 977 });
 for (let i = 0; i < 6; i++) cases.push({ id: `demo/${i}`, mode: 'demo', difficulty: 'normal', seed: 55 + i * 104729 });
 for (let i = 0; i < 4; i++) cases.push({ id: `skills/${i}`, mode: 'demo', difficulty: 'normal', seed: 811 + i * 37, skills: i & 1 ? ['hard', 'easy'] : ['easy', 'hard'], halfSeconds: 60 });
+// Opt-in automatic player switching (createMatch autoSwitch), appended after the 34 above.
+for (let i = 0; i < 3; i++) cases.push({ id: `auto/1p/${i}`, mode: '1p', difficulty: 'normal', seed: 7301 + i * 811, autoSwitch: [true, false] });
+for (let i = 0; i < 3; i++) cases.push({ id: `auto/2p/${i}`, mode: '2p', difficulty: 'normal', seed: 6203 + i * 977, autoSwitch: [true, true] });
 
 const out = {};
 for (const c of cases) out[c.id] = run(c);

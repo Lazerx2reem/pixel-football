@@ -97,7 +97,8 @@ const row = (m, gi, k) => m.pstat[gi * PSTAT_N + k];
 {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
-  report('a', r.status === 0 && /^34\/34 cases identical/.test(line), `fingerprint: ${line}`);
+  // the 34 original cases plus 6 with autoSwitch on, appended
+  report('a', r.status === 0 && /^40\/40 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
@@ -563,6 +564,164 @@ function drivePro(m, team, pro, slot, st) {
     res.push(`${dir === 1 ? 'facing goal' : dir === -1 ? 'backwards' : 'square'}: shot counted ${shot}, shotBy ${m.shotBy === pro ? 'pro' : m.shotBy === null ? 'null' : 'other'}`);
   }
   report('k', ok, `human shots from the kick-off spot (SHOTS always counted, shotBy only when aimed at goal): ${res.join('; ')}`);
+}
+
+// ---- (l) automatic player switching (createMatch autoSwitch) ---------------------------------
+// Scripted scenes: a 1p match with an idle pad, past the first live tick; every player and the
+// ball are put on fixed spots (velocities 0) before each step, so the scene stays still.
+{
+  const R = [];
+  let ok = true;
+  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
+  const C = { x: FIELD.cx - 60, y: FIELD.cy };
+  const switched = (m, t) => { for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.SWITCH && m.ev.a[k] === t) return true; return false; };
+  function scene(seed, extra = {}) {
+    const pad = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: pad, autoSwitch: [true, false], ...extra });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    stepMatch(m);                              // tracking starts (our kick-off: we own it)
+    return { m, pad, team: m.teams[0], opp: m.teams[1] };
+  }
+  // spots: { [gi]: [dx, dy] } relative to C (missing players parked far away); ball: [dx, dy].
+  function put(m, spots, ball, owner) {
+    for (const p of m.players) {
+      const s = spots[p.gi];
+      const x = s ? C.x + s[0] : p.team.idx ? FIELD.x1 - 30 : FIELD.x0 + 40 + p.idx * 12;
+      const y = s ? C.y + s[1] : p.team.idx ? FIELD.y0 + 20 + p.idx * 40 : FIELD.y1 - 20;
+      p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0;
+    }
+    const b = m.ball;
+    if (owner !== undefined) b.owner = owner;
+    if (ball) { b.x = b.px = C.x + ball[0]; b.y = b.py = C.y + ball[1]; b.z = 0; b.vx = 0; b.vy = 0; b.vz = 0; }
+  }
+  const D = Math.round(0.35 / DT);             // the cooldown in ticks
+
+  // 1 lost the ball: the opposition takes it off our (stunned) selected player. The goal-side
+  // mate at 40 px beats the upfield one at 32 px; the stunned selected player counts +60.
+  {
+    const { m, team, opp } = scene(41);
+    const sp = { 3: [-3, 8], 4: [-40, 0], 1: [30, 10], 2: [-100, 60], 8: [4, 0] };
+    put(m, sp, [0, 0], opp.players[3]);
+    team.players[3].state = PS.STUN; team.players[3].stateT = 0; team.players[3].stateDur = 1;
+    stepMatch(m);
+    need(team.selected === 4 && switched(m, 0), `lost the ball -> mate 4 (goal-side, 40 px) over mate 1 (32 px, upfield): selected ${team.selected}`);
+    // already the best: the selected player, on his feet and goal-side, keeps it
+    const k = scene(41);
+    put(k.m, { 3: [-15, 0], 4: [-40, 0], 1: [30, 10], 8: [4, 0] }, [0, 0], k.opp.players[3]);
+    stepMatch(k.m);
+    need(k.team.selected === 3 && !switched(k.m, 0), `lost the ball, the selected player is already the best -> kept: selected ${k.team.selected}`);
+  }
+  // 2 the CPU passes: their carrier plays it to their no. 4; our mate nearest the receiver gets it.
+  {
+    const { m, team, opp } = scene(42);
+    const sp = { 8: [0, 0], 9: [0, 70], 3: [-60, -40], 4: [-20, 20], 2: [12, 75], 1: [-120, 0] };
+    put(m, sp, [0, 0], opp.players[3]);
+    for (let i = 0; i < D + 4; i++) {          // their ball: the "lost" switch first, then its cooldown
+      put(m, sp, null);
+      const c = opp.players[3]; c.ai.decT = 10; c.ai.act = ACT.NONE; c.state = PS.NORMAL;
+      stepMatch(m);
+    }
+    const before = team.selected, seq = m.passSeq;
+    put(m, sp, null);
+    const c = opp.players[3]; c.ai.decT = 10; c.ai.act = ACT.PASS; c.ai.passTo = opp.players[4]; c.kickCd = 0;
+    stepMatch(m);
+    const passed = m.passSeq === seq + 1 && m.passTarget === opp.players[4];
+    stepMatch(m);
+    need(passed && team.selected === 2 && switched(m, 0), `CPU pass (played ${passed}) -> the mate nearest the receiver (2): selected ${before} -> ${team.selected}`);
+  }
+  // 3 loose ball: switches when a mate is clearly nearer (30 v 60 px), not when only slightly
+  // nearer (45 v 60 px), and never to the keeper.
+  {
+    const a = scene(43);
+    const spA = { 3: [0, 60], 4: [0, -30], 1: [-100, 40], 2: [-100, -40] };
+    put(a.m, spA, [0, 0], null);
+    let t = -1;
+    for (let i = 0; i < 3 && t < 0; i++) { stepMatch(a.m); if (a.team.selected === 4) t = i; put(a.m, spA, [0, 0]); }
+    need(t >= 0, `loose ball, mate clearly nearer (30 v 60 px) -> switched (tick ${t})`);
+    const b = scene(43);
+    const spB = { 3: [0, 60], 4: [0, -45], 1: [-100, 40], 2: [-100, -40] };
+    let n = 0;
+    put(b.m, spB, [0, 0], null);
+    for (let i = 0; i < 40; i++) { stepMatch(b.m); if (switched(b.m, 0)) n++; put(b.m, spB, [0, 0]); }
+    need(b.team.selected === 3 && n === 0, `loose ball, mate only slightly nearer (45 v 60 px) -> no switch in 40 ticks: selected ${b.team.selected}`);
+    const k = scene(44);
+    const gx = FIELD.x0 + 26 - C.x;
+    const spK = { 0: [gx - 14, 0], 3: [gx + 80, 0], 4: [gx + 70, 30], 1: [gx + 100, -40], 2: [gx + 100, 40] };
+    put(k.m, spK, [gx, 0], null);
+    let kept = true;
+    for (let i = 0; i < 40; i++) { stepMatch(k.m); if (k.team.selected === 0) kept = false; put(k.m, spK, [gx, 0]); }
+    need(kept, `loose ball next to our keeper (14 px) -> never the keeper: selected ${k.team.selected}`);
+  }
+  // Cooldown: a manual switch (PASS) 3 -> 4, then the loose-ball rule wants 3 back (10 v 50 px).
+  {
+    const { m, pad, team } = scene(45);
+    const sp = { 3: [0, 10], 4: [0, -50], 1: [-100, 40], 2: [-100, -40] };
+    put(m, sp, [0, 0], null);
+    for (let i = 0; i < D + 2; i++) { stepMatch(m); put(m, sp, [0, 0]); }     // settle: nothing to do (3 is nearest)
+    pad.passPressed = true; pad.pass = true;
+    stepMatch(m);
+    pad.passPressed = false; pad.pass = false;
+    const manual = team.selected === 4 && switched(m, 0);
+    let back = -1;
+    for (let i = 1; i <= 60 && back < 0; i++) { put(m, sp, [0, 0]); stepMatch(m); if (team.selected === 3) back = i; }
+    need(manual && back >= D && back <= D + 16, `manual switch 3 -> 4 (${manual}); the automatic one back to 3 waits out the cooldown: after ${back} ticks (>= ${D})`);
+  }
+  // Our side has the ball (the keeper holds it): no switch, though a mate is far nearer.
+  {
+    const { m, team } = scene(46);
+    const kp = team.players[0];
+    const gx = FIELD.x0 + 20 - C.x;
+    const sp = { 0: [gx, 0], 3: [gx + 90, 0], 4: [gx + 15, 25], 1: [gx + 120, -40], 2: [gx + 120, 40] };
+    put(m, sp, [gx + 3, 0], kp); kp.holding = true;
+    let n = 0;
+    for (let i = 0; i < 30 && m.ball.owner === kp; i++) { stepMatch(m); if (switched(m, 0)) n++; put(m, sp, null); kp.ai.holdT = 0; }
+    need(team.selected === 3 && n === 0, `our keeper holds the ball -> no switch: selected ${team.selected}`);
+  }
+  // Whole matches, idle pad: off -> no SWITCH event at all; on -> switches, never with our side
+  // on the ball at the start of the tick, never the keeper, never two within the cooldown.
+  {
+    const seeds = [501, 502, 503, 504, 505, 506];
+    let offN = 0, onN = 0, owned = 0, keeper = 0, close = 0, minGap = 1e9;
+    for (const seed of seeds) {
+      for (const auto of [false, true]) {
+        const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: makeInputSlot(), autoSwitch: [auto, false] });
+        const team = m.teams[0];
+        let last = -1e9, ours = false;
+        play(m, {
+          skip: true,
+          each(m) { const o = m.ball.owner; ours = o !== null && o.team === team; },
+          after(m) {
+            if (team.selected === 0) keeper++;
+            if (!switched(m, 0)) return;
+            if (!auto) { offN++; return; }
+            onN++;
+            if (ours) owned++;
+            const gap = m.tick - last;
+            if (gap < minGap) minGap = gap;
+            if (gap < D) close++;
+            last = m.tick;
+          },
+        });
+      }
+    }
+    need(offN === 0, `option off: ${offN} automatic switches in ${seeds.length} matches`);
+    need(onN > 50 && owned === 0 && keeper === 0 && close === 0,
+      `option on: ${onN} switches in ${seeds.length} matches; with our side on the ball ${owned}, keeper selected ${keeper}, closer than ${D} ticks ${close} (min gap ${minGap})`);
+  }
+  // Lock mode (career pro) never switches, even with the option on.
+  {
+    let bad = 0, ev = 0;
+    for (const seed of [601, 602]) {
+      const m = createMatch({
+        mode: 'career', seed, profiles: [AI.normal, AI.normal], players: players(),
+        ctrl0: makeInputSlot(), lock: [3, -1], autoSwitch: [true, false],
+      });
+      play(m, { skip: true, after(m) { if (m.teams[0].selected !== 3) bad++; if (switched(m, 0)) ev++; } });
+    }
+    need(bad === 0 && ev === 0, `lock mode with autoSwitch on: selected != lock on ${bad} ticks, SWITCH events ${ev}`);
+  }
+  report('l', ok, `auto-switch: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

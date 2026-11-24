@@ -168,5 +168,35 @@
   "hash": "e2038f38",
   "score": "2-0",
   "ticks": 8287
+ },
+ "auto/1p/0": {
+  "hash": "b07a11a0",
+  "score": "0-17",
+  "ticks": 15912
+ },
+ "auto/1p/1": {
+  "hash": "49b157aa",
+  "score": "0-16",
+  "ticks": 15967
+ },
+ "auto/1p/2": {
+  "hash": "057f48bd",
+  "score": "1-19",
+  "ticks": 16764
+ },
+ "auto/2p/0": {
+  "hash": "b71e81a8",
+  "score": "0-1",
+  "ticks": 11472
+ },
+ "auto/2p/1": {
+  "hash": "8ea5bb82",
+  "score": "1-1",
+  "ticks": 11991
+ },
+ "auto/2p/2": {
+  "hash": "8a419742",
+  "score": "4-2",
+  "ticks": 12944
  }
 }
