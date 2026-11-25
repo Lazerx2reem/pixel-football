@@ -4,8 +4,15 @@
 //   3. hud    -> lit FBO: palette-exact UI sprites drawn unlit on top
 //   4. present-> canvas: integer upscale, letterbox, optional scanlines/vignette
 // Everything samples with NEAREST and the camera is always a whole pixel.
+//
+// Menu screens (career, teams, extras) skip 1-3: beginMenu() points the sprite batch at a
+// separate 400x225 menu FBO (cleared to INK), the screen is drawn there unlit with palette
+// tints only (palette-exact, like the HUD), and present() upscales that FBO with its own
+// integer scale. Menu panels are opaque over the whole view, so no match is drawn behind.
+// Which target is presented is decided per frame (beginWorld / beginMenu), so a frame is
+// never shown at the wrong size, and switching allocates nothing.
 
-import { VIEW_W, VIEW_H, LIGHTING } from './config.js';
+import { VIEW_W, VIEW_H, MENU_W, MENU_H, LIGHTING } from './config.js';
 import { PAL_F, PALETTE_SIZE } from './palette.js';
 import { program, uniforms, texture, framebuffer } from './gl.js';
 
@@ -129,7 +136,16 @@ export class Renderer {
     this.data = new Float32Array(maxSprites * FLOATS_PER_SPRITE);
     this.n = 0;
     this.scale = 1;
-    this.vx = 0; this.vy = 0;       // letterbox origin in device pixels
+    this.vx = 0; this.vy = 0;       // letterbox origin in device pixels (match / title view)
+    this.menuScale = 1;
+    this.mvx = 0; this.mvy = 0;     // the same for the 400x225 menu view
+    this.menuMode = false;          // the frame being built is a menu frame (beginMenu)
+    this.targetW = VIEW_W;          // size of the target the sprite batch draws into
+    this.targetH = VIEW_H;
+    this.viewW = VIEW_W;            // the last presented frame: size, scale, letterbox origin
+    this.viewH = VIEW_H;
+    this.viewScale = 1;
+    this.viewX = 0; this.viewY = 0;
     this.fx = true;
     this.lightCount = 0;
     this.lights = new Float32Array(MAX_LIGHTS * 4);
@@ -168,6 +184,7 @@ export class Renderer {
 
     this.scene = framebuffer(gl, VIEW_W, VIEW_H);
     this.lit = framebuffer(gl, VIEW_W, VIEW_H);
+    this.menu = framebuffer(gl, MENU_W, MENU_H);
 
     gl.useProgram(this.postProg);
     gl.uniform3fv(this.postU.uPal, PAL_F);
@@ -195,7 +212,8 @@ export class Renderer {
     t.w = source.width; t.h = source.height;
   }
 
-  // Backing store = device pixels; pick the largest whole-number scale that fits.
+  // Backing store = device pixels; pick the largest whole-number scale that fits, for the
+  // match view (320x180) and the menu view (400x225) each.
   resize(deviceW, deviceH) {
     const c = this.canvas;
     if (c.width !== deviceW || c.height !== deviceH) {
@@ -207,6 +225,11 @@ export class Renderer {
     this.scale = s;
     this.vx = Math.floor((deviceW - VIEW_W * s) / 2);
     this.vy = Math.floor((deviceH - VIEW_H * s) / 2);
+    let m = Math.floor(Math.min(deviceW / MENU_W, deviceH / MENU_H));
+    if (m < 1) m = 1;
+    this.menuScale = m;
+    this.mvx = Math.floor((deviceW - MENU_W * m) / 2);
+    this.mvy = Math.floor((deviceH - MENU_H * m) / 2);
   }
 
   // ---- sprite batch ---------------------------------------------------------
@@ -227,7 +250,7 @@ export class Renderer {
     const gl = this.gl;
     if (this.n === 0) return;
     gl.useProgram(this.spriteProg);
-    gl.uniform2f(this.spriteU.uView, VIEW_W, VIEW_H);
+    gl.uniform2f(this.spriteU.uView, this.targetW, this.targetH);
     gl.uniform2f(this.spriteU.uTex, tex.w, tex.h);
     gl.bindTexture(gl.TEXTURE_2D, tex.tex);
     gl.bindVertexArray(this.vao);
@@ -257,9 +280,24 @@ export class Renderer {
   beginWorld(camX, camY) {
     const gl = this.gl;
     this.camX = camX; this.camY = camY;
+    this.menuMode = false;
+    this.targetW = VIEW_W; this.targetH = VIEW_H;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.fbo);
     gl.viewport(0, 0, VIEW_W, VIEW_H);
     gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.n = 0;
+  }
+
+  // A menu frame: the sprite batch draws unlit into the 400x225 menu FBO, cleared to INK
+  // (palette index 0). present() then shows this FBO instead of the lit buffer.
+  beginMenu() {
+    const gl = this.gl;
+    this.menuMode = true;
+    this.targetW = MENU_W; this.targetH = MENU_H;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.menu.fbo);
+    gl.viewport(0, 0, MENU_W, MENU_H);
+    gl.clearColor(PAL_F[0], PAL_F[1], PAL_F[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.n = 0;
   }
@@ -286,31 +324,47 @@ export class Renderer {
 
   present() {
     const gl = this.gl;
-    const s = this.scale;
+    const menu = this.menuMode;
+    const s = menu ? this.menuScale : this.scale;
+    const w = menu ? MENU_W : VIEW_W, h = menu ? MENU_H : VIEW_H;
+    const vx = menu ? this.mvx : this.vx, vy = menu ? this.mvy : this.vy;
+    this.viewW = w; this.viewH = h; this.viewScale = s; this.viewX = vx; this.viewY = vy;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     // GL's origin is bottom-left; centre the letterbox the same way on both axes.
-    const oy = this.canvas.height - this.vy - VIEW_H * s;
-    gl.viewport(this.vx, oy, VIEW_W * s, VIEW_H * s);
+    const oy = this.canvas.height - vy - h * s;
+    gl.viewport(vx, oy, w * s, h * s);
     gl.disable(gl.BLEND);
     gl.useProgram(this.presentProg);
-    gl.bindTexture(gl.TEXTURE_2D, this.lit.tex);
+    gl.bindTexture(gl.TEXTURE_2D, menu ? this.menu.tex : this.lit.tex);
     gl.uniform1f(this.presentU.uScale, s);
-    gl.uniform2f(this.presentU.uOrigin, this.vx, oy);
+    gl.uniform2f(this.presentU.uOrigin, vx, oy);
     gl.uniform1f(this.presentU.uFx, this.fx ? 1 : 0);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.BLEND);
   }
 
-  // Debug/test only: read back the quantized 320x180 frame.
+  // Debug/test only: read back the quantized 320x180 match frame (the lit buffer).
   readLit(out) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.lit.fbo);
     gl.readPixels(0, 0, VIEW_W, VIEW_H, gl.RGBA, gl.UNSIGNED_BYTE, out);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return out;
+  }
+
+  // Debug/test only: read back the frame presented last (320x180 match / title, or 400x225
+  // menu), rows bottom-up as readPixels gives them. out: a Uint8Array of at least
+  // MENU_W * MENU_H * 4 bytes (made here when omitted). Returns { w, h, scale, data }.
+  readFrame(out) {
+    const gl = this.gl, w = this.viewW, h = this.viewH;
+    const data = out || new Uint8Array(MENU_W * MENU_H * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, w === MENU_W ? this.menu.fbo : this.lit.fbo);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { w, h, scale: this.viewScale, data };
   }
 }

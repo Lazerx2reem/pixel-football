@@ -4,6 +4,10 @@
 
 export const VIEW_W = 320;
 export const VIEW_H = 180;
+// Menu screens (career, teams, extras) are drawn into a larger view at the same pixel
+// scale: 400 / 320 = 225 / 180 = 1.25, so on screen they come out at 80% of match size.
+export const MENU_W = 400;
+export const MENU_H = 225;
 export const SIM_HZ = 60;
 export const DT = 1 / SIM_HZ;
 export const MAX_STEPS_PER_FRAME = 5;
