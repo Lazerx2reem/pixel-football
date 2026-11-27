@@ -1,0 +1,326 @@
+// Records and achievements (EXTRAS -> RECORDS / ACHIEVEMENTS). Pure, no DOM; runs under Node.
+//
+// Saved as plain JSON under RECORDS_KEY:
+//   { v: 1,
+//     modes: { '1p':     { p, w, d, l, gf, ga },      1 PLAYER (the human side's view)
+//              '2p':     { p, p1, p2, d, g },        2 PLAYERS: P1 wins, P2 wins, draws, goals
+//              career:   { p, w, d, l, gf, ga } },   CAREER (played matches only)
+//     run: { cur, best },                            winning run against the CPU
+//     cleanSheets,                                   matches against the CPU without conceding
+//     biggest: null | { gf, ga, opp, mode },         biggest win by a human side (any mode)
+//     most: null | { g, h, a, hg, ag, mode },        most goals in one match (both sides)
+//     scorers: [{ name, g }],                        all-time scorers for human sides, most
+//                                                    goals first, at most SCORER_CAP
+//     ach: [id] }                                    unlocked achievements, in unlock order
+//
+// API:
+//   RECORDS_KEY = 'floodlight-fives.records.v1'
+//   ACHIEVEMENTS   [{ id, name (<= 18 chars), desc (<= 36 chars) }]; later phases append
+//   MODES          ['1p', '2p', 'career']
+//   defaultRecords() -> rec
+//   encodeRecords(rec) -> string; decodeRecords(text) -> rec | null (strict; never throws)
+//   loadRecords(storage) -> rec (defaults when missing or corrupt; never throws)
+//   storeRecords(storage, rec) -> boolean
+//   recordMatch(rec, summary) -> { newAchievements: [id] }   (mutates rec; never throws)
+//   recordSeason(rec, { wonLeague, wonCup }) -> { newAchievements: [id] }   (career review)
+//   achievement(id) -> the ACHIEVEMENTS entry or null
+//   topScorers(rec, n) -> the first n scorers
+//
+// A match summary (main.js builds it once, at the first full-time frame):
+//   { mode: '1p' | '2p' | 'career', humans: [bool, bool], codes: [code, code],
+//     score: [hg, ag], difficulty: (-1 when no CPU side or unknown)
+//       '1p': the club-match level 0..4 (ROOKIE, EASY, NORMAL, HARD, EXPERT)
+//       'career': the career's own difficulty 0..2 (EASY, NORMAL, HARD),
+//     goals: [{ t, name, og }] in the order scored (name '' when unknown),
+//     players: [10 x { t, name, goals, assists }] (from m.pstat; name '' when unknown),
+//     clubs: [id, id] | null, stars: [s, s] | null, pens: [p0, p1] | null }
+//
+// "Against the CPU" means a human side facing a CPU side (1 PLAYER and CAREER). The won /
+// drawn / lost columns, the winning run, clean sheets and every achievement about winning
+// count only those. In 2 PLAYERS both sides are human: their goals go into the scorers,
+// the biggest win and most goals, and HAT-TRICK / PLAYMAKER count for either side. A match
+// is won, drawn or lost on its score; a cup shoot-out does not change that.
+
+export const RECORDS_KEY = 'floodlight-fives.records.v1';
+export const MODES = ['1p', '2p', 'career'];
+export const SCORER_CAP = 40;
+
+export const ACHIEVEMENTS = [
+  { id: 'first-win', name: 'FIRST WIN', desc: 'BEAT THE CPU FOR THE FIRST TIME' },
+  { id: 'hat-trick', name: 'HAT-TRICK', desc: 'ONE OF YOUR PLAYERS SCORES 3' },
+  { id: 'clean-sheet', name: 'CLEAN SHEET', desc: 'BEAT THE CPU WITHOUT CONCEDING' },
+  { id: 'thrashing', name: 'THRASHING', desc: 'BEAT THE CPU BY 5 GOALS OR MORE' },
+  { id: 'giant-killer', name: 'GIANT KILLER', desc: 'WIN WITH 2+ STARS FEWER THAN THE CPU' },
+  { id: 'comeback', name: 'COMEBACK', desc: 'WIN AFTER BEING 2 GOALS DOWN' },
+  { id: 'hard-win', name: 'HARD WIN', desc: 'BEAT THE CPU ON HARD OR EXPERT' },
+  { id: 'ten-wins', name: 'TEN WINS', desc: 'BEAT THE CPU 10 TIMES' },
+  { id: 'fifty-goals', name: 'FIFTY GOALS', desc: 'SCORE 50 GOALS IN ALL' },
+  { id: 'playmaker', name: 'PLAYMAKER', desc: 'ONE OF YOUR PLAYERS MAKES 3 ASSISTS' },
+  { id: 'derby-day', name: 'DERBY DAY', desc: 'PLAY A 2 PLAYERS MATCH' },
+  { id: 'mirror-match', name: 'MIRROR MATCH', desc: 'PLAY A CLUB AGAINST ITSELF' },
+  { id: 'top-of-the-club', name: 'TOP OF THE CLUB', desc: 'BEAT THE CPU WITH A 5-STAR CLUB' },
+  { id: 'career-debut', name: 'CAREER DEBUT', desc: 'PLAY A CAREER MATCH' },
+  { id: 'league-champions', name: 'LEAGUE CHAMPIONS', desc: 'WIN THE LEAGUE IN A CAREER' },
+  { id: 'cup-winners', name: 'CUP WINNERS', desc: 'WIN THE CUP IN A CAREER' },
+];
+
+const NUM_MAX = 1e9;
+const NAME_RE = /^[A-Z0-9 .'&-]{1,24}$/;
+const CODE_RE = /^[A-Z0-9 .&-]{1,16}$/;
+
+export function achievement(id) {
+  for (let i = 0; i < ACHIEVEMENTS.length; i++) if (ACHIEVEMENTS[i].id === id) return ACHIEVEMENTS[i];
+  return null;
+}
+
+export function defaultRecords() {
+  return {
+    v: 1,
+    modes: {
+      '1p': { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 },
+      '2p': { p: 0, p1: 0, p2: 0, d: 0, g: 0 },
+      career: { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 },
+    },
+    run: { cur: 0, best: 0 },
+    cleanSheets: 0,
+    biggest: null,
+    most: null,
+    scorers: [],
+    ach: [],
+  };
+}
+
+// ---- encode / decode / storage ----------------------------------------------------------------
+export function encodeRecords(rec) { return JSON.stringify(rec); }
+
+const BAD = { bad: true };
+function need(c) { if (!c) throw BAD; }
+function isObj(x) { return x !== null && typeof x === 'object' && !Array.isArray(x); }
+function keys(x, list) {
+  need(isObj(x));
+  const k = Object.keys(x);
+  need(k.length === list.length);
+  for (const key of list) need(Object.prototype.hasOwnProperty.call(x, key));
+}
+function int(x, lo, hi) { need(Number.isInteger(x) && x >= lo && x <= (hi === undefined ? NUM_MAX : hi)); }
+
+const WDL = ['p', 'w', 'd', 'l', 'gf', 'ga'];
+const TWO = ['p', 'p1', 'p2', 'd', 'g'];
+
+function check(r) {
+  keys(r, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach']);
+  need(r.v === 1);
+  keys(r.modes, MODES);
+  for (const m of ['1p', 'career']) {
+    const s = r.modes[m];
+    keys(s, WDL);
+    for (const k of WDL) int(s[k], 0);
+    need(s.w + s.d + s.l === s.p);
+  }
+  const t = r.modes['2p'];
+  keys(t, TWO);
+  for (const k of TWO) int(t[k], 0);
+  need(t.p1 + t.p2 + t.d === t.p);
+  keys(r.run, ['cur', 'best']);
+  int(r.run.cur, 0); int(r.run.best, 0);
+  need(r.run.cur <= r.run.best);
+  int(r.cleanSheets, 0);
+  if (r.biggest !== null) {
+    const b = r.biggest;
+    keys(b, ['gf', 'ga', 'opp', 'mode']);
+    int(b.gf, 1, 999); int(b.ga, 0, 999);
+    need(b.gf > b.ga);
+    need(typeof b.opp === 'string' && CODE_RE.test(b.opp));
+    need(MODES.indexOf(b.mode) >= 0);
+  }
+  if (r.most !== null) {
+    const m = r.most;
+    keys(m, ['g', 'h', 'a', 'hg', 'ag', 'mode']);
+    int(m.hg, 0, 999); int(m.ag, 0, 999);
+    need(m.g === m.hg + m.ag && m.g >= 1);
+    need(typeof m.h === 'string' && CODE_RE.test(m.h) && typeof m.a === 'string' && CODE_RE.test(m.a));
+    need(MODES.indexOf(m.mode) >= 0);
+  }
+  need(Array.isArray(r.scorers) && r.scorers.length <= SCORER_CAP);
+  const seen = new Set();
+  for (let i = 0; i < r.scorers.length; i++) {
+    const s = r.scorers[i];
+    keys(s, ['name', 'g']);
+    need(typeof s.name === 'string' && NAME_RE.test(s.name) && !seen.has(s.name));
+    seen.add(s.name);
+    int(s.g, 1);
+    if (i > 0) need(r.scorers[i - 1].g >= s.g);
+  }
+  need(Array.isArray(r.ach));
+  const got = new Set();
+  for (const id of r.ach) {
+    need(typeof id === 'string' && achievement(id) !== null && !got.has(id));
+    got.add(id);
+  }
+}
+
+export function decodeRecords(text) {
+  try {
+    if (typeof text !== 'string' || text.length > 100000) return null;
+    const r = JSON.parse(text);
+    check(r);
+    return r;
+  } catch (err) {
+    return null;
+  }
+}
+
+export function loadRecords(storage) {
+  try {
+    if (storage) {
+      const s = storage.getItem(RECORDS_KEY);
+      if (typeof s === 'string') {
+        const r = decodeRecords(s);
+        if (r) return r;
+      }
+    }
+  } catch (err) { /* the defaults */ }
+  return defaultRecords();
+}
+
+export function storeRecords(storage, rec) {
+  try {
+    if (!storage) return false;
+    storage.setItem(RECORDS_KEY, encodeRecords(rec));
+    return true;
+  } catch (err) { return false; }
+}
+
+// ---- reads --------------------------------------------------------------------------------------
+export function topScorers(rec, n) { return rec.scorers.slice(0, n); }
+export function winsVsCpu(rec) { return rec.modes['1p'].w + rec.modes.career.w; }
+export function goalsFor(rec) { return rec.modes['1p'].gf + rec.modes.career.gf + rec.modes['2p'].g; }
+
+// ---- recording ----------------------------------------------------------------------------------
+function cap(v) { return v > NUM_MAX ? NUM_MAX : v; }
+function add(o, k, n) { o[k] = cap(o[k] + n); }
+function goodInt(x, hi) { return Number.isInteger(x) && x >= 0 && x <= hi; }
+function cleanName(s) { return typeof s === 'string' && NAME_RE.test(s) ? s : ''; }
+function cleanCode(s) { return typeof s === 'string' && CODE_RE.test(s) ? s : '---'; }
+
+function unlock(rec, id, out) {
+  if (rec.ach.indexOf(id) >= 0 || !achievement(id)) return;
+  rec.ach.push(id);
+  out.push(id);
+}
+
+// The summary, checked and copied (null when it cannot be used).
+function readSummary(s) {
+  if (!isObj(s) || MODES.indexOf(s.mode) < 0) return null;
+  if (!Array.isArray(s.humans) || s.humans.length !== 2) return null;
+  const humans = [s.humans[0] === true, s.humans[1] === true];
+  if (!humans[0] && !humans[1]) return null;
+  if (!Array.isArray(s.score) || s.score.length !== 2 || !goodInt(s.score[0], 999) || !goodInt(s.score[1], 999)) return null;
+  const codes = Array.isArray(s.codes) && s.codes.length === 2 ? [cleanCode(s.codes[0]), cleanCode(s.codes[1])] : ['---', '---'];
+  const goals = [];
+  if (Array.isArray(s.goals)) {
+    for (const g of s.goals) {
+      if (!isObj(g) || (g.t !== 0 && g.t !== 1)) continue;
+      goals.push({ t: g.t, name: cleanName(g.name), og: !!g.og });
+    }
+  }
+  const players = [];
+  if (Array.isArray(s.players)) {
+    for (const p of s.players) {
+      if (!isObj(p) || (p.t !== 0 && p.t !== 1)) continue;
+      players.push({ t: p.t, name: cleanName(p.name), goals: goodInt(p.goals, 999) ? p.goals : 0, assists: goodInt(p.assists, 999) ? p.assists : 0 });
+    }
+  }
+  const stars = Array.isArray(s.stars) && s.stars.length === 2 && goodInt(s.stars[0], 5) && goodInt(s.stars[1], 5) ? [s.stars[0], s.stars[1]] : null;
+  const clubs = Array.isArray(s.clubs) && s.clubs.length === 2 && goodInt(s.clubs[0], 999) && goodInt(s.clubs[1], 999) ? [s.clubs[0], s.clubs[1]] : null;
+  const difficulty = goodInt(s.difficulty, s.mode === 'career' ? 2 : 4) ? s.difficulty : -1;
+  return { mode: s.mode, humans, score: [s.score[0], s.score[1]], codes, goals, players, stars, clubs, difficulty };
+}
+
+function addScorer(rec, name) {
+  const list = rec.scorers;
+  let i = -1;
+  for (let k = 0; k < list.length; k++) if (list[k].name === name) { i = k; break; }
+  let e;
+  if (i >= 0) { e = list[i]; list.splice(i, 1); e.g = cap(e.g + 1); } else e = { name, g: 1 };
+  // the newest scorer first among equals (a stable sort keeps it there), so a fresh name is
+  // not the one dropped at the cap
+  list.unshift(e);
+  list.sort((a, b) => b.g - a.g);
+  if (list.length > SCORER_CAP) list.length = SCORER_CAP;
+}
+
+// Lowest goal difference side t was ever at, from the order of the goals.
+function worstDiff(goals, t) {
+  let d = 0, lo = 0;
+  for (const g of goals) { d += g.t === t ? 1 : -1; if (d < lo) lo = d; }
+  return lo;
+}
+
+export function recordMatch(rec, summary) {
+  const out = [];
+  try {
+    const s = readSummary(summary);
+    if (!s) return { newAchievements: out };
+    const [h, a] = s.score;
+    const tot = h + a;
+    // per mode
+    if (s.mode === '2p') {
+      const m = rec.modes['2p'];
+      add(m, 'p', 1); add(m, h > a ? 'p1' : a > h ? 'p2' : 'd', 1); add(m, 'g', tot);
+    }
+    for (let t = 0; t < 2; t++) {
+      if (!s.humans[t]) continue;
+      const mine = s.score[t], theirs = s.score[1 - t];
+      const vsCpu = !s.humans[1 - t];
+      const win = mine > theirs;
+      if (vsCpu && s.mode !== '2p') {
+        const m = rec.modes[s.mode];
+        add(m, 'p', 1); add(m, win ? 'w' : mine === theirs ? 'd' : 'l', 1); add(m, 'gf', mine); add(m, 'ga', theirs);
+        if (win) { rec.run.cur = cap(rec.run.cur + 1); if (rec.run.cur > rec.run.best) rec.run.best = rec.run.cur; } else rec.run.cur = 0;
+        if (theirs === 0) add(rec, 'cleanSheets', 1);
+        if (win) {
+          unlock(rec, 'first-win', out);
+          if (theirs === 0) unlock(rec, 'clean-sheet', out);
+          if (mine - theirs >= 5) unlock(rec, 'thrashing', out);
+          if (worstDiff(s.goals, t) <= -2) unlock(rec, 'comeback', out);
+          if (s.mode === 'career' ? s.difficulty === 2 : s.difficulty >= 3) unlock(rec, 'hard-win', out);
+          if (s.stars && s.stars[t] + 2 <= s.stars[1 - t]) unlock(rec, 'giant-killer', out);
+          if (s.stars && s.stars[t] === 5) unlock(rec, 'top-of-the-club', out);
+        }
+      }
+      if (win) {
+        const b = rec.biggest, mg = mine - theirs;
+        if (b === null || mg > b.gf - b.ga || (mg === b.gf - b.ga && mine > b.gf)) {
+          rec.biggest = { gf: mine, ga: theirs, opp: s.codes[1 - t], mode: s.mode };
+        }
+      }
+      for (const p of s.players) {
+        if (p.t !== t) continue;
+        if (p.goals >= 3) unlock(rec, 'hat-trick', out);
+        if (p.assists >= 3) unlock(rec, 'playmaker', out);
+      }
+      for (const g of s.goals) if (g.t === t && !g.og && g.name) addScorer(rec, g.name);
+    }
+    if (tot > 0 && (rec.most === null || tot > rec.most.g)) {
+      rec.most = { g: tot, h: s.codes[0], a: s.codes[1], hg: h, ag: a, mode: s.mode };
+    }
+    if (s.mode === '2p') unlock(rec, 'derby-day', out);
+    if (s.mode === 'career') unlock(rec, 'career-debut', out);
+    if (s.mode !== 'career' && s.clubs && s.clubs[0] === s.clubs[1]) unlock(rec, 'mirror-match', out);
+    if (winsVsCpu(rec) >= 10) unlock(rec, 'ten-wins', out);
+    if (goalsFor(rec) >= 50) unlock(rec, 'fifty-goals', out);
+  } catch (e) { /* a bad summary records what it could */ }
+  return { newAchievements: out };
+}
+
+export function recordSeason(rec, season) {
+  const out = [];
+  try {
+    if (isObj(season)) {
+      if (season.wonLeague === 1 || season.wonLeague === true) unlock(rec, 'league-champions', out);
+      if (season.wonCup === 1 || season.wonCup === true) unlock(rec, 'cup-winners', out);
+    }
+  } catch (e) { /* nothing */ }
+  return { newAchievements: out };
+}
