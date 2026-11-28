@@ -11,11 +11,30 @@ import { C } from './palette.js';
 import { ST } from './sim/defs.js';
 
 const FONT = SPR.FONT, WHITE = SPR.WHITE;
-export const DIFFS = ['easy', 'normal', 'hard'];
-const DIFF_LABEL = ['EASY', 'NORMAL', 'HARD'];
-const DIFF_TINT = [C.G5, C.YELLOW, C.RED];
-const MENU = ['1 PLAYER', '2 PLAYERS', 'DIFFICULTY', 'CAREER'];
+export const DIFFS = ['easy', 'normal', 'hard'];       // the engine's difficulty strings
+// The title's DIFFICULTY row: the club-match levels (src/teams/teams.js LEVELS), 0..4.
+export const LEVEL_LABEL = ['ROOKIE', 'EASY', 'NORMAL', 'HARD', 'EXPERT'];
+export const LEVEL_TINT = [C.SKY, C.G5, C.YELLOW, C.ORANGE, C.RED];
+const MENU = ['1 PLAYER', '2 PLAYERS', 'DIFFICULTY', 'CAREER', 'TEAMS', 'EXTRAS'];
 const NUM_MAX = 9999999;
+
+// ---- layout log (debug / tests only) -------------------------------------------------------
+// setTextLog(array) makes every label / labelFit / num / numSigned / rating call push its
+// text box { k: 't', s, x, y, w, h, cut } (glyph cells of the drawn characters, leading and
+// trailing spaces left out, the drop shadow not counted), logGfx() a small graphic { k: 'g' }
+// (stars, kit icons, heads, bars) and logCover() an opaque dialog panel { k: 'c' } that hides
+// what was drawn before it. setTextLog(null) turns it off: then each call costs one compare.
+let LOG = null;
+export function setTextLog(a) { LOG = a || null; }
+export function logGfx(x, y, w, h, s) { if (LOG !== null) LOG.push({ k: 'g', s, x, y, w, h }); }
+export function logCover(x, y, w, h) { if (LOG !== null) LOG.push({ k: 'c', x, y, w, h }); }
+function logText(s, n, x, y, scale, cut) {
+  let a = 0, b = n;
+  while (a < b && s.charCodeAt(a) === 32) a++;
+  while (b > a && s.charCodeAt(b - 1) === 32) b--;
+  if (a >= b) return;
+  LOG.push({ k: 't', s: s.slice(a, b), x: x + a * 6 * scale, y, w: (b - a) * 6 * scale, h: 8 * scale, cut });
+}
 
 export function rect(r, x, y, w, h, tint, alpha) {
   r.add(WHITE[0], WHITE[1], 1, 1, x, y, w, h, tint, alpha);
@@ -53,6 +72,7 @@ function textN(r, s, n, x, y, tint) {
 export function label(r, s, x, y, tint, scale) {
   text(r, s, x + scale, y + scale, C.INK, scale);
   text(r, s, x, y, tint, scale);
+  if (LOG !== null && s) logText(s, s.length, x, y, scale, false);
 }
 
 export function labelC(r, s, cx, y, tint, scale) {
@@ -78,6 +98,7 @@ export function labelFit(r, s, x, y, w, tint, align) {
   else if (align === 2) x += w - n * 6;
   textN(r, s, n, x + 1, y + 1, C.INK);
   textN(r, s, n, x, y, tint);
+  if (LOG !== null) logText(s, n, x, y, 1, n < s.length);
 }
 
 function glyph(r, code, x, y, tint, scale) {
@@ -89,6 +110,11 @@ function glyph(r, code, x, y, tint, scale) {
 // Right-aligned integer ending at x (exclusive). Returns the left edge.
 // NaN, Infinity and negatives draw as 0; values above 9999999 draw as 9999999.
 export function num(r, v, x, y, tint, scale, minDigits) {
+  const l = numRaw(r, v, x, y, tint, scale, minDigits);
+  if (LOG !== null) LOG.push({ k: 't', s: '#', x: l, y, w: x - l, h: 8 * scale, cut: false });
+  return l;
+}
+function numRaw(r, v, x, y, tint, scale, minDigits) {
   if (!(v > 0) || v === Infinity) v = 0;
   else if (v > NUM_MAX) v = NUM_MAX;
   else v = Math.floor(v);
@@ -115,9 +141,10 @@ export function numDigits(v) {
 export function numSigned(r, v, x, y, tint, scale) {
   if (v !== v || v === Infinity || v === -Infinity) v = 0;
   v = Math.round(v);
-  const neg = v < 0;
-  x = num(r, neg ? -v : v, x, y, tint, scale, 1);
+  const neg = v < 0, x0 = x;
+  x = numRaw(r, neg ? -v : v, x, y, tint, scale, 1);
   if (v !== 0) { x -= 6 * scale; glyph(r, neg ? 45 : 43, x, y, tint, scale); }
+  if (LOG !== null) LOG.push({ k: 't', s: '#', x, y, w: x0 - x, h: 8 * scale, cut: false });
   return x;
 }
 
@@ -128,11 +155,14 @@ export function rating(r, tenths, x, y, tint, scale) {
   if (!(t > 0) || t === Infinity) t = 0;
   t = Math.round(t);
   if (t > 999) t = 999;
+  const x0 = x;
   x -= 6 * scale;
   glyph(r, 48 + (t % 10), x, y, tint, scale);
   x -= 6 * scale;
   glyph(r, 46, x, y, tint, scale);
-  return num(r, Math.floor(t / 10), x, y, tint, scale, 1);
+  x = numRaw(r, Math.floor(t / 10), x, y, tint, scale, 1);
+  if (LOG !== null) LOG.push({ k: 't', s: '#.#', x, y, w: x0 - x, h: 8 * scale, cut: false });
+  return x;
 }
 
 // Horizontal 1px rule (default SLATE).
@@ -307,11 +337,18 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
 // Career (mode 'career'): the verdict is from `side`'s view (0 or 1); when the score
 // is level and pens0 / pens1 are a decided shoot-out (both >= 0, not equal) the panel
 // shows PENALTIES and YOU WIN 4-3 / YOU LOSE 3-4 instead of DRAW. One prompt.
-export function drawResult(r, m, mode, scene, side, pens0, pens1) {
+// page 0 is the result, page 1 the match stats (st: src/stats.js after finish(), or null
+// when the STATS PAGE setting is OFF: no page 1 and no hint).
+export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st) {
   const time = scene.clock;
   const info = m.info || TEAM_INFO;
   const cx = VIEW_W / 2;
-  panel(r, 62, 28, 196, 124);
+  const stats = st && st.ready ? st : null;
+  panel(r, 62, 28, 196, stats ? 134 : 124);     // 10 px more for the LEFT/RIGHT hint
+  if (stats && page === 1) {
+    drawStatsPage(r, m, mode, stats, time);
+    return;
+  }
   labelC(r, 'FULL TIME', cx, 36, C.WHITE, 2);
   scoreLine(r, m, 60, 1);
   const a = m.score[0], b = m.score[1];
@@ -337,10 +374,13 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1) {
   else if (mode === '1p') labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
   else {
     // "<NAME> WIN!" drawn in two parts, laid out exactly as labelC would the joined string.
-    const w = a > b ? 0 : 1, nm = info[w].name, tint = info[w].chip;
-    const x = Math.round(cx - (nm.length + 5) * 6);
+    // Mirror match (same club both sides): the code can't tell them apart, so say P1 / P2.
+    const w = a > b ? 0 : 1, tint = info[w].chip;
+    const mirror = info[0].name === info[1].name;
+    const nm = mirror ? (w ? 'P2' : 'P1') : info[w].name, word = mirror ? 'WINS!' : 'WIN!';
+    const x = Math.round(cx - (nm.length + 1 + word.length) * 6);
     label(r, nm, x, 76, tint, 2);
-    label(r, 'WIN!', x + (nm.length + 1) * 12, 76, tint, 2);
+    label(r, word, x + (nm.length + 1) * 12, 76, tint, 2);
   }
   // stats
   labelC(r, 'SHOTS', cx, 102, C.STEEL, 1);
@@ -355,43 +395,130 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1) {
     if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - REMATCH', cx, 128, C.WHITE, 1);
     labelC(r, 'ESC - TITLE', cx, 139, C.STEEL, 1);
   }
+  if (stats) labelC(r, 'LEFT/RIGHT - STATS', cx, 151, C.SLATE, 1);
+}
+
+// Left-aligned integer starting at x. Returns the right edge.
+function numL(r, v, x, y, tint) {
+  const n = numDigits(v);
+  num(r, v, x + n * 6, y, tint, 1, 1);
+  return x + n * 6;
+}
+// "v%" or "ok/att pct%" laid out from x (align 0) or ending at x (align 2). Returns nothing.
+function pctCell(r, v, x, y, tint, align) {
+  if (align === 2) x -= (numDigits(v) + 1) * 6;
+  x = numL(r, v, x, y, tint);
+  glyph(r, 37, x, y, tint, 1);
+}
+function passCell(r, ok, att, x, y, tint, align) {
+  const pct = att > 0 ? Math.round(100 * ok / att) : 0;
+  if (align === 2) x -= (numDigits(ok) + 1 + numDigits(att) + 1 + numDigits(pct) + 1) * 6;
+  x = numL(r, ok, x, y, tint);
+  glyph(r, 47, x, y, C.STEEL, 1);
+  x = numL(r, att, x + 6, y, tint);
+  pctCell(r, pct, x + 6, y, C.STEEL, 0);
+}
+
+const STAT_ROWS = ['POSSESSION', 'SHOTS', 'ON TARGET', 'SAVES', 'PASSES', 'TACKLES', 'INTERCEPTIONS'];
+const NO_NAME = ['NO. 1', 'NO. 2', 'NO. 3', 'NO. 4', 'NO. 5'];
+
+// Page 1 of the result panel: both teams' numbers either side of the row names, then the
+// player of the match. Allocation-free (prebuilt strings and digit drawing only).
+function drawStatsPage(r, m, mode, st, time) {
+  const info = m.info || TEAM_INFO, cx = VIEW_W / 2;
+  const L = 70, R = 250;
+  label(r, info[0].name, L, 33, info[0].chip, 1);
+  labelC(r, 'MATCH STATS', cx, 33, C.WHITE, 1);
+  labelR(r, info[1].name, R, 33, info[1].chip);
+  hline(r, 66, 43, 188, C.NAVY);
+  for (let i = 0; i < STAT_ROWS.length; i++) {
+    const y = 46 + i * 9;
+    labelC(r, STAT_ROWS[i], cx, y, C.STEEL, 1);
+    let a = 0, b = 0;
+    if (i === 0) { a = st.pct[0]; b = st.pct[1]; }
+    else if (i === 1) { a = m.shots[0]; b = m.shots[1]; }
+    else if (i === 2) { a = st.onTarget[0]; b = st.onTarget[1]; }
+    else if (i === 3) { a = m.saves[0]; b = m.saves[1]; }
+    else if (i === 4) { a = st.passOk[0]; b = st.passOk[1]; }
+    else if (i === 5) { a = st.tackles[0]; b = st.tackles[1]; }
+    else { a = st.intercepts[0]; b = st.intercepts[1]; }
+    const ta = a > b ? C.WHITE : C.CHALK, tb = b > a ? C.WHITE : C.CHALK;
+    if (i === 0) { pctCell(r, a, L, y, ta, 0); pctCell(r, b, R, y, tb, 2); }
+    else if (i === 4) { passCell(r, a, st.passes[0], L, y, ta, 0); passCell(r, b, st.passes[1], R, y, tb, 2); }
+    else { numL(r, a, L, y, ta); num(r, b, R, y, tb, 1, 1); }
+  }
+  hline(r, 66, 110, 188, C.NAVY);
+  labelC(r, 'PLAYER OF THE MATCH', cx, 114, C.STEEL, 1);
+  const gi = st.potm;
+  if (gi >= 0 && gi < 10) {
+    const t = st.potmTeam, pn = m.pname;
+    let nm = pn && typeof pn[gi] === 'string' && pn[gi].length ? pn[gi] : NO_NAME[gi % 5];
+    let n = nm.length;
+    if (n > 18) n = 18;
+    const code = info[t].name, rl = st.potmRating >= 100 ? 4 : 3;
+    const w = (n + 2 + code.length + 2 + rl) * 6, x = Math.round(cx - w / 2);
+    labelFit(r, nm, x, 124, n * 6, C.WHITE, 0);
+    label(r, code, x + (n + 2) * 6, 124, info[t].chip, 1);
+    rating(r, st.potmRating, x + w, 124, C.YELLOW, 1);
+  }
+  if (mode === 'career') {
+    if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - CONTINUE', cx, 139, C.WHITE, 1);
+  } else {
+    // "ENTER - REMATCH   ESC - TITLE", the first part blinking
+    const x = Math.round(cx - 29 * 3);
+    if (Math.floor(time * 2) & 1) label(r, 'ENTER - REMATCH', x, 139, C.WHITE, 1);
+    label(r, 'ESC - TITLE', x + 18 * 6, 139, C.STEEL, 1);
+  }
+  labelC(r, 'LEFT/RIGHT - RESULT', cx, 151, C.SLATE, 1);
+}
+
+// "ACHIEVEMENT! <NAME>" under the result panel (s prebuilt at full time).
+export function drawToast(r, s) {
+  if (!s) return;
+  let n = s.length;
+  if (n > 50) n = 50;
+  const w = n * 6 + 16, x = Math.round(VIEW_W / 2 - w / 2);
+  rect(r, x - 1, 164, w + 2, 15, C.INK, 1);
+  panel(r, x, 165, w, 13);
+  rect(r, x + 1, 166, w - 2, 1, C.YELLOW, 1);
+  labelFit(r, s, x + 8, 168, n * 6, C.YELLOW, 0);
 }
 
 // ---- title ------------------------------------------------------------------
-// Rows: 0 1 PLAYER, 1 2 PLAYERS, 2 DIFFICULTY (with the level), 3 CAREER.
+// Rows: 0 1 PLAYER, 1 2 PLAYERS, 2 DIFFICULTY (with the level), 3 CAREER, 4 TEAMS, 5 EXTRAS.
 export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
   const time = scene.clock;
   const cx = VIEW_W / 2;
   const E = SPR.EMBLEM;
   const bob = Math.round(Math.sin(time * 2.4) * 2);
-  r.add(E[0], E[1], 24, 24, cx - 12, 10 + bob, 24, 24, -1, 1);
-  labelC(r, 'FLOODLIGHT', cx, 40, C.CREAM, 3);
-  labelC(r, 'FIVES', cx, 66, C.WHITE, 3);
-  labelC(r, '5-A-SIDE UNDER THE LIGHTS', cx, 93, C.STEEL, 1);
+  r.add(E[0], E[1], 24, 24, cx - 12, 1 + bob, 24, 24, -1, 1);
+  labelC(r, 'FLOODLIGHT', cx, 27, C.CREAM, 3);
+  labelC(r, 'FIVES', cx, 52, C.WHITE, 3);
+  labelC(r, '5-A-SIDE UNDER THE LIGHTS', cx, 78, C.STEEL, 1);
 
-  panel(r, 46, 103, 228, 66);
+  panel(r, 46, 88, 228, 81);
   for (let i = 0; i < MENU.length; i++) {
-    const y = 106 + i * 9;
+    const y = 91 + i * 9;
     const sel = i === menuIndex;
     const tint = sel ? C.WHITE : C.STEEL;
     if (i !== 2) {
       labelC(r, MENU[i], cx, y, tint, 1);
       if (sel) { label(r, '>', cx - 42, y, C.YELLOW, 1); label(r, '<', cx + 36, y, C.YELLOW, 1); }
     } else {
-      const d = DIFF_LABEL[diffIndex];
+      const d = LEVEL_LABEL[diffIndex];
       const w = (MENU[i].length + 2 + d.length) * 6;
       const x = Math.round(cx - w / 2);
       label(r, MENU[i], x, y, tint, 1);
-      label(r, d, x + (MENU[i].length + 2) * 6, y, DIFF_TINT[diffIndex], 1);
+      label(r, d, x + (MENU[i].length + 2) * 6, y, LEVEL_TINT[diffIndex], 1);
       if (sel) { label(r, '<', x - 12, y, C.YELLOW, 1); label(r, '>', x + w + 6, y, C.YELLOW, 1); }
     }
   }
-  rect(r, 54, 142, 212, 1, C.SLATE, 1);
-  labelC(r, 'WASD/ARROWS MOVE - SPACE PASS/SWITCH', cx, 147, C.PALE, 1);
-  labelC(r, 'J SHOOT (HOLD) - K SPRINT/TACKLE', cx, 157, C.PALE, 1);
-  label(r, muted ? 'M SOUND OFF' : 'M SOUND ON', 3, 170, C.STEEL, 1);
+  rect(r, 54, 146, 212, 1, C.SLATE, 1);
+  labelC(r, 'WASD/ARROWS MOVE - SPACE PASS/SWITCH', cx, 149, C.PALE, 1);
+  labelC(r, 'J SHOOT (HOLD) - K SPRINT/TACKLE', cx, 158, C.PALE, 1);
+  label(r, muted ? 'M SOUND OFF' : 'M SOUND ON', 3, 171, C.STEEL, 1);
   const f = fx ? 'T CRT ON' : 'T CRT OFF';
-  label(r, f, VIEW_W - 3 - f.length * 6, 170, C.STEEL, 1);
+  label(r, f, VIEW_W - 3 - f.length * 6, 171, C.STEEL, 1);
 }
 
 // Pause panel. career: a two-row menu RESUME / SIM TO FULL TIME with the cursor on
@@ -408,13 +535,15 @@ export function drawPause(r, career, index) {
   labelC(r, 'Q - QUIT TO TITLE', VIEW_W / 2, 103, C.STEEL, 1);
 }
 
-// Small frame-time readout (debug overlay).
+// Small frame-time readout (debug overlay), along the bottom of the view drawn into
+// (320x180 match / title, 400x225 menus).
 export function drawDebug(r, fps, msAvg, msMax) {
-  rect(r, 0, VIEW_H - 9, 132, 9, C.INK, 1);
-  text(r, 'FPS', 2, VIEW_H - 8, C.G5, 1);
-  num(r, fps, 40, VIEW_H - 8, C.WHITE, 1, 2);
-  text(r, 'MS', 46, VIEW_H - 8, C.G5, 1);
-  num(r, msAvg, 76, VIEW_H - 8, C.WHITE, 1, 2);
-  text(r, 'MAX', 82, VIEW_H - 8, C.G5, 1);
-  num(r, msMax, 130, VIEW_H - 8, C.WHITE, 1, 2);
+  const H = r.targetH;
+  rect(r, 0, H - 9, 132, 9, C.INK, 1);
+  text(r, 'FPS', 2, H - 8, C.G5, 1);
+  num(r, fps, 40, H - 8, C.WHITE, 1, 2);
+  text(r, 'MS', 46, H - 8, C.G5, 1);
+  num(r, msAvg, 76, H - 8, C.WHITE, 1, 2);
+  text(r, 'MAX', 82, H - 8, C.G5, 1);
+  num(r, msMax, 130, H - 8, C.WHITE, 1, 2);
 }

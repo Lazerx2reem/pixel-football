@@ -25,6 +25,29 @@ function check(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let page = null;
+// Each key press is seen on its own frame: wait for two game frames after it (on a loaded
+// machine two presses inside one slow frame would count as one).
+async function press(key, n = 1, ms = 60) {
+  for (let i = 0; i < n; i++) {
+    const f0 = await page.evaluate(() => (window.__pf ? __pf.app.frames : -1)).catch(() => -1);
+    await page.keyboard.press(key);
+    if (f0 >= 0) await page.waitForFunction((f) => !window.__pf || __pf.app.frames >= f + 2, f0, { timeout: 5000 }).catch(() => {});
+    await sleep(ms);
+  }
+}
+// Title row `row` (0 1 PLAYER, 1 2 PLAYERS; six rows) -> team pick -> pick -> match-up -> kick-off,
+// with the clubs the pickers start on. Returns the team screens seen on the way.
+async function kickOffVia(row) {
+  const menu = await page.evaluate(() => __pf.app.menu);
+  await press('ArrowDown', (row - menu + 6) % 6);
+  const seen = [];
+  await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
+  await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
+  await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
+  await press('Enter');
+  return seen.join(',');
+}
 
 async function waitForServer() {
   for (let i = 0; i < 50; i++) {
@@ -54,7 +77,7 @@ try {
       '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling'],
   });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
-  const page = await ctx.newPage();
+  page = await ctx.newPage();
   const errors = [], warnings = [], badRequests = [];
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
@@ -80,68 +103,144 @@ try {
   await page.screenshot({ path: resolve(OUT, '01-title.png') });
 
   // ---- integer scaling at several window sizes -------------------------------
+  // Two views: the title / match view (320x180) and the menu view (400x225, career / teams /
+  // extras), each with its own integer scale and letterbox. Both are checked at every size.
+  const toExtras = async () => {
+    await page.evaluate(() => { __pf.app.menu = 5; });
+    await press('Enter');
+    await page.waitForFunction(() => __pf.app.screen === 4, null, { timeout: 5000 }).catch(() => {});
+  };
+  const toTitle = async () => {
+    await press('Escape');
+    await page.waitForFunction(() => __pf.app.screen === 0, null, { timeout: 5000 }).catch(() => {});
+  };
   const sizes = [[1280, 720], [1920, 1080], [1000, 700], [1366, 768], [700, 500], [333, 200], [250, 150]];
-  for (const [w, h] of sizes) {
-    await page.setViewportSize({ width: w, height: h });
+  const scaleCheck = async (VW, VH, what) => {
+    for (const [w, h] of sizes) {
+      await page.setViewportSize({ width: w, height: h });
+      await sleep(250);
+      const r = await page.evaluate(() => {
+        const { renderer: R } = __pf;
+        const gl = R.gl, W = R.canvas.width, H = R.canvas.height;
+        const fx = R.fx; R.fx = false;
+        __pf.scene.alpha = 1; __pf.render();                         // draw, then read the back buffer in the same task
+        const px = new Uint8Array(W * H * 4);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const f = R.readFrame();                                      // the view presented, at its own size
+        R.fx = fx;
+        const s = R.viewScale, vw = R.viewW, vh = R.viewH;
+        // Every game pixel must be an exact s x s block of one colour, and the
+        // letterbox must be black. Rows are bottom-up in both buffers.
+        let bad = 0, outside = 0;
+        const oy = H - R.viewY - vh * s;
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const gx = Math.floor((x - R.viewX) / s), gy = Math.floor((y - oy) / s);
+          if (gx < 0 || gy < 0 || gx >= vw || gy >= vh) { if (px[i] | px[i + 1] | px[i + 2]) outside++; continue; }
+          const j = (gy * vw + gx) * 4;
+          if (px[i] !== f.data[j] || px[i + 1] !== f.data[j + 1] || px[i + 2] !== f.data[j + 2]) bad++;
+        }
+        return { W, H, s, vw, vh, fw: f.w, fh: f.h, vx: R.viewX, vy: R.viewY, bad, outside };
+      });
+      const expect = Math.max(1, Math.floor(Math.min(w / VW, h / VH)));
+      const fits = w >= VW && h >= VH;
+      check(`integer scale ${w}x${h} (${what} ${VW}x${VH})`,
+        r.W === w && r.H === h && r.vw === VW && r.vh === VH && r.fw === VW && r.fh === VH &&
+          r.s === expect && Number.isInteger(r.s) && r.bad === 0 && (!fits || r.outside === 0),
+        `backing ${r.W}x${r.H}, view ${r.vw}x${r.vh}, scale ${r.s}x, origin ${r.vx},${r.vy}, mismatched px ${r.bad}, letterbox px lit ${r.outside}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
     await sleep(250);
-    const r = await page.evaluate(() => {
-      const { renderer: R } = __pf;
-      const gl = R.gl, W = R.canvas.width, H = R.canvas.height, s = R.scale;
-      const fx = R.fx; R.fx = false;
-      __pf.scene.alpha = 1; __pf.render();                         // draw, then read the back buffer in the same task
-      const px = new Uint8Array(W * H * 4);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      const lit = R.readLit(new Uint8Array(320 * 180 * 4));
-      R.fx = fx;
-      // Every game pixel must be an exact s x s block of one colour, and the
-      // letterbox must be black. Rows are bottom-up in both buffers.
-      let bad = 0, outside = 0;
-      const oy = H - R.vy - 180 * s;
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = (y * W + x) * 4;
-        const gx = Math.floor((x - R.vx) / s), gy = Math.floor((y - oy) / s);
-        if (gx < 0 || gy < 0 || gx >= 320 || gy >= 180) { if (px[i] | px[i + 1] | px[i + 2]) outside++; continue; }
-        const j = (gy * 320 + gx) * 4;
-        if (px[i] !== lit[j] || px[i + 1] !== lit[j + 1] || px[i + 2] !== lit[j + 2]) bad++;
-      }
-      return { W, H, s, vx: R.vx, vy: R.vy, bad, outside, cw: R.canvas.clientWidth, ch: R.canvas.clientHeight };
-    });
-    const expect = Math.max(1, Math.floor(Math.min(w / 320, h / 180)));
-    const fits = w >= 320 && h >= 180;
-    check(`integer scale ${w}x${h}`,
-      r.W === w && r.H === h && r.s === expect && Number.isInteger(r.s) && r.bad === 0 && (!fits || r.outside === 0),
-      `backing ${r.W}x${r.H}, scale ${r.s}x, origin ${r.vx},${r.vy}, mismatched px ${r.bad}, letterbox px lit ${r.outside}`);
-  }
-  // HiDPI: backing store must follow device pixels, not CSS pixels.
+  };
+  await scaleCheck(320, 180, 'title view');
+  await toExtras();
+  await scaleCheck(400, 225, 'menu view');
+  await toTitle();
+  // HiDPI: backing store must follow device pixels, not CSS pixels (both views).
   {
     const ctx2 = await browser.newContext({ viewport: { width: 800, height: 500 }, deviceScaleFactor: 2 });
     const p2 = await ctx2.newPage();
     await p2.goto(URL);
     await p2.waitForFunction(() => window.__pf && window.__pf.app.frames > 2);
-    const r = await p2.evaluate(() => ({ W: __pf.renderer.canvas.width, H: __pf.renderer.canvas.height, s: __pf.renderer.scale }));
-    check('hidpi backing store (dpr 2, 800x500 css)', r.W === 1600 && r.H === 1000 && r.s === 5, `backing ${r.W}x${r.H}, scale ${r.s}x`);
+    const r = await p2.evaluate(() => ({ W: __pf.renderer.canvas.width, H: __pf.renderer.canvas.height, s: __pf.renderer.scale, m: __pf.renderer.menuScale }));
+    check('hidpi backing store (dpr 2, 800x500 css)', r.W === 1600 && r.H === 1000 && r.s === 5 && r.m === 4,
+      `backing ${r.W}x${r.H}, scale ${r.s}x (title / match), ${r.m}x (menus)`);
     await ctx2.close();
   }
-  await page.setViewportSize({ width: 1280, height: 720 });
   await sleep(300);
 
   // ---- palette: every output pixel is one of the 32 colours -------------------
+  const palCheck = () => page.evaluate(async () => {
+    const { PAL_U8 } = await import('./src/palette.js');
+    const set = new Set();
+    for (let i = 0; i < 32; i++) set.add((PAL_U8[i * 3] << 16) | (PAL_U8[i * 3 + 1] << 8) | PAL_U8[i * 3 + 2]);
+    __pf.scene.alpha = 1; __pf.render();
+    const f = __pf.renderer.readFrame();
+    let off = 0; const used = new Set();
+    for (let i = 0, n = f.w * f.h * 4; i < n; i += 4) {
+      const c = (f.data[i] << 16) | (f.data[i + 1] << 8) | f.data[i + 2];
+      if (!set.has(c)) off++; else used.add(c);
+    }
+    return { off, used: used.size, w: f.w, h: f.h };
+  });
   {
-    const r = await page.evaluate(async () => {
-      const { PAL_U8 } = await import('./src/palette.js');
-      const set = new Set();
-      for (let i = 0; i < 32; i++) set.add((PAL_U8[i * 3] << 16) | (PAL_U8[i * 3 + 1] << 8) | PAL_U8[i * 3 + 2]);
-      __pf.scene.alpha = 1; __pf.render();
-      const lit = __pf.renderer.readLit(new Uint8Array(320 * 180 * 4));
-      let off = 0; const used = new Set();
-      for (let i = 0; i < lit.length; i += 4) {
-        const c = (lit[i] << 16) | (lit[i + 1] << 8) | lit[i + 2];
-        if (!set.has(c)) off++; else used.add(c);
-      }
-      return { off, used: used.size };
+    const r = await palCheck();
+    check('output quantized to the 32-colour palette', r.off === 0 && r.w === 320 && r.h === 180,
+      `${r.w}x${r.h}, ${r.used} palette colours on screen, ${r.off} off-palette px`);
+  }
+
+  // ---- view size switching: every presented frame has the size of its screen --------
+  // Each game frame's screen and presented view size are logged from a requestAnimationFrame
+  // callback of the test's own (the game's objects are left alone, so the allocation check
+  // later is not disturbed); a menu frame at 320x180 (or a title / match frame at 400x225)
+  // would be a frame of the wrong size on the way in or out. Part 1 here (title -> EXTRAS ->
+  // title -> team pick -> title); part 2 logs the real kick-off below (title -> pick -> pick ->
+  // match-up -> match).
+  const viewLogOn = async () => {
+    await page.evaluate(() => {
+      const log = (window.__viewLog = []);
+      let last = -1;
+      window.__viewLogOn = true;
+      const tick = () => {
+        if (!window.__viewLogOn) return;
+        const R = __pf.renderer, f = __pf.app.frames;
+        if (f !== last) { last = f; log.push([__pf.app.screen, R.viewW, R.viewH]); }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     });
-    check('output quantized to the 32-colour palette', r.off === 0, `${r.used} palette colours on screen, ${r.off} off-palette px`);
+    // a few frames of the screen we start on, so the first switch is in the log
+    await page.waitForFunction(() => window.__viewLog.length >= 3, null, { timeout: 5000 }).catch(() => {});
+  };
+  const viewLogOff = () => page.evaluate(() => {
+    window.__viewLogOn = false;
+    let wrong = 0, menus = 0, others = 0, switches = 0, prev = -1;
+    for (const [sc, w, h] of window.__viewLog) {
+      const menu = sc === 2 || sc === 3 || sc === 4;
+      if (menu) menus++; else others++;
+      if (menu ? !(w === 400 && h === 225) : !(w === 320 && h === 180)) wrong++;
+      if (prev >= 0 && w !== prev) switches++;
+      prev = w;
+    }
+    return { n: window.__viewLog.length, wrong, menus, others, switches };
+  });
+  const views = [];
+  {
+    await viewLogOn();
+    await toExtras();
+    const pal = await palCheck();
+    await toTitle();
+    await page.evaluate(() => { __pf.app.menu = 0; });
+    await press('Enter');                                   // 1 PLAYER -> team pick
+    const pick = await page.evaluate(() => __pf.app.screen === 3);
+    await press('Escape');                                  // ESC - TITLE
+    await page.waitForFunction(() => __pf.app.screen === 0, null, { timeout: 5000 }).catch(() => {});
+    await sleep(200);
+    const r = await viewLogOff();
+    r.pick = pick; views.push(r);
+    check('menu view (EXTRAS) quantized to the 32-colour palette at 400x225', pal.off === 0 && pal.w === 400 && pal.h === 225,
+      `${pal.w}x${pal.h}, ${pal.used} palette colours, ${pal.off} off-palette px`);
   }
 
   // ---- shimmer: scrolling by one pixel must shift the image by exactly one pixel
@@ -189,16 +288,42 @@ try {
   }
 
   // ---- title -> match ---------------------------------------------------------
-  await page.keyboard.press('ArrowDown'); await sleep(80);
-  await page.keyboard.press('ArrowDown'); await sleep(80);
-  await page.keyboard.press('ArrowLeft'); await sleep(80);        // difficulty: normal -> easy
-  check('menu: difficulty selectable', await page.evaluate(() => __pf.app.menu === 2 && __pf.app.diff === 0));
-  await page.keyboard.press('ArrowUp'); await sleep(80);
-  await page.keyboard.press('ArrowUp'); await sleep(80);
-  await page.keyboard.press('Enter');
-  await sleep(300);
-  check('title -> match (1 player, easy)', await page.evaluate(() =>
-    __pf.app.screen === 1 && __pf.match.mode === '1p' && __pf.match.difficulty === 'easy' && !!__pf.match.teams[0].ctrl && !__pf.match.teams[1].ctrl));
+  {
+    const rows = [];
+    await press('ArrowUp'); rows.push(await page.evaluate(() => __pf.app.menu));        // wraps to EXTRAS
+    await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
+    await press('ArrowDown', 4); rows.push(await page.evaluate(() => __pf.app.menu));
+    await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
+    await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
+    check('menu: six rows (1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TEAMS, EXTRAS), wrapping', rows.join() === '5,0,4,5,0', `rows ${rows.join()}`);
+  }
+  await press('ArrowDown', 2);
+  {
+    // 5 levels ROOKIE..EXPERT (default NORMAL), wrapping like the other rows
+    const ds = [await page.evaluate(() => __pf.app.diff)];
+    for (let i = 0; i < 3; i++) { await press('ArrowRight'); ds.push(await page.evaluate(() => __pf.app.diff)); }
+    for (let i = 0; i < 5; i++) { await press('ArrowLeft'); ds.push(await page.evaluate(() => __pf.app.diff)); }
+    check('menu: 5 difficulty levels, default NORMAL, wrapping', ds.join() === '2,3,4,0,4,3,2,1,0', `levels ${ds.join()}`);
+  }
+  while (await page.evaluate(() => __pf.app.diff) !== 1) await press('ArrowRight');   // EASY
+  check('menu: difficulty selectable', await page.evaluate(() => __pf.app.menu === 2 && __pf.app.diff === 1));
+  await press('ArrowUp', 2);
+  {
+    await viewLogOn();
+    const seen = await kickOffVia(0);
+    await sleep(300);
+    views.push(await viewLogOff());
+    const [v1, v2] = views;
+    const n = v1.n + v2.n, wrong = v1.wrong + v2.wrong;
+    check('view size follows the screen: title -> EXTRAS -> title -> team pick -> title, and title -> pick -> match-up -> match; no frame at the wrong size',
+      v1.pick && wrong === 0 && v1.menus > 0 && v2.menus > 0 && v1.others > 0 && v2.others > 0 && v1.switches >= 4 && v2.switches >= 2,
+      `${n} frames (${v1.menus + v2.menus} menu, ${v1.others + v2.others} title / match), ${v1.switches} + ${v2.switches} size switches, wrong-size ${wrong}`);
+    const r = await page.evaluate(() => ({ s: __pf.app.screen, mode: __pf.match.mode, d: __pf.match.difficulty,
+      c0: !!__pf.match.teams[0].ctrl, c1: !!__pf.match.teams[1].ctrl, info: __pf.match.info.map((x) => x.name).join('-') }));
+    check('title -> pick -> pick -> match-up -> match (1 player, easy, club teams)',
+      seen === 'pick,pick,vs' && r.s === 1 && r.mode === '1p' && r.d === 'easy' && r.c0 && !r.c1 && r.info === 'BRK-CAS',
+      `screens ${seen}; ${JSON.stringify(r)}`);
+  }
   check('audio resumed on first input', await page.evaluate(() => !!__pf.sfx.ctx && __pf.sfx.ctx.state === 'running'));
   await sleep(700);
   await page.screenshot({ path: resolve(OUT, '02-kickoff.png') });
@@ -266,8 +391,9 @@ try {
       const mode = __pf.app.mode, dn = __pf.input.down, la = __pf.input.latch;
       let seed = 12345;
       const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      const club = __pf.app.teams;
       for (let k = 0; k < 2; k++) {
-        __pf.start('1p', 'easy', { seed: 77 + k }); let g = 0;
+        __pf.startTeams(club); let g = 0;
         while (__pf.match.state !== __pf.ST.FULLTIME && g++ < 30000) {
           if (g % 20 === 0) {                 // keys: W A S D = 0..3, Space 8, J 9, K 10
             dn[0] = dn[1] = dn[2] = dn[3] = 0;
@@ -281,7 +407,7 @@ try {
         }
       }
       dn.fill(0); la.fill(0);
-      __pf.start(mode, 'easy', { seed: 5 });
+      __pf.startTeams(club);
     });
     const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
     // run around, pass, tackle, shoot: 0.5 s per step
@@ -297,8 +423,9 @@ try {
       }
     };
     await play(24);
-    await page.evaluate(() => { __pf.start(__pf.app.mode, 'easy', { seed: 6 }); });
+    await page.evaluate(() => { __pf.startTeams(__pf.app.teams); });
     await sleep(1500);
+    const club = await page.evaluate(() => ({ mode: __pf.match.mode, info: __pf.match.info.map((x) => x.name).join('-'), names: !!__pf.match.pname }));
     await page.evaluate(() => { __pf.frameMs.fill(0); __pf.app.profile = false; });
 
     // Three 6 s windows of live play. Sampled allocations are attributed to our own
@@ -352,8 +479,8 @@ try {
     // No JavaScript source can prevent that. So the check is on the best window: an
     // allocation written into the frame loop would show up in every window.
     const rates = windows.map((x) => x.perFrame).sort((x, y) => x - y);
-    check('no per-frame allocations in the hot path (optimised steady state)', rates[0] < 32,
-      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers)`);
+    check('no per-frame allocations in the hot path (optimised steady state, club match)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names,
+      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}`);
     await cdp.detach();
   }
 
@@ -380,10 +507,11 @@ try {
     await sleep(2200);
     await page.screenshot({ path: resolve(OUT, '08-result.png') });
     check('full time -> result screen', ft.full && await page.evaluate(() => __pf.match.stateT > 1.6), `score ${ft.s.join('-')}`);
-    await page.keyboard.press('Enter');
-    await sleep(400);
-    check('rematch starts a fresh match', await page.evaluate(() =>
-      __pf.app.screen === 1 && __pf.match.score[0] === 0 && __pf.match.score[1] === 0 && __pf.match.half === 1 && __pf.match.mode === '1p' && __pf.match.difficulty === 'easy'));
+    await press('Enter');
+    await sleep(300);
+    check('rematch starts a fresh match (same clubs and sides)', await page.evaluate(() =>
+      __pf.app.screen === 1 && __pf.match.score[0] === 0 && __pf.match.score[1] === 0 && __pf.match.half === 1 && __pf.match.mode === '1p' && __pf.match.difficulty === 'easy' &&
+      __pf.match.info[0].name === 'BRK' && __pf.match.info[1].name === 'CAS' && !!__pf.match.teams[0].ctrl && !__pf.match.teams[1].ctrl));
     // And back to the title from the next result screen.
     await page.evaluate(() => { const { ST } = __pf; let g = 0; __pf.match.skip = true; while (__pf.match.state !== ST.FULLTIME && g++ < 40000) { __pf.match.skip = true; __pf.step(1); } __pf.step(120); });
     await sleep(300);
@@ -394,7 +522,7 @@ try {
 
   // ---- goal celebration screenshot (forced position, real physics) -----------
   {
-    await page.keyboard.press('Enter'); await sleep(2000);
+    await kickOffVia(0); await sleep(2000);
     const scored = await page.evaluate(() => {
       const { ST } = __pf, m = __pf.match, b = m.ball;
       let g = 0; while (m.state !== ST.PLAY && g++ < 600) __pf.step(1);
@@ -421,9 +549,8 @@ try {
   // ---- 2 players --------------------------------------------------------------
   {
     await sleep(200);
-    await page.keyboard.press('ArrowDown'); await sleep(80);
-    await page.keyboard.press('Enter'); await sleep(1800);
-    const ok = await page.evaluate(() => __pf.match.mode === '2p' && !!__pf.match.teams[0].ctrl && !!__pf.match.teams[1].ctrl && __pf.input.twoPlayer);
+    const seen = await kickOffVia(1); await sleep(1800);
+    const ok = seen === 'pick,pick,vs' && await page.evaluate(() => __pf.match.mode === '2p' && !!__pf.match.teams[0].ctrl && !!__pf.match.teams[1].ctrl && __pf.input.twoPlayer);
     const x0 = await page.evaluate(() => { const t = __pf.match.teams[1]; return t.players[t.selected].x; });
     await page.keyboard.down('ArrowLeft'); await sleep(600); await page.keyboard.up('ArrowLeft');
     const x1 = await page.evaluate(() => { const t = __pf.match.teams[1]; return t.players[t.selected].x; });

@@ -9,8 +9,15 @@
     "sim": "node tools/sim_matches.mjs",
     "test:engine": "node tools/engine_test.mjs",
     "test:career": "node tools/career_test.mjs",
+    "test:teams": "node tools/teams_test.mjs",
     "test:career-ui": "node tools/playtest_career.mjs",
-    "calibrate": "node tools/career_calibrate.mjs"
+    "test:teams-ui": "node tools/playtest_teams.mjs",
+    "calibrate": "node tools/career_calibrate.mjs",
+    "calibrate:difficulty": "node tools/difficulty_calibrate.mjs",
+    "test:records": "node tools/records_test.mjs",
+    "test:extras": "node tools/playtest_extras.mjs",
+    "test:pwa": "node tools/playtest_pwa.mjs",
+    "icons": "node tools/make_icons.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.2"

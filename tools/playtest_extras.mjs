@@ -1,0 +1,551 @@
+// Phase 1 playtest (title EXTRAS, settings, match stats, commentary, records, achievements):
+// serves the folder with `python3 -m http.server`, drives the game in Chromium via
+// Playwright and checks the new screens and their wiring. The suite runs twice: with the
+// generated players (?debug=1) and with the code-drawn ones (?debug=1&procedural). Every
+// screen is checked palette-exact and screenshotted.
+//
+//   node tools/playtest_extras.mjs [outDir]       (default .playtest/extras)
+//
+// Simulated time is stepped inside page.evaluate with __pf.step(n); keyboard presses (each
+// waiting for two game frames) drive the menus and the result screen. Career states are
+// built in Node with src/career/flow.js and loaded through localStorage + CONTINUE.
+
+import { chromium } from 'playwright';
+import { frameRecord, frameSummary } from './frame_check.mjs';
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as F from '../src/career/flow.js';
+import { encode, SAVE_KEY } from '../src/career/save.js';
+import { FIRST_NAMES } from '../src/career/data.js';
+import { RECORDS_KEY, defaultRecords } from '../src/records.js';
+import { SETTINGS_KEY, defaultSettings } from '../src/settings.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(process.argv[2] || resolve(ROOT, '.playtest/extras'));
+const PORT = 8149;
+const BASE = `http://127.0.0.1:${PORT}/index.html`;
+const RUNS = [{ tag: 'generated', query: '?debug=1' }, { tag: 'procedural', query: '?debug=1&procedural' }];
+mkdirSync(OUT, { recursive: true });
+
+const results = [];
+let failed = 0;
+function check(name, ok, detail) {
+  results.push({ name, ok, detail });
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+async function waitForServer() {
+  for (let i = 0; i < 50; i++) {
+    try { const r = await fetch(BASE); if (r.ok) return; } catch (e) { /* not yet */ }
+    await sleep(100);
+  }
+  throw new Error('http.server did not start');
+}
+
+// ---- career states, built in Node ----------------------------------------------------------------
+function careerStates() {
+  const manager = F.newCareer({ seed: 9100, mode: 'manager', difficulty: 1, club: 2 });
+  const pro = F.newCareer({ seed: 9200, mode: 'player', difficulty: 1, club: 7, pro: { first: FIRST_NAMES[0], name: 'TESTER', pos: 2, look: 3 } });
+  // season-1 review with the league and the cup won (seed found by search; checked here)
+  const champs = F.newCareer({ seed: 9101, mode: 'manager', difficulty: 1, club: 0 });
+  while (champs.phase === 'season') F.playRound(champs, null);
+  const h = champs.history[champs.history.length - 1];
+  return { manager: encode(manager), pro: encode(pro), champs: encode(champs), champsWon: h.wonLeague === 1 && h.wonCup === 1 };
+}
+
+// ---- page helpers --------------------------------------------------------------------------------
+function makeRun(page, tag) {
+  const R = { page, tag, shot: 0, pals: [] };
+  R.check = (s, ok, d) => check(`[${tag}] ${s}`, ok, d);
+  R.press = async (key, n = 1, ms = 60) => {
+    for (let i = 0; i < n; i++) {
+      const f0 = await page.evaluate(() => (window.__pf ? __pf.app.frames : -1)).catch(() => -1);
+      await page.keyboard.press(key);
+      if (f0 >= 0) await page.waitForFunction((f) => !window.__pf || __pf.app.frames >= f + 2, f0, { timeout: 5000 }).catch(() => {});
+      await sleep(ms);
+    }
+  };
+  R.frames = async (n) => {
+    const f0 = await page.evaluate(() => __pf.app.frames);
+    await page.waitForFunction((f) => __pf.app.frames >= f, f0 + n, { timeout: 10000 });
+  };
+  R.boot = () => page.waitForFunction(() => window.__pf && window.__pf.app.frames > 2, null, { timeout: 15000 });
+  // (the frame presented now: 400x225 on the extras / team / career screens, 320x180 on the
+  // title and in a match; plus the menu layout check, tools/frame_check.mjs)
+  R.pal = async (label) => {
+    const r = await frameRecord(page, label);
+    R.pals.push(r);
+    await page.screenshot({ path: resolve(OUT, `${tag}-${String(R.shot++).padStart(2, '0')}-${label}.png`) });
+    return r;
+  };
+  R.ex = () => page.evaluate(() => {
+    const u = __pf.extras.ui;
+    return { app: __pf.app.screen, screen: u.screen, sel: u.sel, setSel: u.setSel, achSel: u.achSel, achTop: u.achTop,
+      msg: u.msg && u.now < u.msgUntil ? u.msg : '', settings: JSON.parse(JSON.stringify(__pf.settings)) };
+  });
+  R.records = () => page.evaluate(() => __pf.records());
+  R.raw = (k) => page.evaluate((key) => localStorage.getItem(key), k);
+  // Title row -> Enter.
+  R.title = async (row) => {
+    const menu = await page.evaluate(() => __pf.app.menu);
+    await R.press('ArrowDown', (row - menu + 6) % 6);
+    const at = await page.evaluate(() => __pf.app.menu);
+    await R.press('Enter');
+    return at === row;
+  };
+  // EXTRAS menu row -> Enter.
+  R.extras = async (row) => {
+    const u = await R.ex();
+    await R.press('ArrowDown', (row - u.sel + 3) % 3);
+    await R.press('Enter');
+    return (await R.ex()).screen;
+  };
+  // A goal for team 0 in the first half, put in by its no. 5 (credited, so the log has a name).
+  R.goal = () => page.evaluate(() => {
+    const { ST } = __pf, m = __pf.match, b = m.ball;
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 900) __pf.step(1);
+    const k = m.teams[1].players[0]; k.kickCd = 3; k.y = k.py = 150;
+    const p = m.teams[0].players[4];
+    b.owner = null; b.x = b.px = 470; b.y = b.py = 192; b.z = 0; b.vx = 300; b.vy = 0; b.vz = 0; b.spin = 0;
+    b.out = false; b.inGoal = 0; b.lastTouch = p; m.teams[0].lastTouch = p; b.shotId++;
+    const n0 = __pf.commentary.count;
+    g = 0; while (m.state !== ST.GOAL && g++ < 240) __pf.step(1);
+    __pf.step(20);
+    return { goal: m.state === ST.GOAL, line: __pf.commentary.line, active: __pf.commentary.active, said: __pf.commentary.count > n0,
+      name: m.pname ? m.pname[4] : '', score: Array.from(m.score) };
+  });
+  // To the result panel: full time, then 100 ticks (the panel shows after 1.6 s), two frames
+  // so handleUi has run the full-time branch.
+  R.toResult = async () => {
+    const r = await page.evaluate(() => {
+      const { ST } = __pf; const inp = __pf.input; inp.down.fill(0); inp.latch.fill(0);
+      let g = 0;
+      while (__pf.match.state !== ST.FULLTIME && g++ < 40000) { __pf.match.skip = true; __pf.step(1); }
+      __pf.step(100);
+      return __pf.match.state === ST.FULLTIME;
+    });
+    await R.frames(2);
+    return r;
+  };
+  R.result = () => page.evaluate(() => {
+    const s = __pf.stats, m = __pf.match;
+    return { recorded: __pf.app.recorded, page: __pf.app.resultPage, toasts: __pf.app.toasts.slice(), ready: s.ready,
+      pct: Array.from(s.pct), poss: Array.from(s.poss), potm: s.potm, rating: s.potmRating, score: Array.from(m.score),
+      shots: Array.from(m.shots), onTarget: Array.from(s.onTarget), passes: Array.from(s.passes), passOk: Array.from(s.passOk),
+      screen: __pf.app.screen, mode: __pf.app.mode, ticker: __pf.app.ticker };
+  });
+  R.statsOk = (r) => r.ready && r.pct[0] + r.pct[1] === 100 && r.pct[0] >= 0 && r.pct[1] >= 0 && r.poss[0] + r.poss[1] > 0 && r.potm >= 0 &&
+    r.rating >= 30 && r.rating <= 100 && r.onTarget[0] <= r.shots[0] && r.onTarget[1] <= r.shots[1] && r.passOk[0] <= r.passes[0] && r.passOk[1] <= r.passes[1];
+  // career helpers (as in playtest_career)
+  R.waitScreen = async (s, timeout = 8000) => {
+    try {
+      await page.waitForFunction((x) => __pf.app.screen === 2 && __pf.career.screen === x && !__pf.career.ui.pending, s, { timeout });
+      return true;
+    } catch (e) { return false; }
+  };
+  R.waitGuard = () => page.waitForFunction(() => {
+    const u = __pf.career.ui;
+    return u.screen !== u.guardScreen || performance.now() / 1000 >= u.guardUntil + 0.05;
+  }, null, { timeout: 3000 }).catch(() => {});
+  R.hubGo = async (id) => {
+    await R.waitGuard();
+    const h = await page.evaluate(() => ({ items: __pf.career.ui.hubItems.map((x) => x.id), sel: __pf.career.ui.sel.hub }));
+    const t = h.items.indexOf(id);
+    if (t < 0) throw new Error(`hub has no ${id}: ${h.items.join(',')}`);
+    await R.press('ArrowDown', (t - h.sel + h.items.length) % h.items.length);
+    await R.press('Enter');
+  };
+  // Load a career save and kick off its next fixture through the menus.
+  R.careerMatch = async (save, reload) => {
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SAVE_KEY, save]);
+    await reload();
+    await R.title(3);
+    await R.waitScreen('root');
+    await R.press('Enter');                       // CONTINUE
+    const hub = await R.waitScreen('hub');
+    await R.hubGo('play');
+    const pm = await R.waitScreen('prematch');
+    await R.waitGuard();
+    await R.press('Enter', 1, 150);
+    await page.waitForFunction(() => __pf.app.screen === 1, null, { timeout: 5000 }).catch(() => {});
+    return hub && pm && (await page.evaluate(() => __pf.app.screen === 1 && __pf.app.mode === 'career'));
+  };
+  return R;
+}
+
+// ---- the suite (one URL variant) -------------------------------------------------------------------
+async function runSuite(browser, run, cs) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errors = [], badRequests = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('requestfailed', (r) => badRequests.push(r.url() + ' ' + (r.failure() ? r.failure().errorText : '')));
+  page.on('response', (r) => { if (r.status() >= 400) badRequests.push(r.url() + ' ' + r.status()); });
+  const R = makeRun(page, run.tag);
+  const URL = BASE + run.query;
+  const reload = async () => { await page.goto(URL); await R.boot(); };
+
+  // ---- boot, title with six rows, no commentary on the attract match ---------------------------
+  await page.goto(URL);
+  await R.boot();
+  await page.evaluate(() => localStorage.clear());
+  await reload();
+  {
+    const rows = [];
+    await R.press('ArrowUp'); rows.push(await page.evaluate(() => __pf.app.menu));
+    await R.pal('title-extras');
+    await R.press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
+    R.check('title: six rows, UP from 1 PLAYER wraps to EXTRAS', same(rows, [5, 0]), `rows ${rows.join(',')}`);
+    // the attract match plays on for 2 s (with a goal forced into it): never commentated
+    const demo = await page.evaluate(async () => {
+      const m = __pf.match, b = m.ball, { ST } = __pf;
+      let g = 0; while (m.state !== ST.PLAY && g++ < 900) __pf.step(1);
+      const p = m.teams[0].players[4];
+      b.owner = null; b.x = b.px = 470; b.y = b.py = 192; b.z = 0; b.vx = 300; b.vy = 0; b.vz = 0;
+      b.lastTouch = p; m.teams[0].lastTouch = p; m.teams[1].players[0].kickCd = 3; m.teams[1].players[0].y = 150;
+      let drawn = 0;
+      for (let i = 0; i < 40; i++) { await new Promise((r) => requestAnimationFrame(r)); if (__pf.app.ticker) drawn++; }
+      return { mode: __pf.app.mode, on: __pf.commentary.on, active: __pf.commentary.active, drawn, screen: __pf.app.screen };
+    });
+    R.check('the attract match on the title shows no commentary', demo.mode === 'demo' && demo.screen === 0 && !demo.on && !demo.active && demo.drawn === 0, JSON.stringify(demo));
+    const ls = await page.evaluate(() => localStorage.length);
+    R.check('boot writes nothing to localStorage', ls === 0, `${ls} entries`);
+  }
+
+  // ---- EXTRAS: menu, RECORDS, ACHIEVEMENTS, SETTINGS ------------------------------------------
+  {
+    await page.evaluate(() => { __pf.app.menu = 0; });
+    const at = await R.title(5);
+    const a = await R.ex();
+    await R.pal('extras-menu');
+    const s1 = await R.extras(0);
+    await R.pal('records-empty');
+    await R.press('Escape');
+    const s2 = await R.extras(1);
+    await R.pal('achievements-top');
+    await R.press('ArrowDown', 12);
+    const sc = await R.ex();
+    await R.pal('achievements-scrolled');
+    await R.press('Escape');
+    const s3 = await R.extras(2);
+    await R.pal('settings');
+    const ls = await page.evaluate(() => localStorage.length);
+    R.check('title EXTRAS -> menu -> RECORDS / ACHIEVEMENTS (scrolls) / SETTINGS; ESC back to the menu; opening writes nothing',
+      at && a.app === 4 && a.screen === 'menu' && s1 === 'records' && s2 === 'achievements' && s3 === 'settings' &&
+      sc.achSel === 12 && sc.achTop === 5 && ls === 0, `screens ${s1},${s2},${s3}; achievements cursor ${sc.achSel} top ${sc.achTop}; storage ${ls}`);
+    // COMMENTARY OFF / ON, saved at once
+    await R.press('ArrowRight');
+    const off = await R.ex();
+    const raw1 = JSON.parse(await R.raw(SETTINGS_KEY));
+    await R.pal('settings-commentary-off');
+    await R.press('Enter');
+    const on = await R.ex();
+    await R.press('ArrowDown'); await R.press('ArrowLeft');
+    const sp = await R.ex();
+    const raw2 = JSON.parse(await R.raw(SETTINGS_KEY));
+    await R.press('ArrowRight');
+    const raw3 = JSON.parse(await R.raw(SETTINGS_KEY));
+    R.check('SETTINGS: LEFT/RIGHT/ENTER change a value and save at once (COMMENTARY, STATS PAGE)',
+      off.settings.commentary === false && raw1.commentary === false && on.settings.commentary === true && sp.settings.statsPage === 'off' &&
+      raw2.statsPage === 'off' && raw3.statsPage === 'auto' && raw3.commentary === true, `${JSON.stringify(raw1)} ${JSON.stringify(raw2)} ${JSON.stringify(raw3)}`);
+    // blocked storage
+    await page.evaluate(() => { window.__setItem = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new Error('blocked'); }; });
+    await R.press('ArrowRight');
+    const bl = await R.ex();
+    await R.pal('settings-blocked');
+    await page.evaluate(() => { Storage.prototype.setItem = window.__setItem; });
+    await R.press('ArrowRight');
+    const ok = await R.ex();
+    const raw4 = JSON.parse(await R.raw(SETTINGS_KEY));
+    R.check('SETTINGS: a failed save says COULD NOT SAVE (STORAGE BLOCKED); the next change saves',
+      bl.msg === 'COULD NOT SAVE (STORAGE BLOCKED)' && bl.settings.statsPage === 'off' && raw3.statsPage === 'auto' && ok.msg === '' && raw4.statsPage === 'auto',
+      `message '${bl.msg}', after '${ok.msg}'`);
+    // AUTO-SWITCH: the third row, ON by default, saved at once
+    await R.press('ArrowDown');
+    const as0 = await R.ex();
+    await R.press('ArrowRight');
+    const as1 = await R.ex();
+    const raw5 = JSON.parse(await R.raw(SETTINGS_KEY));
+    await R.pal('settings-autoswitch-off');
+    await R.press('ArrowDown');
+    const wrap = await R.ex();
+    R.check('SETTINGS: three rows; AUTO-SWITCH defaults ON, RIGHT turns it OFF and saves; DOWN wraps to COMMENTARY',
+      as0.setSel === 2 && as0.settings.autoSwitch === true && as1.settings.autoSwitch === false && raw5.autoSwitch === false && wrap.setSel === 0,
+      `rows ${as0.setSel}/${wrap.setSel}, ${JSON.stringify(raw5)}`);
+    await R.press('Escape');
+    await R.press('Escape');
+    R.check('ESC from the EXTRAS menu -> title', await page.evaluate(() => __pf.app.screen === 0));
+    // AUTO-SWITCH reaches createMatch: OFF -> no team.autoSwitch, ON -> the human side's only
+    await page.evaluate(() => { __pf.teams.open('1p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, false] }); });
+    await R.frames(2);
+    const mOff = await page.evaluate(() => ({ s: __pf.app.screen, a: __pf.match.teams.map((t) => t.autoSwitch) }));
+    await page.evaluate(() => __pf.title());
+    await R.frames(2);
+    await R.title(5);
+    await R.extras(2);
+    await R.press('ArrowUp'); await R.press('ArrowRight');      // AUTO-SWITCH back ON
+    const asOn = await R.ex();
+    await R.press('Escape'); await R.press('Escape');
+    await page.evaluate(() => { __pf.teams.open('1p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, false] }); });
+    await R.frames(2);
+    const mOn = await page.evaluate(() => ({ s: __pf.app.screen, a: __pf.match.teams.map((t) => t.autoSwitch) }));
+    await page.evaluate(() => { __pf.teams.open('2p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, true] }); });
+    await R.frames(2);
+    const m2p = await page.evaluate(() => __pf.match.teams.map((t) => t.autoSwitch));
+    await page.evaluate(() => __pf.title());
+    await R.frames(2);
+    R.check('AUTO-SWITCH reaches the match: OFF -> team.autoSwitch not set; ON -> set for the human side (both in 2P)',
+      mOff.s === 1 && mOff.a.join() === 'false,false' && asOn.settings.autoSwitch === true && mOn.s === 1 && mOn.a.join() === 'true,false' && m2p.join() === 'true,true',
+      `off ${mOff.a}, on ${mOn.a}, 2p ${m2p}`);
+    // the title's DIFFICULTY row is stored and survives a reload
+    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 6) % 6);
+    await R.press('ArrowRight');
+    const d1 = await page.evaluate(() => __pf.app.diff);
+    const rawD = JSON.parse(await R.raw(SETTINGS_KEY));
+    await reload();
+    const d2 = await page.evaluate(() => ({ diff: __pf.app.diff, set: __pf.settings.difficulty, auto: __pf.settings.autoSwitch }));
+    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 6) % 6);
+    await R.press('ArrowLeft');
+    const d3 = JSON.parse(await R.raw(SETTINGS_KEY));
+    await page.evaluate(() => { __pf.app.menu = 0; });
+    R.check('title DIFFICULTY (5 levels): a change is saved and survives a reload',
+      d1 === 3 && rawD.difficulty === 3 && d2.diff === 3 && d2.set === 3 && d2.auto === true && d3.difficulty === 2,
+      `diff ${d1}, saved ${rawD.difficulty}, after reload ${JSON.stringify(d2)}, back ${d3.difficulty}`);
+  }
+
+  // ---- 1P club match: commentary, stats, records, rematch ----------------------------------------
+  {
+    const r0 = await R.records();
+    await R.title(0);
+    await R.press('Enter', 3);                // pick, pick, kick off from the match-up
+    await page.waitForFunction(() => __pf.app.screen === 1, null, { timeout: 5000 }).catch(() => {});
+    await R.frames(3);
+    const ko = await page.evaluate(() => ({ line: __pf.commentary.line, ticker: __pf.app.ticker, mode: __pf.app.mode, club: !!__pf.app.teamSpec }));
+    const gl = await R.goal();
+    const p1 = await R.pal('commentary-1p');
+    R.check('1P club match: KICK-OFF line at kick-off, then a goal line naming the scorer, drawn',
+      ko.mode === '1p' && ko.club && /^KICK-OFF: /.test(ko.line) && ko.ticker && gl.goal && gl.said && gl.active && gl.line.indexOf(gl.name) >= 0 && p1.ticker,
+      `'${ko.line}' then '${gl.line}'`);
+    await R.press('Escape');
+    const pz = await R.pal('pause-no-ticker');
+    R.check('commentary hidden while paused', !pz.ticker);
+    await R.press('Enter');
+    const ok = await R.toResult();
+    const res = await R.result();
+    const r1 = await R.records();
+    const p0 = await R.pal('result-1p');
+    await R.press('ArrowRight');
+    const pg1 = await R.result();
+    const ps = await R.pal('stats-1p');
+    R.check('1P: the result is recorded at full time (1 PLAYER played +1, saved), ticker hidden on the result',
+      ok && res.recorded && r1.modes['1p'].p === r0.modes['1p'].p + 1 && JSON.parse(await R.raw(RECORDS_KEY)).modes['1p'].p === r1.modes['1p'].p && !p0.ticker,
+      `played ${r0.modes['1p'].p} -> ${r1.modes['1p'].p}, score ${res.score.join('-')}`);
+    R.check('1P: RIGHT opens the STATS page; possession adds up to 100; player of the match',
+      res.page === 0 && pg1.page === 1 && R.statsOk(pg1), `possession ${pg1.pct.join('/')}, potm ${pg1.potm} (${pg1.rating / 10}), passes ${pg1.passOk.join(',')}/${pg1.passes.join(',')}`);
+    await R.press('ArrowLeft');
+    const back = await R.result();
+    await R.press('ArrowRight');
+    await R.press('Enter');                   // rematch from the stats page
+    await R.frames(2);
+    const re = await page.evaluate(() => ({ s: __pf.app.screen, rec: __pf.app.recorded, page: __pf.app.resultPage, half: __pf.match.half, st: __pf.match.state, ready: __pf.stats.ready }));
+    R.check('LEFT back to the result; ENTER on the stats page is still REMATCH (fresh stats, page 0)',
+      back.page === 0 && re.s === 1 && !re.rec && re.page === 0 && re.half === 1 && re.st !== 5 && !re.ready, JSON.stringify(re));
+    // quitting before full time records nothing
+    await page.evaluate(() => __pf.step(600));
+    await R.press('Escape');
+    await R.press('KeyQ');
+    await R.frames(3);
+    const r2 = await R.records();
+    R.check('a match quit from the pause menu before full time is not recorded', same(r1, r2) && (await page.evaluate(() => __pf.app.screen === 0)));
+  }
+
+  // ---- 2P mirror match: commentary, toasts, stats ----------------------------------------------
+  {
+    await page.evaluate(() => { __pf.teams.open('2p', 1); __pf.startTeams({ home: 3, away: 3, humans: [true, true] }); });
+    await R.frames(3);
+    const gl = await R.goal();
+    const pc = await R.pal('commentary-2p');
+    await R.toResult();
+    const res = await R.result();
+    const pt = await R.pal('toast-2p');
+    const t1 = await page.evaluate(() => { const m = __pf.match; __pf.step(Math.max(0, Math.ceil((3.8 - m.stateT) * 60))); return Math.floor((m.stateT - 1.6) / 2); });
+    await R.pal('toast-2p-second');
+    await R.press('ArrowRight');
+    const pg = await R.result();
+    await R.pal('stats-2p');
+    const rec = await R.records();
+    R.check('2P (mirror) commentary line drawn', gl.goal && gl.said && pc.ticker, `'${gl.line}'`);
+    R.check('2P: DERBY DAY and MIRROR MATCH unlock; ACHIEVEMENT! toasts one after another',
+      same(res.toasts, ['ACHIEVEMENT! DERBY DAY', 'ACHIEVEMENT! MIRROR MATCH']) && rec.ach.includes('derby-day') && rec.ach.includes('mirror-match') && t1 === 1 && !pt.ticker,
+      `toasts ${JSON.stringify(res.toasts)}`);
+    R.check('2P: stats page, possession adds up to 100; 2 PLAYERS recorded', pg.page === 1 && R.statsOk(pg) && rec.modes['2p'].p === 1,
+      `possession ${pg.pct.join('/')}, 2P played ${rec.modes['2p'].p}`);
+    await R.press('Escape');
+    await R.frames(2);
+  }
+
+  // ---- a plain 1P match (no names): fallback names; then COMMENTARY OFF and STATS PAGE OFF -----------
+  {
+    await page.evaluate(() => __pf.start('1p', 'hard', { seed: 99 }));
+    const gl = await R.goal();
+    await R.pal('commentary-plain-1p');
+    R.check('a match without player names still gets lines (team + shirt number)', gl.goal && /BLUES NO\. 5/.test(gl.line), `'${gl.line}'`);
+    await page.evaluate(() => __pf.title());
+    await R.frames(2);
+    await R.title(5);
+    await R.extras(2);
+    await R.press('ArrowRight');                  // COMMENTARY OFF
+    await R.press('ArrowDown'); await R.press('ArrowRight');   // STATS PAGE OFF
+    const set = await R.ex();
+    await R.press('Escape'); await R.press('Escape');
+    await page.evaluate(() => __pf.start('1p', 'normal', { seed: 98 }));
+    const gl2 = await R.goal();
+    let drawn = 0;
+    for (let i = 0; i < 5; i++) { await R.frames(1); if (await page.evaluate(() => __pf.app.ticker)) drawn++; }
+    const p = await R.pal('commentary-off');
+    R.check('COMMENTARY OFF: no strip after a goal', set.settings.commentary === false && gl2.goal && drawn === 0 && !p.ticker, `drawn on ${drawn} frames`);
+    await R.toResult();
+    await R.press('ArrowRight');
+    const res = await R.result();
+    await R.pal('result-stats-off');
+    R.check('STATS PAGE OFF: RIGHT on the result does nothing (and the match is still recorded)', set.settings.statsPage === 'off' && res.page === 0 && res.recorded);
+    await R.press('Escape');
+    await R.frames(2);
+    await R.title(5);
+    await R.extras(2);
+    await R.press('ArrowLeft');
+    await R.press('ArrowDown'); await R.press('ArrowLeft');
+    const back = await R.ex();
+    await R.press('Escape'); await R.press('Escape');
+    R.check('settings back to ON / AUTO', back.settings.commentary === true && back.settings.statsPage === 'auto');
+  }
+
+  // ---- career: manager and pro ---------------------------------------------------------------------
+  {
+    const r0 = await R.records();
+    const started = await R.careerMatch(cs.manager, reload);
+    const asMgr = await page.evaluate(() => __pf.match.teams.map((t) => t.autoSwitch).join() + '/' + __pf.app.side);
+    const gl = await R.goal();
+    const pc = await R.pal('commentary-career-manager');
+    await R.toResult();
+    const res = await R.result();
+    const pt = await R.pal('result-career-manager');
+    await R.press('ArrowRight');
+    const pg = await R.result();
+    await R.pal('stats-career-manager');
+    const r1 = await R.records();
+    R.check('career manager: commentary line drawn', started && gl.goal && pc.ticker, `'${gl.line}'`);
+    R.check('career manager: recorded at full time (CAREER played +1), CAREER DEBUT toast, stats page',
+      res.recorded && r1.modes.career.p === r0.modes.career.p + 1 && res.toasts.includes('ACHIEVEMENT! CAREER DEBUT') && pg.page === 1 && R.statsOk(pg) && !pt.ticker,
+      `career played ${r0.modes.career.p} -> ${r1.modes.career.p}, toasts ${JSON.stringify(res.toasts)}, possession ${pg.pct.join('/')}`);
+    await R.press('Enter');
+    const rep = await R.waitScreen('report');
+    R.check('career: ENTER on the stats page goes on to the report as before', rep);
+
+    const started2 = await R.careerMatch(cs.pro, reload);
+    const gl2 = await R.goal();
+    const pc2 = await R.pal('commentary-career-pro');
+    const lock = await page.evaluate(() => __pf.match.teams[__pf.app.side].lock);
+    const asPro = await page.evaluate(() => __pf.match.teams.map((t) => t.autoSwitch).join());
+    await page.evaluate(() => __pf.step(200));
+    await R.press('Escape');
+    await R.press('ArrowDown');
+    await R.press('Enter');                       // SIM TO FULL TIME
+    const rep2 = await R.waitScreen('report');
+    const r2 = await R.records();
+    R.check('career pro: commentary line drawn (lock mode)', started2 && lock >= 1 && gl2.goal && pc2.ticker, `'${gl2.line}'`);
+    R.check('career AUTO-SWITCH: the manager\'s side gets it (setting ON); never in the pro\'s lock mode',
+      (asMgr === 'true,false/0' || asMgr === 'false,true/1') && asPro === 'false,false', `manager ${asMgr}, pro ${asPro}`);
+    R.check('career: a match simmed to full time from the pause menu is recorded', rep2 && r2.modes.career.p === r1.modes.career.p + 1,
+      `career played ${r1.modes.career.p} -> ${r2.modes.career.p}`);
+  }
+
+  // ---- career season review: LEAGUE CHAMPIONS / CUP WINNERS ---------------------------------------
+  {
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SAVE_KEY, cs.champs]);
+    const save0 = await R.raw(SAVE_KEY);
+    await reload();
+    await R.title(3);
+    await R.waitScreen('root');
+    await R.press('Enter');
+    const rv = await R.waitScreen('review');
+    await R.frames(3);
+    const rec = await R.records();
+    const save1 = await R.raw(SAVE_KEY);
+    R.check('career review with the league and cup won unlocks LEAGUE CHAMPIONS and CUP WINNERS (career save untouched)',
+      cs.champsWon && rv && rec.ach.includes('league-champions') && rec.ach.includes('cup-winners') && save0 === save1, `unlocked ${rec.ach.join(',')}`);
+    await R.pal('career-review');
+  }
+
+  // ---- persistence, the filled screens ------------------------------------------------------------------
+  {
+    const before = await R.records();
+    const set0 = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
+    await reload();
+    const after = await R.records();
+    const set1 = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
+    R.check('records and settings persist across a reload', same(before, after) && same(set0, set1) && after.modes['1p'].p >= 2,
+      `1P ${after.modes['1p'].p}, 2P ${after.modes['2p'].p}, career ${after.modes.career.p}, ${after.ach.length} achievements, ${after.scorers.length} scorers`);
+    await R.title(5);
+    await R.extras(0);
+    await R.pal('records-filled');
+    await R.press('Escape');
+    await R.extras(1);
+    await R.press('ArrowDown', 15);
+    await R.pal('achievements-some');
+    await R.press('Escape'); await R.press('Escape');
+  }
+
+  // ---- corrupt saves -> defaults, no errors ---------------------------------------------------------
+  {
+    const badR = '{"v":1,"modes":{"1p":', badS = '{"v":1,"commentary":"maybe"}';
+    await page.evaluate(([a, b, c, d]) => { localStorage.setItem(a, b); localStorage.setItem(c, d); }, [RECORDS_KEY, badR, SETTINGS_KEY, badS]);
+    await reload();
+    const rec = await R.records();
+    const set = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
+    await R.title(5);
+    await R.extras(0);
+    await R.pal('records-corrupt-defaults');
+    await R.press('Escape');
+    await R.extras(2);
+    const ex = await R.ex();
+    await R.pal('settings-corrupt-defaults');
+    const raws = [await R.raw(RECORDS_KEY), await R.raw(SETTINGS_KEY)];
+    R.check('corrupt records / settings load as the defaults (left untouched until a change)',
+      same(rec, defaultRecords()) && same(set, defaultSettings()) && same(ex.settings, defaultSettings()) && raws[0] === badR && raws[1] === badS);
+    await R.press('Escape'); await R.press('Escape');
+  }
+
+  const bad = R.pals.filter((p) => p.off > 0);
+  R.check(`every screen palette-exact (${R.pals.length} screens)`, bad.length === 0, bad.map((p) => `${p.label}: ${p.off}`).join(', '));
+  frameSummary(R.pals, R.check);
+  R.check('zero console errors', errors.length === 0, errors.slice(0, 5).join(' | '));
+  R.check('zero failed requests', badRequests.length === 0, badRequests.slice(0, 5).join(' | '));
+  await ctx.close();
+}
+
+const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
+let browser;
+try {
+  const cs = careerStates();
+  await waitForServer();
+  browser = await chromium.launch({
+    args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling'],
+  });
+  for (const run of RUNS) await runSuite(browser, run, cs);
+} catch (e) {
+  failed++;
+  console.error('playtest_extras crashed:', e);
+} finally {
+  if (browser) await browser.close();
+  server.kill();
+}
+console.log(`\n${results.filter((r) => r.ok).length}/${results.length} checks passed; screenshots in ${OUT}`);
+process.exit(failed ? 1 : 0);
