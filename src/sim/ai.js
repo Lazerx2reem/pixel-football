@@ -8,7 +8,7 @@
 //
 // Nothing here allocates: scratch values live in module-level variables.
 
-import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION } from '../config.js';
+import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL } from '../config.js';
 import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
 
 // ---- scratch ----------------------------------------------------------------
@@ -16,7 +16,7 @@ import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
 // heap whenever it is stored to a module-level `let`, passed as an argument to a call it
 // did not inline, or returned from one - which would put garbage in the tick loop. So the
 // helpers that run every tick take their fractional inputs, and leave their results, here.
-const S = new Float64Array(24);
+const S = new Float64Array(27);
 const IX = 0, IY = 1;            // predicted ball position / intercept point
 const SEGT = 2;                  // param of closest point from segDist()
 const HX = 3, HY = 4;            // home position
@@ -29,6 +29,9 @@ const MAXSP = 18, IT = 19;       // in: interceptTime() runner speed; out: its t
 const BT = 20;                   // in: ballAt() time
 const EX = 21, EY = 22;          // in: segment end for segDist(), query point for nearestOpp()
 const OUT = 23;                  // out: segDist() / nearestOpp() distance
+// The ball's ground friction and the players' speed factor in this match (m.grip, m.speed:
+// the weather; exactly BALL.rollDecel, BALL.groundDrag and 1 without it), set once per think.
+const GA = 24, GK = 25, WSPD = 26;
 let _pass = null;
 
 const DR_N = 7;
@@ -41,6 +44,7 @@ const DR_COS = new Float32Array(DR_N), DR_SIN = new Float32Array(DR_N);
 function clearCmd(c) {
   c.mx = 0; c.my = 0; c.sprint = false; c.shoot = false; c.passPressed = false;
   c.tacklePressed = false; c.divePressed = false; c.passTo = null; c.hasAim = false; c.err = 0;
+  c.chip = false; c.through = false; c.giveGo = false;    // the skill moves: humans only
 }
 
 // Distance from `o` to the segment a -> (S[EX], S[EY]): -> S[OUT], closest-point param -> S[SEGT].
@@ -66,7 +70,7 @@ function perceive(m, team, dt) {
     team.percDelay -= dt;
     const sp = Math.sqrt(pc.vx * pc.vx + pc.vy * pc.vy);
     if (sp > 1) {
-      const ns = Math.max(0, sp - (BALL.rollDecel + BALL.groundDrag * sp) * dt) / sp;
+      const ns = Math.max(0, sp - (S[GA] + S[GK] * sp) * dt) / sp;
       pc.vx *= ns; pc.vy *= ns;
     }
     pc.x += pc.vx * dt; pc.y += pc.vy * dt;
@@ -82,14 +86,14 @@ function prepBall(pc) {
   S[BSP] = Math.sqrt(pc.vx * pc.vx + pc.vy * pc.vy);
   if (S[BSP] > 1) {
     S[BDX] = pc.vx / S[BSP]; S[BDY] = pc.vy / S[BSP];
-    S[BSTOP] = Math.log(1 + BALL.groundDrag * S[BSP] / BALL.rollDecel) / BALL.groundDrag;
+    S[BSTOP] = Math.log(1 + S[GK] * S[BSP] / S[GA]) / S[GK];
   } else { S[BDX] = 0; S[BDY] = 0; S[BSP] = 0; S[BSTOP] = 0; }
 }
 
 function ballAt() {
   if (S[BSP] === 0) { S[IX] = S[BX]; S[IY] = S[BY]; return; }
   const t = S[BT] > S[BSTOP] ? S[BSTOP] : S[BT];
-  const k = BALL.groundDrag, a = BALL.rollDecel;
+  const k = S[GK], a = S[GA];
   const s = (S[BSP] + a / k) * (1 - Math.exp(-k * t)) / k - (a / k) * t;
   S[IX] = Math.min(Math.max(S[BX] + S[BDX] * s, FIELD.x0 - WALL_PAD + 3), FIELD.x1 + WALL_PAD - 3);
   S[IY] = Math.min(Math.max(S[BY] + S[BDY] * s, FIELD.y0 - WALL_PAD + 3), FIELD.y1 + WALL_PAD - 3);
@@ -263,6 +267,18 @@ function carrierThink(m, team, opp, p, dt) {
   if (p.state !== PS.NORMAL) return;
   const gx = oppGoalX(team);
 
+  // A human's one-two (match.js team.giveGo, or team.h2.giveGo for co-op's P2): the mate he
+  // played it to returns it first time, a targeted pass into his run (doPass leads it). Never
+  // on otherwise: the CPU makes no one-two.
+  let gg = team.giveGo;
+  if (!(gg.on && gg.to === p && !gg.back)) gg = team.h2.giveGo;
+  if (gg.on && gg.to === p && !gg.back) {
+    c.passTo = gg.from; c.passPressed = true; c.err = (rng.next() * 2 - 1) * (sk.passErr * p.pas);   // = rng.sym()
+    c.mx = a.dribX; c.my = a.dribY;
+    a.act = ACT.NONE;
+    return;
+  }
+
   // Career lock mode: the human's player called for it. (Only lock mode draws here.)
   if (a.act !== ACT.SHOOT && team.lock >= 0 && team.call > 0 && callPass(m, team, p)) {
     c.mx = a.dribX; c.my = a.dribY;
@@ -354,7 +370,7 @@ function keeperThink(m, team, opp, p, dt) {
 
   // Claim a loose ball near goal if we get there first.
   if (loose && (dg < KEEPER.rushDist || inOwnArea(team, pc)) && pc.z < KEEPER.reachZ + 10) {
-    S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd; interceptTime(p);
+    S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd * S[WSPD]; interceptTime(p);
     const tk = S[IT], kx = S[IX], ky = S[IY];
     if (Math.sqrt((kx - gx) * (kx - gx) + (ky - gy) * (ky - gy)) < KEEPER.rushDist + 6) {
       let to = 1e9;
@@ -461,6 +477,77 @@ function pressCarrier(m, team, p, owner, dt) {
   if (d < 18 && d > 8 && a.slideCd <= 0 && m.rng.next() < sk.slide * dt) slideAt(team, p, owner);
 }
 
+// feel (m.feel), the chaser against a human carrier (docs/specs/feel-1-space-and-passing.md 1):
+// he heads for a goal-side stand-off spot from the ball that follows the carrier's run (the
+// lead term, as pressCarrier) - sprinting while further than FEEL.jockeyNear from the ball, at
+// run pace at most inside it (jockeying, no slide) - and now and then commits: FEEL.commitTime
+// straight at the ball, sprinting, when the steal roll in possession() or a slide can happen
+// (possession() itself is unchanged: within PLAYER.stealR he may nick it). The time between
+// commits (and the stand-off) comes from the profile's aggression and pressDist; it runs
+// faster near our goal and against a carrier standing still, never under FEEL.commitMinWait.
+function drawCommit(m, sk, a) {
+  const jf = (1 - sk.aggression) * sk.pressDist / FEEL.jfRef;
+  a.comT = (FEEL.commitMin + (FEEL.commitMax - FEEL.commitMin) * m.rng.next()) * Math.min(Math.max(jf, FEEL.gapMulMin), FEEL.gapMulMax);
+  a.jkT = 0;
+}
+
+function jockey(m, team, p, owner, dt) {
+  const pc = team.perc, sk = team.skill, a = p.ai;
+  const gx = ownGoalX(team), gy = FIELD.cy;
+  const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
+  const osp = Math.sqrt(owner.vx * owner.vx + owner.vy * owner.vy);
+  const d = Math.sqrt((pc.x - p.x) * (pc.x - p.x) + (pc.y - p.y) * (pc.y - p.y));
+  const lead = Math.min(0.3, d / 90);
+  if (a.jkTick !== m.tick - 1) { a.comOn = 0; drawCommit(m, sk, a); }     // a fresh press
+  a.jkTick = m.tick;
+  if (a.comOn <= 0 && d <= FEEL.jockeyNear) {
+    a.jkT += dt;
+    let rate = 1;
+    if (dg < FEEL.nearGoal) rate *= FEEL.nearGoalRate;
+    if (osp < FEEL.stillSpeed) rate *= FEEL.stillRate;
+    a.comT -= dt * rate;
+    if (a.comT <= 0 && a.jkT >= FEEL.commitMinWait) a.comOn = FEEL.commitTime;
+  }
+  if (a.comOn > 0) {
+    // commit: in at the ball
+    a.comOn -= dt;
+    if (a.comOn <= 0) drawCommit(m, sk, a);
+    S[TX] = pc.x + owner.vx * lead; S[TY] = pc.y + owner.vy * lead; moveTo(p, true, 1.5);
+    if (d < 18 && d > 8 && a.slideCd <= 0 && m.rng.next() < sk.slide * dt) slideAt(team, p, owner);
+    return;
+  }
+  let stand = FEEL.standK * (1 - sk.aggression) * sk.pressDist;
+  if (dg < FEEL.nearGoal) stand *= FEEL.standNearGoal;
+  stand = Math.min(Math.max(stand, FEEL.standMin), FEEL.standMax);
+  S[TX] = pc.x + owner.vx * lead + (dxg / dg) * stand;
+  S[TY] = pc.y + owner.vy * lead + (dyg / dg) * stand;
+  if (d > FEEL.jockeyNear) moveTo(p, true, 1.5);
+  else moveTo(p, false, FEEL.jockeyArrive);
+}
+
+// feel, receive assist (team.recv): the human's player a human pass was played to runs to meet
+// it - the earliest point he reaches at run pace (sprinting when that is tight) - and once he
+// is on the ball's line ahead of it, waits there for it (no head-on rush: a hot ball ricochets).
+function receiveRun(team, p) {
+  const run = PLAYER.run * team.skill.speed * p.spd * S[WSPD];
+  if (S[BSP] > 1) {
+    const rx = p.x - S[BX], ry = p.y - S[BY];
+    const along = rx * S[BDX] + ry * S[BDY];
+    const ex = rx - S[BDX] * along, ey = ry - S[BDY] * along;
+    S[BT] = S[BSTOP]; ballAt();
+    const reach = (S[IX] - S[BX]) * S[BDX] + (S[IY] - S[BY]) * S[BDY];
+    if (along > 0 && along < reach + 2 && ex * ex + ey * ey < (PLAYER.controlR - 1.5) * (PLAYER.controlR - 1.5)) {
+      p.cmd.mx = 0; p.cmd.my = 0;
+      return;
+    }
+  }
+  S[MAXSP] = run; interceptTime(p);
+  const dx = S[IX] - p.x, dy = S[IY] - p.y;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  S[TX] = S[IX]; S[TY] = S[IY];
+  moveTo(p, d - PLAYER.controlR > run * FEEL.recvSprintAt * S[IT], FEEL.recvArrive);
+}
+
 function slideAt(team, p, owner) {
   const pc = team.perc, a = p.ai, c = p.cmd;
   const sx = pc.x + owner.vx * 0.2 - p.x, sy = pc.y + owner.vy * 0.2 - p.y;
@@ -477,19 +564,41 @@ function slideAt(team, p, owner) {
 const MATE_PRESS_CLEAR = 24;
 const MATE_PRESS_NEAR = 22;
 
+// Tests only (tools/engine_test.mjs, check o): where the AI's roll model puts a perceived ball
+// `pc` ({ x, y, vx, vy }) after t seconds in match m (its grip), through the same prepBall /
+// ballAt the AI thinks with. Result in out[0], out[1]. Never called by the game.
+export function rollPrediction(m, pc, t, out) {
+  S[GA] = BALL.rollDecel * m.grip; S[GK] = BALL.groundDrag * m.grip;
+  prepBall(pc);
+  S[BT] = t; ballAt();
+  out[0] = S[IX]; out[1] = S[IY];
+  return out;
+}
+
 // ---- entry ------------------------------------------------------------------
 export function thinkTeam(m, team, dt) {
   const b = m.ball, sk = team.skill, rng = m.rng, side = team.side;
   const opp = m.teams[1 - team.idx];
+  S[GA] = BALL.rollDecel * m.grip; S[GK] = BALL.groundDrag * m.grip; S[WSPD] = m.speed;
   perceive(m, team, dt);
   const pc = team.perc;
   const owner = b.owner;
   const weHave = owner !== null && owner.team === team;
   const theyHave = owner !== null && !weHave;
   const human = team.ctrl ? team.selected : -1;
+  // co-op (match.js team.h2): the second human's player, skipped like the first (-1: none)
+  const human2 = team.h2.ctrl !== null ? team.h2.selected : -1;
+  // feel: the receiver of our human's pass, played by the AI until he has it (match.js team.recv;
+  // recv2 for co-op's P2)
+  const recv = team.recv, recv2 = team.h2.recv;
+  // feel: the opposition carrier is the player a human controls -> our chaser jockeys him
+  const ot = owner !== null ? owner.team : null;
+  const jock = m.feel && theyHave && (ot.ctrl && ot.players[ot.selected] === owner ||
+    ot.h2.ctrl !== null && ot.players[ot.h2.selected] === owner);
   // assist: a human picks his player and the mates help him (1p/2p, career manager). In
   // lock mode (career pro) the human only ever plays team.lock, so the mates play on.
   const assist = human >= 0 && team.lock < 0;
+  const hold = m.drill !== null && m.drill.hold[team.idx];
   if (team.call > 0) team.call -= dt;
   const gx = ownGoalX(team), gy = FIELD.cy;
   const bxN = Math.min(Math.max((pc.x - gx) * side / FIELD.w, 0), 1);
@@ -505,8 +614,8 @@ export function thinkTeam(m, team, dt) {
       const p = team.players[i];
       // The locked player is only a candidate while a pass is on its way to him.
       if (!assist && i === human && p !== m.passTarget) { p.ai.it = 9; continue; }
-      if (p.state !== PS.NORMAL) { p.ai.it = 9; continue; }
-      S[MAXSP] = PLAYER.sprint * sk.speed * p.spd;
+      if (p.state !== PS.NORMAL || p.off) { p.ai.it = 9; continue; }
+      S[MAXSP] = PLAYER.sprint * sk.speed * p.spd * S[WSPD];
       interceptTime(p);
       let t = S[IT];
       p.ai.it = t; p.ai.ix = S[IX]; p.ai.iy = S[IY];
@@ -515,10 +624,24 @@ export function thinkTeam(m, team, dt) {
       if (t < bt) { bt = t; chaser = p; }
     }
     if (assist) {
-      // Mates leave the ball to the human unless a loose one is clearly theirs.
-      const hp = team.players[human];
-      if (chaser !== hp && (theyHave || chaser === null || chaser.ai.it > hp.ai.it - 0.3)) chaser = hp;
+      // Mates leave the ball to the human unless a loose one is clearly theirs (co-op: to the
+      // human nearer it, by intercept time; ties P1).
+      let hp = team.players[human];
+      if (human2 >= 0 && team.players[human2].ai.it < hp.ai.it) hp = team.players[human2];
+      if (chaser !== hp && (human2 < 0 || chaser !== team.players[human2] && chaser !== team.players[human]) &&
+        (theyHave || chaser === null || chaser.ai.it > hp.ai.it - 0.3)) chaser = hp;
+      // co-op: an AI mate's pass to a mate no human plays - he goes to meet it (takeBall then
+      // gives him to a human)
+      const pt = m.passTarget;
+      if (human2 >= 0 && !theyHave && pt !== null && pt.team === team && pt.idx !== human && pt.idx !== human2 &&
+        !pt.keeper && pt.state === PS.NORMAL) chaser = pt;
     }
+    // A human's one-two on its way out: the mate it was played to goes to meet it.
+    const gg = team.giveGo, g2 = team.h2.giveGo;
+    if (gg.on && !gg.back && !theyHave && gg.to.state === PS.NORMAL && gg.to.idx !== human && gg.to.idx !== human2) chaser = gg.to;
+    if (g2.on && !g2.back && !theyHave && g2.to.state === PS.NORMAL && g2.to.idx !== human && g2.to.idx !== human2) chaser = g2.to;
+    if (recv !== null) chaser = recv;
+    if (recv2 !== null) chaser = recv2;
     // Second man: goal-side cover.
     const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
     // (A human side's cover man steps in and challenges once the ball nears our box.)
@@ -527,7 +650,7 @@ export function thinkTeam(m, team, dt) {
     let bd = 1e9;
     for (let i = 1; i < 5; i++) {
       const p = team.players[i];
-      if (p === chaser || i === human || p.state !== PS.NORMAL) continue;
+      if (p === chaser || i === human || i === human2 || p.state !== PS.NORMAL || p.off) continue;
       let d = Math.sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy));
       if (p === team.cover) d -= 10;
       if (d < bd) { bd = d; cover = p; }
@@ -536,8 +659,14 @@ export function thinkTeam(m, team, dt) {
     if (cover !== null && assist && theyHave && team.mateDefend && !owner.holding) {
       mateHelp = true;
       const hp = team.players[human];
-      const hOn = (hp.x - pc.x) * side < 0 &&
+      let hOn = (hp.x - pc.x) * side < 0 &&
         Math.sqrt((hp.x - pc.x) * (hp.x - pc.x) + (hp.y - pc.y) * (hp.y - pc.y)) <= MATE_PRESS_CLEAR;
+      if (!hOn && human2 >= 0) {
+        // co-op: either human on it
+        const h2 = team.players[human2];
+        hOn = (h2.x - pc.x) * side < 0 &&
+          Math.sqrt((h2.x - pc.x) * (h2.x - pc.x) + (h2.y - pc.y) * (h2.y - pc.y)) <= MATE_PRESS_CLEAR;
+      }
       press = !hOn && (cover.x - pc.x) * side < 0 &&
         Math.sqrt((cover.x - pc.x) * (cover.x - pc.x) + (cover.y - pc.y) * (cover.y - pc.y)) < MATE_PRESS_NEAR;
     }
@@ -547,24 +676,32 @@ export function thinkTeam(m, team, dt) {
   S[BXN] = bxN; S[BYN] = byN;
 
   for (let i = 0; i < 5; i++) {
-    if (i === human) {
+    if (i === human && team.players[i] !== recv || i === human2 && team.players[i] !== recv2) {
       // Lock mode: the pro's support spot is where he actually is, so mates space around him.
       if (!assist) { const hp = team.players[i]; hp.ai.supX = hp.x; hp.ai.supY = hp.y; }
       continue;
     }
     const p = team.players[i], a = p.ai, c = p.cmd;
     clearCmd(c);
+    // drills (match.js m.drill): a player out of the drill does nothing; a held side's players
+    // stand still unless on the ball or running onto a human's pass
+    if (p.off) continue;
+    if (hold && owner !== p && p !== recv && p !== recv2) continue;
     if (a.slideCd > 0) a.slideCd -= dt;
     if (p.keeper) { keeperThink(m, team, opp, p, dt); continue; }
     if (owner === p) { carrierThink(m, team, opp, p, dt); continue; }
     a.act = ACT.NONE;
     if (p.state !== PS.NORMAL) continue;
 
-    if (p === chaser) {
+    if (p === recv || p === recv2) {
+      receiveRun(team, p);
+    } else if (p === chaser) {
       if (!theyHave) {
         S[TX] = a.ix; S[TY] = a.iy; moveTo(p, true, 1.5);
       } else if (owner.holding) {
         defendThink(team, opp, p, owner);
+      } else if (jock) {
+        jockey(m, team, p, owner, dt);
       } else {
         pressCarrier(m, team, p, owner, dt);
       }

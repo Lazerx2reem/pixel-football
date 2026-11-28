@@ -12,6 +12,19 @@ export const SIM_HZ = 60;
 export const DT = 1 / SIM_HZ;
 export const MAX_STEPS_PER_FRAME = 5;
 
+// ---- Goal replays (src/replay.js; presentation only, the sim never reads these) ----
+// Tick counts are sim ticks (60 per second).
+export const REPLAY = {
+  ticks: 360,          // the ring: the last 6 s of play, one frame per tick
+  startDelay: 1.2,     // seconds of the live GOAL celebration before the replay starts
+  before: 240,         // real-speed part: from 4 s before the goal ...
+  after: 24,           // ... to 0.4 s after it
+  slowBefore: 90,      // slow-motion part: the last 1.5 s before the goal ...
+  slowAfter: 12,       // ... to 0.2 s after it
+  slow: 0.35,          // slow-motion speed
+  minTicks: 30,        // a goal with less than this much play recorded before it: no replay
+};
+
 // ---- World / pitch geometry -------------------------------------------------
 export const WORLD_W = 576;
 export const WORLD_H = 352;
@@ -117,6 +130,94 @@ export const KICK = {
   aimAssistCos: 0.3,
   cornerInset: 6,
   spin: 0.85,
+  // Skill moves (humans only: SKILL + SHOOT / SKILL + PASS / SKILL tapped; match.js doShoot,
+  // doPass, the one-two). Tuned with the chip / through-ball / one-two checks in
+  // tools/engine_test.mjs (check n).
+  chipMin: 75,           // chip: horizontal speed by charge (a driven shot is shotMin..shotMax)
+  chipMax: 150,
+  chipLand: 1.15,        // ...landing this fraction of the way to the aim point (just past the line)
+  chipVzMin: 60,         // ...vz from the flight time to that point, clamped to this range
+  chipVzMax: 190,
+  chipErrMul: 1.25,      // ...aim error = a normal shot's x this
+  throughLead: 1.5,      // through-ball: lead on the receiver's run (passLead 0.75)...
+  throughAhead: 26,      // ...plus this far further toward the opponents' goal
+  throughSpeedMul: 1.15, // ...at this times the pass speed...
+  throughMax: 250,       // ...capped here
+  giveGoMax: 90,         // one-two: the nearest outfield mate within this range gets the pass
+  giveGoTime: 2.5,       // ...and the move is over this long after it started
+};
+
+// ---- Feel: space on the ball and passing (opt-in createMatch option `feel`) -------------
+// docs/specs/feel-1-space-and-passing.md. Read only when m.feel is on (every match with a
+// human; never CPU v CPU), and only around a human: the CPU defending a human carrier
+// (ai.js jockey), a human's passes (match.js doPass), the receiver of a human's pass
+// (thinkTeam / humanCmd) and auto-switch. Measured by `npm run measure:feel`.
+export const FEEL = {
+  // 1 The CPU jockeys a human carrier instead of gluing to him (ai.js jockey, the chaser).
+  jockeyNear: 34,        // closer than this to the ball: no sprint (run pace), hold the stand-off;
+                         // further off he sprints to the stand-off spot
+  standK: 36,            // stand-off (px from the ball, goal-side) = standK x (1 - aggression) x pressDist:
+  standMin: 10,          // ...club NORMAL ~22 (the carrier is ~6 px behind the ball), ROOKIE ~30,
+  standMax: 30,          // ...EXPERT ~16; kept within [standMin, standMax] (> PLAYER.stealR 7)
+  nearGoal: 150,         // the carrier within this of the CPU's goal: ...
+  standNearGoal: 0.75,   // ...the stand-off x this, ...
+  nearGoalRate: 1.8,     // ...and the commit timer runs this much faster
+  stillSpeed: 20,        // the carrier slower than this (px/s) is standing still: ...
+  stillRate: 2.0,        // ...the commit timer runs this much faster
+  jockeyArrive: 4,       // steering ease-off (px) while jockeying
+  commitTime: 0.45,      // a commit: a burst this long straight at the ball (sprint, may slide)
+  commitMin: 1.1,        // time between commits drawn from [commitMin, commitMax] s, x the
+  commitMax: 2.3,        // ...profile factor (1 - aggression) x pressDist / jfRef, clamped to
+  jfRef: 0.6,            // ...[gapMulMin, gapMulMax] (more aggressive / shorter press = more often)
+  gapMulMin: 0.5,
+  gapMulMax: 1.6,
+  commitMinWait: 0.4,    // never sooner than this after he starts jockeying or after a commit
+  // 2 A human's passes travel faster (match.js doPass; replaces KICK.passBase/PerPx/Min/Max).
+  // 60 px -> 168 px/s, 120 px -> 216, capped at 225 (under PLAYER.trapMaxSpeed 235).
+  // Through-balls and the one-two's passes scale from this the same way as from KICK's.
+  passBase: 120,
+  passPerPx: 0.8,
+  passMin: 135,
+  passMax: 225,
+  // 3 The receiver of a human's pass runs onto it (thinkTeam receiveRun, team.recv).
+  recvSprintAt: 0.75,    // sprint when the meeting point needs more than this x his run pace
+  recvArrive: 6,         // steering ease-off (px) at the meeting point: he is set when it arrives
+  // 4 Aim assist (doPass) for a human pass, and auto-switch.
+  aimCos: 3,             // weight of the angle to the stick (KICK: 2)
+  laneR: 8,              // an opponent this close to the passer -> lead point segment ...
+  laneCost: 1.0,         // ...costs this (once per receiver)
+  laneBehind: 0.03,      // ...unless he is behind the passer (segment parameter <= this)
+  markR: 10,             // an opponent this close to the receiver ...
+  markCost: 0.3,         // ...costs this
+  swCooldown: 0.6,       // auto-switch cooldown (match.js SW_COOLDOWN 0.35)
+  swLoosePx: 30,         // loose ball: a mate this much nearer (SW_LOOSE_PX 24) ...
+  swLooseK: 0.65,        // ...and within this x the selected player's distance (SW_LOOSE_K 0.7)
+};
+
+// ---- Penalty shoot-out (src/sim/pens.js; opt-in createMatch option `pens`) -------
+// Tuned with `npm run calibrate:pens` (tools/pens_calibrate.mjs) against the bands in
+// docs/specs/phase2-1-shootouts.md 1.3.
+export const PEN = {
+  startDelay: 2.5,       // pause after the full-time whistle before the shoot-out starts
+  spotDist: 36,          // penalty spot: this far out from the goal line (inside the D)
+  setupTime: 1.0,        // each kick: players placed, nothing moves
+  resultTime: 1.5,       // each kick: GOAL! / SAVED! / MISSED! while the ball settles
+  aimMax: 10,            // a human taker who never strikes shoots after this (charge 0.5, centre)
+  flightMax: 2.0,        // a kick that has not gone in by now is a miss
+  aimRate: 3,            // human taker: the aim follows the stick at this rate (aim units / s)
+  keeperShuffle: 0.5,    // human keeper: UP/DOWN along the line at this fraction of his speed
+  humanErrMul: 1.1,      // human taker's error = the open-play error x p.aim x this
+  cpuErrMul: 0.8,        // CPU taker's error = skill.aimErr x p.aim x this
+  cpuCorner: 0.75,       // CPU taker: chance of a corner (else a side 1/2 way, or the centre)
+  cpuCentre: 0.1,        // CPU taker: chance of the centre
+  cpuChargeMin: 0.7,     // CPU taker: charge drawn in [min, max]
+  cpuChargeMax: 1.0,
+  cpuRunMin: 0.6,        // CPU taker: run-up (shown as charging) before the strike, s
+  cpuRunMax: 1.3,
+  readMul: 0.8,          // CPU keeper reads the shot with chance skill.keeperRead x this
+  centreBand: 8,         // ...a read shot crossing within this of the centre: he stays
+  cpuDiveDelay: 0.03,    // CPU keeper dives (or stays) this long after the strike
+  maxRounds: 20,         // kicks per side before the shoot-out is decided at random
 };
 
 // ---- AI skill profiles ------------------------------------------------------
