@@ -12,7 +12,8 @@
 //   }
 //
 // Lines (2-3 templates per event, taken in turn by a counter, not at random):
-//   EV.GOAL    the newest m.glog entry: scorer or own goal (the team when the log is full)
+//   EV.GOAL    the newest m.glog entry: scorer (a chip line for a chip goal) or own goal (the team
+//              when the log is full)
 //   EV.SAVE    the keeper (ball.lastTouch after the save); a = 1 held, 0 parried
 //   EV.POST    post or bar, with the last toucher's name when there is one
 //   EV.STEAL   a = 1 only (a slide tackle that won the ball): the tackler (ball.lastTouch)
@@ -37,7 +38,7 @@ const PRI = { LOW: 1, MID: 2, HIGH: 3 };
 export function createCommentary() {
   const c = {
     on: false,
-    goal: [], og: [], save: [], parry: [], post: [], tackle: [],
+    goal: [], og: [], save: [], parry: [], post: [], tackle: [], chip: [],
     teamGoal: ['', ''], ogAnon: 'OWN GOAL!', postAnon: ['OFF THE POST!', 'OFF THE WOODWORK!'],
     kickoff: '', secondPre: '', htPre: '', ftPre: '', suffix: '',
     // the line up now
@@ -60,7 +61,7 @@ export function createCommentary() {
     c.last = m.state;
     if (!c.on) return;
     const info = m.info || TEAM_INFO, h = info[0].name, a = info[1].name;
-    c.goal = []; c.og = []; c.save = []; c.parry = []; c.post = []; c.tackle = [];
+    c.goal = []; c.og = []; c.save = []; c.parry = []; c.post = []; c.tackle = []; c.chip = [];
     for (let gi = 0; gi < 10; gi++) {
       const n = nameOf(m, gi);
       c.goal.push('GOAL! ' + n + ' SCORES', n + ' FINDS THE NET', 'WHAT A FINISH BY ' + n);
@@ -69,6 +70,7 @@ export function createCommentary() {
       c.parry.push(n + ' PARRIES IT AWAY', 'FINGERTIP SAVE BY ' + n);
       c.post.push(n + ' HITS THE POST!', 'OFF THE WOODWORK FROM ' + n);
       c.tackle.push('GREAT TACKLE BY ' + n, n + ' WINS IT WITH A SLIDE');
+      c.chip.push('WHAT A CHIP BY ' + n + '!');
     }
     c.teamGoal = ['GOAL FOR ' + h + '!', 'GOAL FOR ' + a + '!'];
     c.kickoff = 'KICK-OFF: ' + h + ' V ' + a;
@@ -101,6 +103,7 @@ export function createCommentary() {
         else say(c.ogAnon, 0, PRI.HIGH, m);
         return;
       }
+      if (gi >= 0 && gi < 10 && g.chip && g.chip[n - 1]) { say(c.chip[gi], 0, PRI.HIGH, m); return; }   // a human's chip
       if (gi >= 0 && gi < 10) { say(pick(c.goal, gi, 3), 0, PRI.HIGH, m); return; }
     }
     say(c.teamGoal[team === 1 ? 1 : 0], 0, PRI.HIGH, m);

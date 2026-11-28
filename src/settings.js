@@ -2,7 +2,12 @@
 //
 // Saved as plain JSON under SETTINGS_KEY:
 //   { v: 1, commentary: true | false, statsPage: 'auto' | 'off', autoSwitch: true | false,
-//     difficulty: 0..4 }
+//     drawPens: false | true, replays: true | false,
+//     weather: 'random' | 'clear' | 'rain' | 'snow' | 'windy', difficulty: 0..4 }
+// drawPens (SHOOT-OUTS, default OFF): a drawn friendly (1 PLAYER / 2 PLAYERS) goes to penalties.
+// replays (REPLAYS, default ON): a replay of every goal in a 1P / 2P / career match.
+// weather (WEATHER, default RANDOM): the weather the match-up (vs) screen starts on for 1 PLAYER
+// / 2 PLAYERS friendlies (src/weather.js; the time of day is chosen there, default RANDOM).
 // difficulty is the title's DIFFICULTY row (club matches, 0 ROOKIE .. 4 EXPERT, default 2
 // NORMAL): a stored field with no row on the SETTINGS screen (SETTING_FIELDS).
 //
@@ -32,6 +37,13 @@ export const SETTING_ROWS = [
     help: 'LEFT/RIGHT ON THE RESULT SCREEN FOR STATS' },
   { key: 'autoSwitch', label: 'AUTO-SWITCH', values: [true, false], words: ['ON', 'OFF'],
     help: 'SWITCH TO THE PLAYER NEAREST THE BALL' },
+  { key: 'drawPens', label: 'SHOOT-OUTS', values: [false, true], words: ['OFF', 'ON'],
+    help: 'A DRAWN FRIENDLY GOES TO PENALTIES' },
+  { key: 'replays', label: 'REPLAYS', values: [true, false], words: ['ON', 'OFF'],
+    help: 'SHOW A REPLAY AFTER EVERY GOAL' },
+  { key: 'weather', label: 'WEATHER', values: ['random', 'clear', 'rain', 'snow', 'windy'],
+    words: ['RANDOM', 'CLEAR', 'RAIN', 'SNOW', 'WINDY'],
+    help: 'THE WEATHER A FRIENDLY STARTS ON (MATCH-UP SCREEN)' },
 ];
 
 export const SETTING_FIELDS = [

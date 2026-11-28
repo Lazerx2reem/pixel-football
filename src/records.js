@@ -4,45 +4,70 @@
 //   { v: 1,
 //     modes: { '1p':     { p, w, d, l, gf, ga },      1 PLAYER (the human side's view)
 //              '2p':     { p, p1, p2, d, g },        2 PLAYERS: P1 wins, P2 wins, draws, goals
-//              career:   { p, w, d, l, gf, ga } },   CAREER (played matches only)
+//              career:   { p, w, d, l, gf, ga },     CAREER (played matches only)
+//              coop:     { p, w, d, l, gf, ga } },   TOGETHER VS CPU (2 PLAYERS co-op)
 //     run: { cur, best },                            winning run against the CPU
 //     cleanSheets,                                   matches against the CPU without conceding
 //     biggest: null | { gf, ga, opp, mode },         biggest win by a human side (any mode)
 //     most: null | { g, h, a, hg, ag, mode },        most goals in one match (both sides)
 //     scorers: [{ name, g }],                        all-time scorers for human sides, most
 //                                                    goals first, at most SCORER_CAP
-//     ach: [id] }                                    unlocked achievements, in unlock order
+//     ach: [id],                                     unlocked achievements, in unlock order
+//     shootouts: { p, w },                           played shoot-outs of a human side against
+//                                                    the CPU (1 PLAYER and CAREER), and won
+//     drills: { gallery, gates, slalom, pens } }     TRAINING bests: goals, gates passed, the
+//                                                    slalom's time in tenths (lower is better;
+//                                                    0 = none yet), goals + saves
+// A save from before `shootouts` existed loads with { p: 0, w: 0 } (filled in before the
+// strict check); otherwise 0 <= w <= p. Likewise a save from before co-op loads with `coop` all
+// zeros (still v 1), and one from before training with `drills` all zeros.
 //
 // API:
 //   RECORDS_KEY = 'floodlight-fives.records.v1'
 //   ACHIEVEMENTS   [{ id, name (<= 18 chars), desc (<= 36 chars) }]; later phases append
-//   MODES          ['1p', '2p', 'career']
+//   MODES          ['1p', '2p', 'career', 'coop']
 //   defaultRecords() -> rec
 //   encodeRecords(rec) -> string; decodeRecords(text) -> rec | null (strict; never throws)
 //   loadRecords(storage) -> rec (defaults when missing or corrupt; never throws)
 //   storeRecords(storage, rec) -> boolean
 //   recordMatch(rec, summary) -> { newAchievements: [id] }   (mutates rec; never throws)
 //   recordSeason(rec, { wonLeague, wonCup }) -> { newAchievements: [id] }   (career review)
+//   recordTournament(rec, { won }) -> { newAchievements: [id] }   (SUMMER CUP: a human club
+//                  won the final; VERSUS: either human)
+//   recordDrill(rec, id, score) -> { best: bool (a new best), newAchievements: [] }   (TRAINING:
+//                  id 'gallery' | 'gates' | 'slalom' | 'pens'; slalom: tenths, 0 = not finished)
+//   recordTutorial(rec, { complete }) -> { newAchievements: [id] }   (GRADUATE: every step
+//                  of the tutorial completed, none skipped)
+//   drillBest(rec, id) -> the stored best (0 = none)
 //   achievement(id) -> the ACHIEVEMENTS entry or null
 //   topScorers(rec, n) -> the first n scorers
 //
 // A match summary (main.js builds it once, at the first full-time frame):
-//   { mode: '1p' | '2p' | 'career', humans: [bool, bool], codes: [code, code],
+//   { mode: '1p' | '2p' | 'career' | 'coop', humans: [bool, bool], codes: [code, code],
 //     score: [hg, ag], difficulty: (-1 when no CPU side or unknown)
-//       '1p': the club-match level 0..4 (ROOKIE, EASY, NORMAL, HARD, EXPERT)
+//       '1p' / 'coop': the club-match level 0..4 (ROOKIE, EASY, NORMAL, HARD, EXPERT)
 //       'career': the career's own difficulty 0..2 (EASY, NORMAL, HARD),
-//     goals: [{ t, name, og }] in the order scored (name '' when unknown),
+//     goals: [{ t, name, og, chip }] in the order scored (name '' when unknown; chip: scored
+//       with a chip shot, never an own goal; a summary without it counts as false),
 //     players: [10 x { t, name, goals, assists }] (from m.pstat; name '' when unknown),
-//     clubs: [id, id] | null, stars: [s, s] | null, pens: [p0, p1] | null }
+//     clubs: [id, id] | null, stars: [s, s] | null, pens: [p0, p1] | null,
+//     shootout: [p0, p1] | null }   shootout: a shoot-out PLAYED to the end in this match
+//                                   (m.pensDone); a simulated one (abandoned) is not counted
 //
-// "Against the CPU" means a human side facing a CPU side (1 PLAYER and CAREER). The won /
+// "Against the CPU" means a human side facing a CPU side (1 PLAYER, CO-OP and CAREER; co-op's
+// humans are [true, false]: one side, played by two people). The won /
 // drawn / lost columns, the winning run, clean sheets and every achievement about winning
 // count only those. In 2 PLAYERS both sides are human: their goals go into the scorers,
 // the biggest win and most goals, and HAT-TRICK / PLAYMAKER count for either side. A match
-// is won, drawn or lost on its score; a cup shoot-out does not change that.
+// is won, drawn or lost on its score; a cup shoot-out does not change that. A played shoot-out
+// against the CPU counts in `shootouts` and can unlock SHOOT-OUT WIN (2 PLAYERS: not counted).
+// SCORE A CHIP: a chip-shot goal (not an own goal) by any human side, in any mode (like HAT-TRICK).
+// TEAM PLAYERS: a co-op win. TOURNAMENT WINNERS: a human club wins the SUMMER CUP (its played
+// matches count in the usual modes as played: 1p / 2p / coop). Training never counts in the
+// match records: only its bests (drills) and GRADUATE.
 
 export const RECORDS_KEY = 'floodlight-fives.records.v1';
-export const MODES = ['1p', '2p', 'career'];
+export const MODES = ['1p', '2p', 'career', 'coop'];
 export const SCORER_CAP = 40;
 
 export const ACHIEVEMENTS = [
@@ -62,7 +87,15 @@ export const ACHIEVEMENTS = [
   { id: 'career-debut', name: 'CAREER DEBUT', desc: 'PLAY A CAREER MATCH' },
   { id: 'league-champions', name: 'LEAGUE CHAMPIONS', desc: 'WIN THE LEAGUE IN A CAREER' },
   { id: 'cup-winners', name: 'CUP WINNERS', desc: 'WIN THE CUP IN A CAREER' },
+  { id: 'shoot-out-win', name: 'SHOOT-OUT WIN', desc: 'WIN A SHOOT-OUT AGAINST THE CPU' },
+  { id: 'score-a-chip', name: 'SCORE A CHIP', desc: 'SCORE A GOAL WITH A CHIP SHOT' },
+  { id: 'team-players', name: 'TEAM PLAYERS', desc: 'WIN A CO-OP MATCH' },
+  { id: 'tournament-winners', name: 'TOURNAMENT WINNERS', desc: 'WIN THE SUMMER CUP' },
+  { id: 'graduate', name: 'GRADUATE', desc: 'FINISH THE TUTORIAL' },
 ];
+
+export const DRILL_KEYS = ['gallery', 'gates', 'slalom', 'pens'];
+function defaultDrills() { return { gallery: 0, gates: 0, slalom: 0, pens: 0 }; }
 
 const NUM_MAX = 1e9;
 const NAME_RE = /^[A-Z0-9 .'&-]{1,24}$/;
@@ -80,6 +113,7 @@ export function defaultRecords() {
       '1p': { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 },
       '2p': { p: 0, p1: 0, p2: 0, d: 0, g: 0 },
       career: { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 },
+      coop: { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 },
     },
     run: { cur: 0, best: 0 },
     cleanSheets: 0,
@@ -87,6 +121,8 @@ export function defaultRecords() {
     most: null,
     scorers: [],
     ach: [],
+    shootouts: { p: 0, w: 0 },
+    drills: defaultDrills(),
   };
 }
 
@@ -108,10 +144,10 @@ const WDL = ['p', 'w', 'd', 'l', 'gf', 'ga'];
 const TWO = ['p', 'p1', 'p2', 'd', 'g'];
 
 function check(r) {
-  keys(r, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach']);
+  keys(r, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach', 'shootouts', 'drills']);
   need(r.v === 1);
   keys(r.modes, MODES);
-  for (const m of ['1p', 'career']) {
+  for (const m of ['1p', 'career', 'coop']) {
     const s = r.modes[m];
     keys(s, WDL);
     for (const k of WDL) int(s[k], 0);
@@ -151,6 +187,12 @@ function check(r) {
     int(s.g, 1);
     if (i > 0) need(r.scorers[i - 1].g >= s.g);
   }
+  keys(r.shootouts, ['p', 'w']);
+  int(r.shootouts.p, 0); int(r.shootouts.w, 0);
+  need(r.shootouts.w <= r.shootouts.p);
+  keys(r.drills, DRILL_KEYS);
+  int(r.drills.gallery, 0, 9999); int(r.drills.gates, 0, 9999);
+  int(r.drills.slalom, 0, 99999); int(r.drills.pens, 0, 999);
   need(Array.isArray(r.ach));
   const got = new Set();
   for (const id of r.ach) {
@@ -163,6 +205,12 @@ export function decodeRecords(text) {
   try {
     if (typeof text !== 'string' || text.length > 100000) return null;
     const r = JSON.parse(text);
+    // a save from before shoot-outs were counted
+    if (isObj(r) && !Object.prototype.hasOwnProperty.call(r, 'shootouts')) r.shootouts = { p: 0, w: 0 };
+    // a save from before co-op
+    if (isObj(r) && isObj(r.modes) && !Object.prototype.hasOwnProperty.call(r.modes, 'coop')) r.modes.coop = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
+    // a save from before training
+    if (isObj(r) && !Object.prototype.hasOwnProperty.call(r, 'drills')) r.drills = defaultDrills();
     check(r);
     return r;
   } catch (err) {
@@ -193,8 +241,8 @@ export function storeRecords(storage, rec) {
 
 // ---- reads --------------------------------------------------------------------------------------
 export function topScorers(rec, n) { return rec.scorers.slice(0, n); }
-export function winsVsCpu(rec) { return rec.modes['1p'].w + rec.modes.career.w; }
-export function goalsFor(rec) { return rec.modes['1p'].gf + rec.modes.career.gf + rec.modes['2p'].g; }
+export function winsVsCpu(rec) { return rec.modes['1p'].w + rec.modes.career.w + rec.modes.coop.w; }
+export function goalsFor(rec) { return rec.modes['1p'].gf + rec.modes.career.gf + rec.modes['2p'].g + rec.modes.coop.gf; }
 
 // ---- recording ----------------------------------------------------------------------------------
 function cap(v) { return v > NUM_MAX ? NUM_MAX : v; }
@@ -221,7 +269,7 @@ function readSummary(s) {
   if (Array.isArray(s.goals)) {
     for (const g of s.goals) {
       if (!isObj(g) || (g.t !== 0 && g.t !== 1)) continue;
-      goals.push({ t: g.t, name: cleanName(g.name), og: !!g.og });
+      goals.push({ t: g.t, name: cleanName(g.name), og: !!g.og, chip: g.chip === true && !g.og });
     }
   }
   const players = [];
@@ -234,7 +282,10 @@ function readSummary(s) {
   const stars = Array.isArray(s.stars) && s.stars.length === 2 && goodInt(s.stars[0], 5) && goodInt(s.stars[1], 5) ? [s.stars[0], s.stars[1]] : null;
   const clubs = Array.isArray(s.clubs) && s.clubs.length === 2 && goodInt(s.clubs[0], 999) && goodInt(s.clubs[1], 999) ? [s.clubs[0], s.clubs[1]] : null;
   const difficulty = goodInt(s.difficulty, s.mode === 'career' ? 2 : 4) ? s.difficulty : -1;
-  return { mode: s.mode, humans, score: [s.score[0], s.score[1]], codes, goals, players, stars, clubs, difficulty };
+  const so = s.shootout;
+  const shootout = Array.isArray(so) && so.length === 2 && goodInt(so[0], 99) && goodInt(so[1], 99) && so[0] !== so[1] &&
+    s.score[0] === s.score[1] ? [so[0], so[1]] : null;
+  return { mode: s.mode, humans, score: [s.score[0], s.score[1]], codes, goals, players, stars, clubs, difficulty, shootout };
 }
 
 function addScorer(rec, name) {
@@ -279,8 +330,14 @@ export function recordMatch(rec, summary) {
         add(m, 'p', 1); add(m, win ? 'w' : mine === theirs ? 'd' : 'l', 1); add(m, 'gf', mine); add(m, 'ga', theirs);
         if (win) { rec.run.cur = cap(rec.run.cur + 1); if (rec.run.cur > rec.run.best) rec.run.best = rec.run.cur; } else rec.run.cur = 0;
         if (theirs === 0) add(rec, 'cleanSheets', 1);
+        if (s.shootout) {
+          const so = rec.shootouts;
+          add(so, 'p', 1);
+          if (s.shootout[t] > s.shootout[1 - t]) { add(so, 'w', 1); unlock(rec, 'shoot-out-win', out); }
+        }
         if (win) {
           unlock(rec, 'first-win', out);
+          if (s.mode === 'coop') unlock(rec, 'team-players', out);
           if (theirs === 0) unlock(rec, 'clean-sheet', out);
           if (mine - theirs >= 5) unlock(rec, 'thrashing', out);
           if (worstDiff(s.goals, t) <= -2) unlock(rec, 'comeback', out);
@@ -301,6 +358,7 @@ export function recordMatch(rec, summary) {
         if (p.assists >= 3) unlock(rec, 'playmaker', out);
       }
       for (const g of s.goals) if (g.t === t && !g.og && g.name) addScorer(rec, g.name);
+      for (const g of s.goals) if (g.t === t && g.chip) unlock(rec, 'score-a-chip', out);
     }
     if (tot > 0 && (rec.most === null || tot > rec.most.g)) {
       rec.most = { g: tot, h: s.codes[0], a: s.codes[1], hg: h, ag: a, mode: s.mode };
@@ -323,4 +381,38 @@ export function recordSeason(rec, season) {
     }
   } catch (e) { /* nothing */ }
   return { newAchievements: out };
+}
+
+export function recordTournament(rec, cup) {
+  const out = [];
+  try {
+    if (isObj(cup) && (cup.won === true || cup.won === 1)) unlock(rec, 'tournament-winners', out);
+  } catch (e) { /* nothing */ }
+  return { newAchievements: out };
+}
+
+// TRAINING: a drill's score against its best (the slalom: lower is better, 0 = no time).
+export function recordDrill(rec, id, score) {
+  let best = false;
+  try {
+    if (DRILL_KEYS.indexOf(id) >= 0 && goodInt(score, id === 'slalom' ? 99999 : id === 'pens' ? 999 : 9999)) {
+      const d = rec.drills, old = d[id];
+      if (id === 'slalom') best = score > 0 && (old === 0 || score < old);
+      else best = score > 0 && score > old;
+      if (best) d[id] = score;
+    }
+  } catch (e) { best = false; }
+  return { best, newAchievements: [] };
+}
+
+export function recordTutorial(rec, t) {
+  const out = [];
+  try {
+    if (isObj(t) && t.complete === true) unlock(rec, 'graduate', out);
+  } catch (e) { /* nothing */ }
+  return { newAchievements: out };
+}
+
+export function drillBest(rec, id) {
+  return rec && isObj(rec.drills) && DRILL_KEYS.indexOf(id) >= 0 ? rec.drills[id] : 0;
 }
