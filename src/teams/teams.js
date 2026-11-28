@@ -1,0 +1,336 @@
+// Club teams for 1-player / 2-player: the user's edits (names, codes, surnames, line-ups,
+// tactics) and the match setup. Pure and deterministic, no DOM; runs under Node.
+//
+// Edits (plain JSON, saved under TEAMS_KEY):
+//   { v: 1, clubs: [16 x { name, code, names: [8 surnames], lineup: [5 squad indices], tactic }] }
+//
+// API:
+//   TEAMS_KEY = 'floodlight-fives.teams.v1'
+//   defaultEdits() -> e
+//   encodeEdits(e) -> string; decodeEdits(text) -> e | null (strict; never throws)
+//   loadEdits(storage) -> e (defaults when missing or corrupt; never throws)
+//   storeEdits(storage, e) -> boolean             storage: any { getItem, setItem } (may throw)
+//   club(e, id) -> { id, name, code, stars, league, kit, alt, players: [8], lineup: [5], tactic }
+//                  (fresh objects) | null for a bad id
+//   strength(e, id) -> int                        mean slotOverall of the line-up, rounded
+//   validClubName(s), validCode(s) -> boolean     the renameClub / setCode format rules
+//   Actions, each -> { ok, why } (why <= 30 chars, uppercase, '' when ok); a refused action
+//   leaves e untouched:
+//     swap(e, id, a, b)                 squad indices 0..7 (career swapLineup semantics)
+//     pickBest(e, id)                   the career best-five greedy
+//     setTactic(e, id, t)               0 defensive, 1 balanced, 2 attacking
+//     renameClub(e, id, name)           1..16 of A-Z 0-9 space - & . ; letter/digit at both
+//                                       ends; no double spaces
+//     setCode(e, id, code)              3 letters A-Z, unique among the 16
+//     renamePlayer(e, id, i, surname)   career validSurname
+//     resetClub(e, id)                  back to the club's defaults
+//   LEVELS          the 5 club-match difficulty levels, 0 ROOKIE .. 4 EXPERT (DEFAULT_LEVEL 2,
+//                   NORMAL): { name, engine, reaction, decide, aimErr, passErr, speed, keeper,
+//                   aggression, slide, pressDist, tak, mate: { aggression, slide } }. Calibrated
+//                   by tools/difficulty_calibrate.mjs (npm run calibrate:difficulty).
+//   levelProfile(profile, level) -> the CPU side's profile at that level
+//   mateProfile(profile, level) -> the human side's profile (its AI mates and keeper): press
+//                   and tackle a little (aggression, a share of the club's slide), more on the
+//                   low levels; 2 PLAYERS uses the NORMAL row for both sides
+//   matchSpec(e, homeId, awayId, humans [bool, bool], difficulty 0..4, seed int) -> spec | null
+//     spec = { seed, home, away, humans, difficulty, kits: [10 kitSpec], players: [[5 mods],
+//       [5 mods]], profiles: [p0, p1], info: [{ name: code, chip } x2], names: [10 'J. SURNAME'],
+//       strengths: [s0, s1], tactics: [t0, t1] }
+//     mods = { spd, aim, pow, pas, tak, sheet } (sheet = team * 5 + slot, as in career); a CPU
+//     side's tak is scaled by its level's tak.
+//     Human sides get mateProfile, CPU sides levelProfile(profile, difficulty).
+//   matchOpts(spec, slot0, slot1, autoSwitch?) -> createMatch options (mode '2p' when
+//     humans[1], else '1p'; engine difficulty LEVELS[d].engine; mateDefend on for human sides;
+//     autoSwitch [b0, b1] on for each side with a slot when autoSwitch is true)
+// (Career mode has its own difficulty: src/career/model.js DIFF / humanProfile, untouched here.)
+
+import { PROFILE_KEYS } from '../config.js';
+import { LOOKS, kitSpec } from '../career/data.js';
+import { slotOverall, teamSetup } from '../career/model.js';
+import { bestFive, validSurname, dispName } from '../career/flow.js';
+import { TEAM_CLUBS, ROSTERS, teamKits } from './data.js';
+
+export const TEAMS_KEY = 'floodlight-fives.teams.v1';
+const N = 16;
+const SQUAD_N = 8;
+
+// ---- difficulty levels ------------------------------------------------------------------------
+// The CPU side: reaction / decide are added (seconds), aimErr / passErr / speed multiply,
+// keeper is added to keeperSkill; ball-winning: aggression / slide / pressDist multiply the
+// club's values and tak multiplies each CPU player's tackling. mate: the human side's
+// aggression and its share of the club's slide (mateProfile).
+// Calibrated with tools/difficulty_calibrate.mjs (one strength axis from a weak to a strong
+// set, every value moving together): against the old 3 levels (career DIFF) in its all-AI
+// proxy, EXPERT ~ old HARD, NORMAL ~ halfway between old EASY and old NORMAL, even steps, and
+// the CPU wins the ball less on every lower level.
+export const LEVELS = [
+  { name: 'ROOKIE', engine: 'easy', reaction: 0.023, decide: 0.009, aimErr: 1.061, passErr: 1.041, speed: 0.989, keeper: -0.023,
+    aggression: 0.667, slide: 0.613, pressDist: 1.211, tak: 0.736, mate: { aggression: 0.45, slide: 1.2 } },
+  { name: 'EASY', engine: 'easy', reaction: -0.002, decide: -0.012, aimErr: 0.966, passErr: 0.968, speed: 1.001, keeper: 0.002,
+    aggression: 0.814, slide: 0.792, pressDist: 1.116, tak: 0.862, mate: { aggression: 0.4, slide: 1.1 } },
+  { name: 'NORMAL', engine: 'normal', reaction: -0.022, decide: -0.028, aimErr: 0.894, passErr: 0.912, speed: 1.011, keeper: 0.022,
+    aggression: 0.926, slide: 0.928, pressDist: 1.044, tak: 0.958, mate: { aggression: 0.35, slide: 1.0 } },
+  { name: 'HARD', engine: 'hard', reaction: -0.037, decide: -0.041, aimErr: 0.835, passErr: 0.867, speed: 1.019, keeper: 0.037,
+    aggression: 1.017, slide: 1.039, pressDist: 0.986, tak: 1.036, mate: { aggression: 0.3, slide: 0.9 } },
+  { name: 'EXPERT', engine: 'hard', reaction: -0.056, decide: -0.057, aimErr: 0.764, passErr: 0.811, speed: 1.028, keeper: 0.056,
+    aggression: 1.129, slide: 1.175, pressDist: 0.914, tak: 1.132, mate: { aggression: 0.3, slide: 0.8 } },
+];
+export const DEFAULT_LEVEL = 2;
+const MATE_2P = 2;      // 2 PLAYERS: both sides get the NORMAL row's mates
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const isLevel = d => Number.isInteger(d) && d >= 0 && d < LEVELS.length;
+function ordered(profile) {
+  const o = {};
+  for (let i = 0; i < PROFILE_KEYS.length; i++) o[PROFILE_KEYS[i]] = profile[PROFILE_KEYS[i]];
+  return o;
+}
+
+export function levelProfile(profile, level) {
+  const o = ordered(profile), d = LEVELS[clamp(level | 0, 0, LEVELS.length - 1)];
+  o.reaction = clamp(o.reaction + d.reaction, 0.05, 0.7);
+  o.decide = clamp(o.decide + d.decide, 0.05, 0.7);
+  o.aimErr *= d.aimErr; o.passErr *= d.passErr; o.speed *= d.speed;
+  o.keeperSkill = clamp(o.keeperSkill + d.keeper, 0.2, 0.98);
+  o.aggression = clamp(o.aggression * d.aggression, 0, 1);
+  o.slide = clamp(o.slide * d.slide, 0, 1.2);
+  o.pressDist *= d.pressDist;
+  return o;
+}
+
+export function mateProfile(profile, level) {
+  const o = ordered(profile), mt = LEVELS[clamp(level | 0, 0, LEVELS.length - 1)].mate;
+  o.aggression = mt.aggression; o.slide = profile.slide * mt.slide; o.pressDist = 1;
+  return o;
+}
+
+const ok = () => ({ ok: true, why: '' });
+const no = why => ({ ok: false, why });
+const isId = id => Number.isInteger(id) && id >= 0 && id < N;
+const isIdx = i => Number.isInteger(i) && i >= 0 && i < SQUAD_N;
+
+// ---- defaults, format rules -----------------------------------------------------------------
+function defaultClub(id) {
+  const c = TEAM_CLUBS[id];
+  return {
+    name: c.name, code: c.code, names: ROSTERS[id].map(p => p.name),
+    lineup: [0, 1, 2, 3, 4], tactic: 1,
+  };
+}
+
+export function defaultEdits() {
+  const clubs = [];
+  for (let id = 0; id < N; id++) clubs.push(defaultClub(id));
+  return { v: 1, clubs };
+}
+
+export function validClubName(s) {
+  return typeof s === 'string' && s.length >= 1 && s.length <= 16 &&
+    /^[A-Z0-9](?:[A-Z0-9 &.-]*[A-Z0-9])?$/.test(s) && s.indexOf('  ') < 0;
+}
+export function validCode(s) { return typeof s === 'string' && /^[A-Z]{3}$/.test(s); }
+
+// ---- encode / decode / storage ----------------------------------------------------------------
+export function encodeEdits(e) { return JSON.stringify(e); }
+
+const BAD = { bad: true };
+function need(c) { if (!c) throw BAD; }
+function isObj(x) { return x !== null && typeof x === 'object' && !Array.isArray(x); }
+function keys(x, list) {
+  need(isObj(x));
+  const k = Object.keys(x);
+  need(k.length === list.length);
+  for (const key of list) need(Object.prototype.hasOwnProperty.call(x, key));
+}
+function int(x, lo, hi) { need(Number.isInteger(x) && x >= lo && x <= hi); }
+function arr(x, n) { need(Array.isArray(x) && x.length === n); }
+
+function check(e) {
+  keys(e, ['v', 'clubs']);
+  need(e.v === 1);
+  arr(e.clubs, N);
+  const codes = [];
+  for (let id = 0; id < N; id++) {
+    const c = e.clubs[id];
+    keys(c, ['name', 'code', 'names', 'lineup', 'tactic']);
+    need(validClubName(c.name));
+    need(validCode(c.code) && codes.indexOf(c.code) < 0);
+    codes.push(c.code);
+    arr(c.names, SQUAD_N);
+    for (let i = 0; i < SQUAD_N; i++) need(validSurname(c.names[i]));
+    arr(c.lineup, 5);
+    for (let i = 0; i < 5; i++) {
+      int(c.lineup[i], 0, SQUAD_N - 1);
+      need(c.lineup.indexOf(c.lineup[i]) === i);
+    }
+    int(c.tactic, 0, 2);
+  }
+}
+
+export function decodeEdits(text) {
+  try {
+    if (typeof text !== 'string' || text.length > 100000) return null;
+    const e = JSON.parse(text);
+    check(e);
+    return e;
+  } catch (err) {
+    return null;
+  }
+}
+
+export function loadEdits(storage) {
+  try {
+    if (storage) {
+      const s = storage.getItem(TEAMS_KEY);
+      if (typeof s === 'string') {
+        const e = decodeEdits(s);
+        if (e) return e;
+      }
+    }
+  } catch (err) { /* fall through to the defaults */ }
+  return defaultEdits();
+}
+
+export function storeEdits(storage, e) {
+  try {
+    if (!storage) return false;
+    storage.setItem(TEAMS_KEY, encodeEdits(e));
+    return true;
+  } catch (err) { return false; }
+}
+
+// ---- reads ------------------------------------------------------------------------------------
+function squadOf(e, id) {
+  const names = e.clubs[id].names, out = [];
+  for (let i = 0; i < SQUAD_N; i++) out.push(Object.assign({}, ROSTERS[id][i], { name: names[i] }));
+  return out;
+}
+
+export function club(e, id) {
+  if (!isId(id)) return null;
+  const c = TEAM_CLUBS[id], ec = e.clubs[id];
+  return {
+    id, name: ec.name, code: ec.code, stars: c.stars, league: c.league,
+    kit: Object.assign({}, c.kit), alt: Object.assign({}, c.alt),
+    players: squadOf(e, id), lineup: ec.lineup.slice(), tactic: ec.tactic,
+  };
+}
+
+export function strength(e, id) {
+  if (!isId(id)) return 0;
+  const lu = e.clubs[id].lineup, R = ROSTERS[id];
+  let s = 0;
+  for (let i = 0; i < 5; i++) s += slotOverall(R[lu[i]], i);
+  return Math.round(s / 5);
+}
+
+// ---- actions ----------------------------------------------------------------------------------
+export function swap(e, id, a, b) {
+  if (!isId(id)) return no('BAD CLUB');
+  if (!isIdx(a) || !isIdx(b) || a === b) return no('PICK TWO PLAYERS');
+  const lu = e.clubs[id].lineup;
+  const la = lu.indexOf(a), lb = lu.indexOf(b);
+  if (la < 0 && lb < 0) return no('BOTH ON THE BENCH');
+  if (la >= 0 && lb >= 0) { lu[la] = b; lu[lb] = a; }
+  else if (la >= 0) lu[la] = b;
+  else lu[lb] = a;
+  return ok();
+}
+
+export function pickBest(e, id) {
+  if (!isId(id)) return no('BAD CLUB');
+  const st = { proId: -1, players: ROSTERS[id], clubs: [{ squad: [0, 1, 2, 3, 4, 5, 6, 7] }] };
+  const lu = bestFive(st, 0);
+  const cl = e.clubs[id];
+  for (let i = 0; i < 5; i++) cl.lineup[i] = lu[i];
+  return ok();
+}
+
+export function setTactic(e, id, t) {
+  if (!isId(id)) return no('BAD CLUB');
+  if (!Number.isInteger(t) || t < 0 || t > 2) return no('BAD TACTIC');
+  e.clubs[id].tactic = t;
+  return ok();
+}
+
+export function renameClub(e, id, name) {
+  if (!isId(id)) return no('BAD CLUB');
+  if (typeof name !== 'string' || name.length < 1 || name.length > 16) return no('NAME: 1 TO 16 CHARACTERS');
+  if (!validClubName(name)) return no('NAME: A-Z 0-9 SPACE - & .');
+  e.clubs[id].name = name;
+  return ok();
+}
+
+export function setCode(e, id, code) {
+  if (!isId(id)) return no('BAD CLUB');
+  if (!validCode(code)) return no('CODE: 3 LETTERS A-Z');
+  for (let j = 0; j < N; j++) if (j !== id && e.clubs[j].code === code) return no('CODE ALREADY IN USE');
+  e.clubs[id].code = code;
+  return ok();
+}
+
+export function renamePlayer(e, id, i, surname) {
+  if (!isId(id)) return no('BAD CLUB');
+  if (!isIdx(i)) return no('BAD PLAYER');
+  if (!validSurname(surname)) return no('NAME: 1 TO 9 LETTERS A-Z');
+  e.clubs[id].names[i] = surname;
+  return ok();
+}
+
+export function resetClub(e, id) {
+  if (!isId(id)) return no('BAD CLUB');
+  const d = defaultClub(id);
+  // the default code may have been taken by another club meanwhile
+  for (let j = 0; j < N; j++) if (j !== id && e.clubs[j].code === d.code) return no(`CODE ${d.code} TAKEN BY ${e.clubs[j].code}`);
+  e.clubs[id] = d;
+  return ok();
+}
+
+// ---- match setup ------------------------------------------------------------------------------
+export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
+  if (!isId(homeId) || !isId(awayId)) return null;
+  if (!Array.isArray(humans) || humans.length !== 2 || typeof humans[0] !== 'boolean' || typeof humans[1] !== 'boolean') return null;
+  if (!isLevel(difficulty)) return null;
+  if (!Number.isInteger(seed)) return null;
+  const kits = teamKits(homeId, awayId);
+  const spec = {
+    seed, home: homeId, away: awayId, humans: [humans[0], humans[1]], difficulty,
+    kits: [], players: [], profiles: [], info: [], names: [], strengths: [], tactics: [],
+  };
+  const L = LEVELS[difficulty], mateLevel = humans[1] ? MATE_2P : difficulty;
+  for (let t = 0; t < 2; t++) {
+    const id = t ? awayId : homeId, ec = e.clubs[id], squad = squadOf(e, id);
+    const ps = ec.lineup.map(i => squad[i]);
+    // teamSetup reads p.fit: everyone is fresh (fitness 100)
+    for (const p of ps) p.fit = 100;
+    const su = teamSetup(ps, ec.tactic);
+    const kit = t ? kits.away : kits.home, gk = t ? kits.awayGk : kits.homeGk;
+    const row = [];
+    for (let i = 0; i < 5; i++) {
+      const p = ps[i], m = su.mods[i];
+      spec.kits.push(kitSpec(i === 0 ? gk : kit, LOOKS[p.look], i === 0));
+      spec.names.push(dispName(p));
+      row.push({ spd: m.spd, aim: m.aim, pow: m.pow, pas: m.pas, tak: humans[t] ? m.tak : m.tak * L.tak, sheet: t * 5 + i });
+    }
+    spec.players.push(row);
+    spec.profiles.push(humans[t] ? mateProfile(su.profile, mateLevel) : levelProfile(su.profile, difficulty));
+    spec.info.push({ name: ec.code, chip: kit.chip });
+    spec.strengths.push(strength(e, id));
+    spec.tactics.push(ec.tactic);
+  }
+  return spec;
+}
+
+export function matchOpts(spec, slot0, slot1, autoSwitch) {
+  const two = !!spec.humans[1];
+  const ctrl0 = spec.humans[0] ? slot0 || null : null, ctrl1 = two ? slot1 || null : null;
+  const auto = autoSwitch === true;
+  return {
+    mode: two ? '2p' : '1p', difficulty: LEVELS[spec.difficulty].engine, seed: spec.seed,
+    profiles: [spec.profiles[0], spec.profiles[1]], players: spec.players,
+    info: spec.info, names: spec.names,
+    ctrl0, ctrl1,
+    mateDefend: [!!spec.humans[0], two],
+    autoSwitch: [auto && ctrl0 !== null, auto && ctrl1 !== null],
+  };
+}
