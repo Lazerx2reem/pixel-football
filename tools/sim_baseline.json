@@ -198,5 +198,75 @@
   "hash": "8a419742",
   "score": "4-2",
   "ticks": 12944
+ },
+ "wx/clear": {
+  "hash": "8d36951d",
+  "score": "2-15",
+  "ticks": 15912
+ },
+ "wx/rain": {
+  "hash": "ef52290d",
+  "score": "0-17",
+  "ticks": 16199
+ },
+ "wx/snow": {
+  "hash": "32ef1fa9",
+  "score": "0-14",
+  "ticks": 15164
+ },
+ "wx/windy": {
+  "hash": "ac82b945",
+  "score": "1-15",
+  "ticks": 15863
+ },
+ "feel/1p/easy": {
+  "hash": "a59bbe22",
+  "score": "0-17",
+  "ticks": 15912
+ },
+ "feel/1p/normal": {
+  "hash": "67b1f498",
+  "score": "1-12",
+  "ticks": 15011
+ },
+ "feel/1p/hard": {
+  "hash": "031d6c64",
+  "score": "0-15",
+  "ticks": 15448
+ },
+ "feel/auto/1p": {
+  "hash": "3e22d3f3",
+  "score": "1-19",
+  "ticks": 16920
+ },
+ "feel/auto/2p": {
+  "hash": "c218d868",
+  "score": "0-2",
+  "ticks": 11808
+ },
+ "coop/easy": {
+  "hash": "61b03727",
+  "score": "1-15",
+  "ticks": 15680
+ },
+ "coop/normal": {
+  "hash": "4d8d9c71",
+  "score": "0-23",
+  "ticks": 17851
+ },
+ "coop/hard": {
+  "hash": "7433a951",
+  "score": "0-22",
+  "ticks": 17384
+ },
+ "coop/auto": {
+  "hash": "46238763",
+  "score": "0-19",
+  "ticks": 16532
+ },
+ "coop/nofeel": {
+  "hash": "338b92b7",
+  "score": "0-23",
+  "ticks": 17720
  }
 }

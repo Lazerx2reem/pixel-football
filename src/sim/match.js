@@ -4,11 +4,12 @@
 
 import {
   DT, FIELD, WALL_PAD, BOARD_H, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, AI, FORMATION,
-  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS,
+  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL,
 } from '../config.js';
 import { Rng } from './rng.js';
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
 import { thinkTeam } from './ai.js';
+import { makePens, startPens, stepPens } from './pens.js';
 
 // V8 only gives a property an unboxed-double shape if it is born holding a non-integer.
 // A field that starts as the integer 0 and later receives 0.25 changes the object's hidden
@@ -17,10 +18,13 @@ import { thinkTeam } from './ai.js';
 const D = 0.5;
 const IDLE_TICKS = 60;   // no input for this many ticks -> the human is not playing (ctrlTicks)
 
+// skill / skillPressed: the SKILL button (held / went down since the last tick). Read only by
+// humanCmd, for the skill moves (chip, through-ball, one-two); scripted pads leave it false.
 export function makeInputSlot() {
   const s = {
     mx: D, my: D, pass: false, shoot: false, sprint: false,
     passPressed: false, shootPressed: false, sprintPressed: false,
+    skill: false, skillPressed: false,
   };
   s.mx = 0; s.my = 0;
   return s;
@@ -31,6 +35,7 @@ function makeBall() {
     x: D, y: D, z: D, px: D, py: D, pz: D,
     vx: D, vy: D, vz: D, spin: D,
     owner: null, lastTouch: null, shotId: 0, inGoal: 0, out: false, roll: D,
+    chip: false,   // in flight from a chip shot (set by doShoot, cleared by any touch); stats only
   };
   b.x = b.px = FIELD.cx; b.y = b.py = FIELD.cy; b.z = b.pz = 0;
   b.vx = 0; b.vy = 0; b.vz = 0; b.spin = 0; b.roll = 0;
@@ -48,16 +53,28 @@ function makePlayer(team, idx) {
     state: PS.NORMAL, stateT: D, stateDur: D,
     sdx: D, sdy: D, slideV0: D, slideV1: D, slideHit: false,
     kickCd: D, stealCd: D, kickAnim: D, charge: D, charging: false, holding: false,
+    chip: false,   // the human armed this charge as a chip (SKILL); humanCmd copies it to cmd.chip
     lastShotRolled: -1,
+    // drills (m.drill, src/training/): not in this drill - parked off the pitch, never drawn,
+    // skipped by the AI, collisions, possession and every selection path (setOff). Never set
+    // outside a drill.
+    off: false,
     dir: 2, flip: team.side < 0, frame: 0, animT: D, jump: 0,
+    // chip / through / giveGo: the skill moves, set only by humanCmd (never by the AI)
     cmd: {
       mx: D, my: D, sprint: false, shoot: false, passPressed: false, tacklePressed: false,
       divePressed: false, diveDir: D, passTo: null, hasAim: false, aimX: D, aimY: D, err: D,
+      chip: false, through: false, giveGo: false,
     },
     ai: {
       decT: D, act: ACT.NONE, passTo: null, aimY: D, wantCharge: D, err: D,
       dribX: D, dribY: D, dribSprint: false, supX: D, supY: D, supT: D,
       slideCd: D, holdT: D, ix: D, iy: D, it: D, readShot: -1, readOff: D,
+      // feel (ai.js jockey, vs a human carrier): jkTick = the tick he last pressed one
+      // (a gap = a fresh press), jkT = time since he started jockeying or last committed,
+      // comT = time to his next commit (runs faster near goal / at a still carrier), comOn =
+      // time left in a commit
+      jkTick: -10, jkT: D, comT: D, comOn: D,
     },
   };
   const c = p.cmd, a = p.ai;
@@ -68,12 +85,51 @@ function makePlayer(team, idx) {
   c.mx = c.my = c.diveDir = c.aimX = c.aimY = c.err = 0;
   a.decT = a.aimY = a.wantCharge = a.err = a.dribX = a.dribY = a.supX = a.supY = a.supT = 0;
   a.slideCd = a.holdT = a.ix = a.iy = a.it = a.readOff = 0;
+  a.jkT = a.comT = a.comOn = 0;
   return p;
+}
+
+// Co-op (createMatch ctrl0b): a team's second human. Everything that is per human lives under
+// the same field names in two places: P1's on the team object itself (ctrl, selected, sw*,
+// skHeld, skUsed, giveGo, recv, idleTicks - as before co-op existed), P2's in this record
+// (team.h2, built for every team; ctrl null = no second human). Every per-human function takes
+// the record `h` (the team for P1, team.h2 for P2) and runs the same code for both, so with no
+// second human the single-human paths are exactly the old ones. idleTicks is kept for
+// symmetry: co-op never uses lock mode, the only reader.
+function makeHuman() {
+  const h = {
+    ctrl: null, selected: 4, idleTicks: IDLE_TICKS,
+    swf: new Float64Array(2), swTick: -10, swOwn: -1, swPassN: 0, swLost: false, swPass: false,
+    skHeld: false, skUsed: true,
+    giveGo: { on: false, from: null, to: null, t: D, back: false },
+    recv: null,
+  };
+  h.giveGo.t = 0;
+  return h;
+}
+
+// The other human's player index for human record h of `team` (-1 when there is none).
+function otherSel(team, h) {
+  if (h === team) return team.h2.ctrl !== null ? team.h2.selected : -1;
+  return team.ctrl !== null ? team.selected : -1;
+}
+
+// The human record controlling p now (the team for P1, team.h2 for P2), or null.
+function humanOf(team, p) {
+  if (team.ctrl !== null && team.players[team.selected] === p) return team;
+  const h2 = team.h2;
+  if (h2.ctrl !== null && team.players[h2.selected] === p) return h2;
+  return null;
 }
 
 function makeTeam(idx, side, skill, ctrl) {
   const team = {
     idx, side, skill, ctrl, selected: 3, players: [],
+    // co-op: the second human's record (see makeHuman); ctrl2 / selected2 read and write it
+    h2: makeHuman(),
+    get ctrl2() { return this.h2.ctrl; },
+    get selected2() { return this.h2.selected; },
+    set selected2(v) { this.h2.selected = v; },
     perc: { x: D, y: D, z: D, vx: D, vy: D, vz: D },
     percDelay: D, seenShot: -1, chaser: null, cover: null, marked: null,
     // Career: lock = the only player (1..4) the human controls, or -1; call = time left on
@@ -83,16 +139,27 @@ function makeTeam(idx, side, skill, ctrl) {
     // Lock mode, stats only: ticks since the human's slot last had any stick/button input
     // (an integer, saturating; born idle so a pad nobody touches earns no control share).
     idleTicks: IDLE_TICKS,
-    // Opt-in (createMatch autoSwitch / mateDefend). autoSwitch state: swCd cooldown before
-    // the next automatic switch, swT time to the next loose-ball check, swTick the tick it
+    // Opt-in (createMatch autoSwitch / mateDefend). autoSwitch state: swf[0] cooldown before
+    // the next automatic switch, swf[1] time to the next loose-ball check (a Float64Array, not
+    // two number fields: autoSwitch runs on both this record and team.h2, and a double field
+    // written through two object shapes boxes a number per write), swTick the tick it
     // last ran (a gap = a stoppage), swOwn the team that last owned the ball, swPassN the
     // m.passSeq seen, swLost / swPass pending "lost the ball" / "the CPU passed" switches.
     autoSwitch: false, mateDefend: false,
-    swCd: D, swT: D, swTick: -10, swOwn: -1, swPassN: 0, swLost: false, swPass: false,
+    swf: new Float64Array(2), swTick: -10, swOwn: -1, swPassN: 0, swLost: false, swPass: false,
+    // Skill moves (humanCmd): skHeld = SKILL was down last tick; skUsed = PASS or SHOOT was
+    // used (or the player was without the ball) while it was down, so its release is no one-two.
+    // giveGo = the one-two in progress: `from` passed to `to`, who plays it straight back
+    // (`back` once he has); t = time since it started. Only humanCmd ever switches it on.
+    skHeld: false, skUsed: true,
+    giveGo: { on: false, from: null, to: null, t: D, back: false },
+    // feel (m.feel): the receiver of this side's human pass while the AI runs him onto it
+    // (doPass sets it; any touch, takeBall, a stoppage, a switch or a cleared passTarget ends it)
+    recv: null,
   };
   const pc = team.perc;
   pc.x = FIELD.cx; pc.y = FIELD.cy; pc.z = pc.vx = pc.vy = pc.vz = 0; team.percDelay = 0;
-  team.call = 0; team.swCd = 0; team.swT = 0;
+  team.call = 0; team.giveGo.t = 0;
   for (let i = 0; i < 5; i++) team.players.push(makePlayer(team, i));
   return team;
 }
@@ -112,6 +179,35 @@ function makeTeam(idx, side, skill, ctrl) {
 //   mateDefend [b0, b1]  the human side's AI mates help defend: while the opposition has the
 //                        ball and the human is not on it, the cover man presses the carrier
 //                        (with the side's aggression / slide; see ai.js thinkTeam)
+//   pens       bool      a level score at full time goes to a penalty shoot-out (ST.PENS,
+//                        src/sim/pens.js) after PEN.startDelay; m.pensDue / pensDone /
+//                        pensScore / pk follow it, and matchOver(m) says when it is all over.
+//                        The score, goal log, shots, saves and pstat are never changed by it.
+//   weather    object    the conditions (src/weather.js conditions()), or null: its grip, speed
+//                        and windX / windY become m.grip (ball friction on the ground, in
+//                        updateBall and the AI's roll model), m.speed (player speed) and
+//                        m.windX / m.windY (acceleration on the ball in the air). Without it
+//                        they are exactly 1, 1, 0, 0, and every multiply / add by them is exact.
+//   feel       bool      space on the ball and passing (docs/specs/feel-1-space-and-passing.md,
+//                        config FEEL): the CPU jockeys a human carrier and commits to tackles
+//                        now and then (ai.js pressCarrier); a human's passes are faster and pick
+//                        an open receiver (doPass); the receiver runs onto a human's pass
+//                        (team.recv); auto-switch is calmer. Only around a human: CPU v CPU play
+//                        never reads it. m.feel.
+//   ctrl0b     slot      co-op (docs/specs/phase3-2-coop.md): a second human on team 0 (needs
+//                        ctrl0, a different slot; never with lock mode or in mode 'demo').
+//                        team.h2.ctrl (team.ctrl2); he plays team.h2.selected (team.selected2),
+//                        never the same player as team.selected and never the keeper. Absent
+//                        or null: every path is exactly as without it.
+//   drill      object    training (src/training/, docs/specs/phase3-3-training.md): { kind,
+//                        hold: [bool, bool], kicks } -> m.drill (absent: null, and every path is
+//                        exactly as without it). The drill clock replaces the match clock: in a
+//                        drill m.time never runs down (no halves, no full time from the clock),
+//                        and a GOAL or DEAD ball waits for the drill logic (drillLive) instead of
+//                        a kick-off / restart. hold[t]: team t's AI players stand still (a
+//                        keeper too) unless on the ball or running onto a human's pass. kicks: a
+//                        shoot-out (penalty practice) is kicks each, then over (no sudden death).
+//                        Players not in the drill are p.off (setOff).
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
@@ -123,6 +219,13 @@ export function createMatch(opts) {
   else if (mode === 'career') {
     if (!opts.profiles) throw new Error('createMatch: mode career needs opts.profiles');
     c1 = opts.ctrl1 || null;
+  }
+  let c0b = null;
+  if (opts.ctrl0b) {
+    if (c0 === null) throw new Error('createMatch: ctrl0b needs ctrl0');
+    if (opts.ctrl0b === c0) throw new Error('createMatch: ctrl0b must be a different slot from ctrl0');
+    if (opts.lock && opts.lock[0] !== -1) throw new Error('createMatch: ctrl0b (co-op) has no lock mode');
+    c0b = opts.ctrl0b;
   }
   if (opts.skills) { s0 = opts.skills[0]; s1 = opts.skills[1]; }
   let k0 = AI[s0], k1 = AI[s1];
@@ -145,14 +248,29 @@ export function createMatch(opts) {
     glog: {
       n: 0, team: new Uint8Array(64), scorer: new Int8Array(64), assist: new Int8Array(64),
       min: new Uint8Array(64), og: new Uint8Array(64),
+      chip: new Uint8Array(64),     // 1: scored with a chip shot (never an own goal)
     },
     passFrom: null, shotBy: null,
     ctrlTicks: new Int32Array(2),   // ticks in PLAY with a human on a lock team, per team
     playTicks: 0,                   // ticks in PLAY (the denominator for ctrlTicks)
+    // Shoot-out (opt-in `pens`): pensDue = level at full time, the shoot-out still to come;
+    // pensDone = it was played to a finish; pensScore = its score; pk = its record (pens.js).
+    pens: !!opts.pens, pensDue: false, pensDone: false, pensScore: [0, 0], pk: null,
+    // Weather (opt-in `weather`): per-match multipliers, exactly neutral by default.
+    grip: D, speed: D, windX: D, windY: D,
+    feel: !!opts.feel,              // opt-in `feel` (see above)
+    drill: opts.drill ? makeDrill(opts.drill) : null,     // opt-in `drill` (see above)
   };
+  m.grip = 1; m.speed = 1; m.windX = 0; m.windY = 0;
+  if (opts.weather) {
+    const w = opts.weather;
+    m.grip = num(w.grip, 'weather.grip'); m.speed = num(w.speed, 'weather.speed');
+    m.windX = num(w.windX, 'weather.windX'); m.windY = num(w.windY, 'weather.windY');
+  }
   m.stateT = 0; m.time = half; m.halfSeconds = half; m.passT = 0; m.restart.x = 0; m.restart.y = 0;
   m.teams.push(makeTeam(0, 1, k0, c0));
   m.teams.push(makeTeam(1, -1, k1, c1));
+  m.teams[0].h2.ctrl = c0b;
   for (let t = 0; t < 2; t++) for (let i = 0; i < 5; i++) m.players.push(m.teams[t].players[i]);
   if (opts.players) {
     for (let t = 0; t < 2; t++) {
@@ -176,8 +294,54 @@ export function createMatch(opts) {
     m.teams[t].autoSwitch = !!(opts.autoSwitch && opts.autoSwitch[t]);
     m.teams[t].mateDefend = !!(opts.mateDefend && opts.mateDefend[t]);
   }
+  if (m.pens) m.pk = makePens(m);
   setupKickoff(m, 0);
   return m;
+}
+
+// The match is finished: full time with no shoot-out still to come (or the shoot-out over).
+export function matchOver(m) { return m.state === ST.FULLTIME && !m.pensDue; }
+
+// ---- drills (opt-in createMatch `drill`; src/training/logic.js drives them) -----------------
+function makeDrill(d) {
+  if (typeof d.kind !== 'string' || !d.kind) throw new Error('createMatch: drill needs a kind');
+  const h = d.hold;
+  return {
+    kind: d.kind,
+    hold: [!!(h && h[0]), !!(h && h[1])],
+    kicks: Number.isInteger(d.kicks) && d.kicks > 0 ? d.kicks : 0,
+  };
+}
+
+// Where a player out of the drill waits: far off the pitch (and out of every AI distance test).
+const OFF_X = -400, OFF_Y = -400;
+
+// Takes p out of the drill (off: parked, never drawn, skipped by the AI, collisions, possession
+// and the selection paths) or puts him back (then place him with resetPlayer).
+export function setOff(p, off) {
+  p.off = off;
+  if (!off) return;
+  resetPlayer(p, OFF_X, OFF_Y);
+  p.ai.supX = OFF_X; p.ai.supY = OFF_Y;
+}
+
+// A drill's reset: live play again with nothing in flight (no pass, claim, one-two, receive
+// assist), everyone on his feet, the AI's view of the ball where it is now. The caller has
+// placed the ball and the players (resetBall / resetPlayer / takeBall) first.
+export function drillLive(m) {
+  clearPlay(m); clearClaims(m);
+  m.passTarget = null; m.passT = 0;
+  m.state = ST.PLAY; m.stateT = 0;
+  const b = m.ball;
+  for (let t = 0; t < 2; t++) {
+    const tm = m.teams[t], pc = tm.perc;
+    pc.x = b.x; pc.y = b.y; pc.z = b.z; pc.vx = b.vx; pc.vy = b.vy; pc.vz = b.vz;
+    tm.percDelay = 0; tm.seenShot = b.shotId; tm.chaser = null; tm.cover = null;
+  }
+  for (let i = 0; i < 10; i++) {
+    const p = m.players[i];
+    if (p.state === PS.CELEBRATE) { p.state = PS.NORMAL; p.stateT = 0; }
+  }
 }
 
 function num(v, key) {
@@ -198,7 +362,9 @@ function stat(m, p, k) {
 
 // Every touch of the ball goes through here: the ball's last toucher and the side's claim.
 function touch(m, p) {
-  m.ball.lastTouch = p;
+  m.ball.lastTouch = p; m.ball.chip = false;
+  m.teams[0].recv = null; m.teams[1].recv = null;   // feel: any touch ends a receive assist
+  m.teams[0].h2.recv = null; m.teams[1].h2.recv = null;
   const t = p.team;
   if (t.lastTouch !== p) { t.prevTouch = t.lastTouch; t.lastTouch = p; }
 }
@@ -211,10 +377,27 @@ function clearClaims(m) {
 function clearPlay(m) {
   m.passFrom = null; m.shotBy = null;
   m.teams[0].call = 0; m.teams[1].call = 0;
+  stopSkills(m.teams[0]); stopSkills(m.teams[1]);
 }
 
+// ---- skill moves (humans only) ------------------------------------------------
+// The one-two (a human's giveGo record) is over (or never started); nothing else changes.
+function endGiveGo(g) {
+  g.on = false; g.from = null; g.to = null; g.t = 0; g.back = false;
+}
+
+// A stoppage: no one-two carries over, and a SKILL still held from before is spent (its
+// release is not a one-two). For both humans of the team (h: the team, or team.h2).
+function stopHuman(h) {
+  if (h.giveGo.on) endGiveGo(h.giveGo);
+  h.skUsed = true;
+  h.recv = null;
+}
+function stopSkills(team) { stopHuman(team); stopHuman(team.h2); }
+
 // ---- setup helpers ----------------------------------------------------------
-function resetPlayer(p, x, y) {
+// (exported: used by pens.js)
+export function resetPlayer(p, x, y) {
   p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0;
   p.fx = p.team.side; p.fy = 0;
   p.state = PS.NORMAL; p.stateT = 0;
@@ -224,15 +407,16 @@ function resetPlayer(p, x, y) {
   clearCmd(p.cmd);
 }
 
-function clearCmd(c) {
+export function clearCmd(c) {   // (used by pens.js)
   c.mx = 0; c.my = 0; c.sprint = false; c.shoot = false; c.passPressed = false;
   c.tacklePressed = false; c.divePressed = false; c.passTo = null; c.hasAim = false; c.err = 0;
+  c.chip = false; c.through = false; c.giveGo = false;
 }
 
-function resetBall(b, x, y) {
+export function resetBall(b, x, y) {   // (used by pens.js)
   b.x = b.px = x; b.y = b.py = y; b.z = b.pz = 0;
   b.vx = 0; b.vy = 0; b.vz = 0; b.spin = 0;
-  b.owner = null; b.inGoal = 0; b.out = false;
+  b.owner = null; b.inGoal = 0; b.out = false; b.chip = false;
 }
 
 function setupKickoff(m, teamIdx) {
@@ -253,6 +437,7 @@ function setupKickoff(m, teamIdx) {
       resetPlayer(team.players[i], x, y);
     }
     team.selected = team.lock >= 0 ? team.lock : 3;
+    team.h2.selected = 4;                     // co-op: P2 starts on the other forward
     team.chaser = null; team.cover = null;
     team.perc.x = cx; team.perc.y = cy; team.perc.z = 0; team.perc.vx = 0; team.perc.vy = 0; team.perc.vz = 0;
     team.percDelay = 0; team.seenShot = m.ball.shotId;
@@ -260,7 +445,8 @@ function setupKickoff(m, teamIdx) {
 }
 
 // ---- kicks ------------------------------------------------------------------
-function takeBall(m, p) {
+// (exported: drills give the ball to a player through it, src/training/logic.js)
+export function takeBall(m, p) {
   const b = m.ball, team = p.team, other = m.teams[1 - team.idx];
   const pf = m.passFrom;
   if (pf !== null) {
@@ -282,7 +468,28 @@ function takeBall(m, p) {
   p.ai.decT = team.skill.decide * (0.4 + 0.6 * m.rng.next());
   p.ai.holdT = 0;
   m.passTarget = null;
-  if (team.ctrl && !p.keeper && team.lock < 0) team.selected = p.idx;
+  // One-two: the mate it was played to keeps the selection off him (he returns it first
+  // time); any other taker - the passer with the return, anyone else - ends it.
+  const gg = team.giveGo, g2 = team.h2.giveGo;
+  if (gg.on && (p !== gg.to || gg.back)) endGiveGo(gg);
+  if (g2.on && (p !== g2.to || g2.back)) endGiveGo(g2);
+  if (other.giveGo.on) endGiveGo(other.giveGo);
+  if (other.h2.giveGo.on) endGiveGo(other.h2.giveGo);
+  if (team.h2.ctrl === null) {
+    if (team.ctrl && !p.keeper && team.lock < 0 && !gg.on) team.selected = p.idx;
+  } else if (!p.keeper && team.lock < 0 && !gg.on && !g2.on) coopTake(m, team, p);
+}
+
+// Co-op: p (not a keeper) has the ball. A player one of the humans controls stays his; anyone
+// else (a loose ball, a tackle, an AI mate's pass) goes to the human whose player is further
+// from the ball - the nearer one is probably well placed. Ties: P1.
+function coopTake(m, team, p) {
+  const h2 = team.h2;
+  if (p.idx === team.selected || p.idx === h2.selected) return;
+  const b = m.ball, a = team.players[team.selected], c = team.players[h2.selected];
+  const d1 = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+  const d2 = (c.x - b.x) * (c.x - b.x) + (c.y - b.y) * (c.y - b.y);
+  if (d2 > d1) h2.selected = p.idx; else team.selected = p.idx;
 }
 
 function kick(m, p, dx, dy, speed, vz, spin) {
@@ -301,26 +508,76 @@ function kick(m, p, dx, dy, speed, vz, spin) {
   emit(m, EV.KICK, speed, b.x, b.y);
 }
 
+// Skill moves (only humanCmd sets c.through / c.giveGo, and only a one-two makes a return):
+//   c.through  a through-ball: the receiver is led by KICK.throughLead (not passLead) plus
+//              KICK.throughAhead px toward the opponents' goal, at KICK.throughSpeedMul x
+//              the pass speed (capped at KICK.throughMax);
+//   c.giveGo   a one-two: a pass to the nearest outfield mate within KICK.giveGoMax (no kick
+//              if there is none); the selection stays on the passer and team.giveGo starts;
+//   the return (that mate passing back to the passer while the one-two is on): led by
+//              KICK.throughLead along the passer's run.
+// feel (m.feel): a human's pass (the player he controls, no c.passTo: the aim-assist path, a
+// through-ball, a one-two) and a one-two's return travel at FEEL.pass* instead of KICK.pass*;
+// a human's aim assist weighs the angle more (FEEL.aimCos) and marks down a receiver whose
+// lane (passer -> his lead point) or who himself is covered by an opponent; the receiver it
+// goes to (now the selected player) gets the receive assist (team.recv).
+// Co-op (team.h2.ctrl): `ph` is the human playing it (P1 = the team, P2 = team.h2, or null for
+// the AI). A one-two never goes to the other human's player (the next nearest mate, or none).
+// A human's pass moves his selection to the receiver unless the other human has him (then both
+// keep theirs); an AI pass moves no one (the receiver runs onto it, takeBall gives him to a
+// human). The receive assist goes to whoever controls the receiver.
 function doPass(m, p) {
-  const c = p.cmd, team = p.team, rng = m.rng;
+  const c = p.cmd, team = p.team, rng = m.rng, h2 = team.h2;
+  const ph = humanOf(team, p);
+  // the one-two record: the passer's when he starts one, else the one his mate is returning
+  const gg = c.giveGo && ph !== null ? ph.giveGo : h2.giveGo.on && h2.giveGo.to === p ? h2.giveGo : team.giveGo;
+  const hp = m.feel && c.passTo === null && ph !== null;
   let t = c.passTo;
   let ix = c.mx, iy = c.my;
   let il = Math.sqrt(ix * ix + iy * iy);
   if (il < 0.2) { ix = p.fx; iy = p.fy; il = Math.sqrt(ix * ix + iy * iy) || 1; }
   ix /= il; iy /= il;
 
-  if (!t) {
+  if (c.giveGo) {
+    let bd = KICK.giveGoMax;
+    const os = ph !== null ? otherSel(team, ph) : -1;
+    for (let i = 1; i < 5; i++) {
+      const q = team.players[i];
+      if (q === p || i === os || q.off) continue;
+      const d = Math.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+      if (d < bd) { bd = d; t = q; }
+    }
+    if (!t) return;
+  } else if (!t) {
     // Aim assist: best team-mate inside a cone around the stick direction.
     let best = -1e9;
     for (let i = 0; i < 5; i++) {
       const q = team.players[i];
-      if (q === p) continue;
+      if (q === p || q.off) continue;
       const dx = q.x - p.x, dy = q.y - p.y;
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d < 12) continue;
       const cos = (dx * ix + dy * iy) / d;
       if (cos < KICK.passCone) continue;
-      const s = cos * 2 - d / 280 - (q.keeper ? 0.4 : 0);
+      let s = cos * (hp ? FEEL.aimCos : 2) - d / 280 - (q.keeper ? 0.4 : 0);
+      if (hp) {
+        // the lane to where the pass would lead him, and a man on him
+        const ld = (d / Math.min(Math.max(FEEL.passBase + FEEL.passPerPx * d, FEEL.passMin), FEEL.passMax)) * KICK.passLead;
+        const lx = q.x + q.vx * ld - p.x, ly = q.y + q.vy * ld - p.y, l2 = lx * lx + ly * ly;
+        let lane = false, mark = false;
+        for (let j = 0; j < 5; j++) {
+          const o = m.teams[1 - team.idx].players[j];
+          const ox = o.x - p.x, oy = o.y - p.y;
+          if ((o.x - q.x) * (o.x - q.x) + (o.y - q.y) * (o.y - q.y) < FEEL.markR * FEEL.markR) mark = true;
+          let u = l2 > 1e-6 ? (ox * lx + oy * ly) / l2 : 0;
+          if (u <= FEEL.laneBehind) continue;
+          if (u > 1) u = 1;
+          const ex = ox - lx * u, ey = oy - ly * u;
+          if (ex * ex + ey * ey < FEEL.laneR * FEEL.laneR) lane = true;
+        }
+        if (lane) s -= FEEL.laneCost;
+        if (mark) s -= FEEL.markCost;
+      }
       if (s > best) { best = s; t = q; }
     }
   }
@@ -330,15 +587,22 @@ function doPass(m, p) {
     m.shotBy = null;
     return;
   }
+  const through = c.through && !c.giveGo;
+  const ret = gg.on && !gg.back && gg.to === p && gg.from === t;   // a one-two's return
+  const fast = hp || (m.feel && ret);
+  const pBase = fast ? FEEL.passBase : KICK.passBase, pPer = fast ? FEEL.passPerPx : KICK.passPerPx;
+  const pMin = fast ? FEEL.passMin : KICK.passMin, pMax = fast ? FEEL.passMax : KICK.passMax;
   let dx = t.x - p.x, dy = t.y - p.y;
   let d = Math.sqrt(dx * dx + dy * dy) || 1;
-  let spd = Math.min(Math.max(KICK.passBase + KICK.passPerPx * d, KICK.passMin), KICK.passMax);
-  // Lead the receiver a little.
-  const lead = (d / spd) * KICK.passLead;
-  const tx = Math.min(Math.max(t.x + t.vx * lead, FIELD.x0 + 4), FIELD.x1 - 4);
+  let spd = Math.min(Math.max(pBase + pPer * d, pMin), pMax);
+  // Lead the receiver a little (a through-ball or a one-two's return: into his run).
+  const lead = (d / spd) * (through || ret ? KICK.throughLead : KICK.passLead);
+  const ahead = through ? team.side * KICK.throughAhead : 0;
+  const tx = Math.min(Math.max(t.x + t.vx * lead + ahead, FIELD.x0 + 4), FIELD.x1 - 4);
   const ty = Math.min(Math.max(t.y + t.vy * lead, FIELD.y0 + 4), FIELD.y1 - 4);
   dx = tx - p.x; dy = ty - p.y; d = Math.sqrt(dx * dx + dy * dy) || 1;
-  spd = Math.min(Math.max(KICK.passBase + KICK.passPerPx * d, KICK.passMin), KICK.passMax);
+  spd = Math.min(Math.max(pBase + pPer * d, pMin), pMax);
+  if (through) spd = Math.min(spd * KICK.throughSpeedMul, Math.max(KICK.throughMax, spd));
   dx /= d; dy /= d;
   const err = c.passTo ? c.err : (rng.next() * 2 - 1) * (0.02 * p.pas);   // = rng.sym(), written out
   const cs = Math.cos(err), sn = Math.sin(err);
@@ -348,10 +612,23 @@ function doPass(m, p) {
   m.shotBy = null;
   stat(m, p, PSTAT.PASSES); m.passFrom = p;
   m.passTarget = t; m.passT = 0; m.passSeq++;
-  if (team.ctrl && !t.keeper && team.lock < 0) team.selected = t.idx;
+  if (c.giveGo) {
+    // The one-two starts: the human keeps the passer and runs on.
+    gg.on = true; gg.from = p; gg.to = t; gg.t = 0; gg.back = false;
+    return;
+  }
+  if (ret) gg.back = true;
+  if (h2.ctrl === null) {
+    if (team.ctrl && !t.keeper && team.lock < 0) team.selected = t.idx;
+    // feel: the AI runs the receiver onto it until he has it (kick() above cleared any old one)
+    if (fast && team.ctrl && !t.keeper && team.lock < 0 && team.players[team.selected] === t) team.recv = t;
+  } else if (!t.keeper && team.lock < 0) {
+    if (ph !== null && t.idx !== otherSel(team, ph)) ph.selected = t.idx;
+    if (fast) { const rh = humanOf(team, t); if (rh !== null) rh.recv = t; }
+  }
 }
 
-function doShoot(m, p, charge) {
+export function doShoot(m, p, charge) {   // (used by pens.js)
   const c = p.cmd, team = p.team, rng = m.rng;
   const gx = oppGoalX(team), gy = FIELD.cy;
   const lim = GOAL.half - KICK.cornerInset;
@@ -373,11 +650,28 @@ function doShoot(m, p, charge) {
     } else {
       tx = p.x + ix * 100; ty = p.y + iy * 100; onGoal = false;
     }
-    err = (rng.next() * 2 - 1) * ((KICK.humanAimErr + KICK.humanAimErrCharge * charge) * p.aim);   // = rng.sym()
+    err = (rng.next() * 2 - 1) * ((KICK.humanAimErr + KICK.humanAimErrCharge * charge) * p.aim * (c.chip ? KICK.chipErrMul : 1));   // = rng.sym()
   }
   let dx = tx - p.x, dy = ty - p.y;
   const d = Math.sqrt(dx * dx + dy * dy) || 1;
   dx /= d; dy /= d;
+  if (c.chip) {
+    // Chip (SKILL + SHOOT, humans only): slow and high, no curl, dropping just past the aim
+    // point - over a keeper off his line and under the bar. vz comes from the flight time
+    // to the landing point (air drag included), clamped.
+    const speed = (KICK.chipMin + (KICK.chipMax - KICK.chipMin) * charge) * p.pow;
+    const land = Math.max(KICK.chipLand * d - 5, 10);          // from the ball's spot, 5 px out
+    const q = Math.min(land * BALL.airDrag / speed, 0.9);
+    const T = -Math.log(1 - q) / BALL.airDrag;
+    const vz = Math.min(Math.max(BALL.gravity * T * 0.5, KICK.chipVzMin), KICK.chipVzMax);
+    const cs = Math.cos(err), sn = Math.sin(err);
+    kick(m, p, dx * cs - dy * sn, dx * sn + dy * cs, speed, vz, 0);
+    m.ball.chip = true;
+    m.shots[team.idx]++;
+    stat(m, p, PSTAT.SHOTS);
+    m.shotBy = onGoal ? p : null;
+    return;
+  }
   const speed = (KICK.shotMin + (KICK.shotMax - KICK.shotMin) * charge) * p.pow;
   const vz = KICK.shotVzMin + (KICK.shotVzMax - KICK.shotVzMin) * charge * charge;
   // Charged shots curl back toward the middle of the goal; start them wider to compensate.
@@ -402,7 +696,7 @@ function stun(p, t) {
 }
 
 // ---- players ----------------------------------------------------------------
-function updatePlayer(m, p, dt) {
+export function updatePlayer(m, p, dt) {   // (used by pens.js)
   const c = p.cmd, b = m.ball, team = p.team;
   if (p.kickCd > 0) p.kickCd -= dt;
   if (p.stealCd > 0) p.stealCd -= dt;
@@ -415,7 +709,7 @@ function updatePlayer(m, p, dt) {
     let ml = Math.sqrt(mx * mx + my * my);
     if (ml > 1) { mx /= ml; my /= ml; ml = 1; }
     let max = p.keeper ? (c.sprint ? PLAYER.sprint * 0.95 : KEEPER.speed) : (c.sprint ? PLAYER.sprint : PLAYER.run);
-    max *= team.skill.speed * p.spd;
+    max *= team.skill.speed * p.spd * m.speed;
     if (hasBall) max *= c.sprint ? PLAYER.ballSprintMul : PLAYER.ballRunMul;
     if (p.charging) max *= PLAYER.chargeMoveMul;
     if (p.holding) max *= 0.5;
@@ -431,7 +725,7 @@ function updatePlayer(m, p, dt) {
     if (hasBall) {
       if (c.shoot) { p.charging = true; p.charge = Math.min(1, p.charge + dt / KICK.chargeTime); }
       else if (p.charging) doShoot(m, p, p.charge);
-      else if (c.passPressed) doPass(m, p);
+      else if (c.passPressed || c.giveGo) doPass(m, p);
     } else {
       p.charging = false; p.charge = 0;
       if (c.tacklePressed && !p.keeper) {
@@ -480,8 +774,10 @@ function separatePlayers(m) {
   const ps = m.players, min = PLAYER.radius * 2;
   for (let i = 0; i < 10; i++) {
     const a = ps[i];
+    if (a.off) continue;
     for (let j = i + 1; j < 10; j++) {
       const q = ps[j];
+      if (q.off) continue;
       const dx = q.x - a.x, dy = q.y - a.y;
       const d2 = dx * dx + dy * dy;
       if (d2 >= min * min || d2 < 1e-6) continue;
@@ -558,8 +854,10 @@ function scoreGoal(m, end) {
     } else {
       g.scorer[k] = b.lastTouch !== null ? b.lastTouch.gi : -1; g.og[k] = 1; g.assist[k] = -1;
     }
+    g.chip[k] = b.chip && s !== null ? 1 : 0;
     g.n++;
   }
+  stopSkills(m.teams[0]); stopSkills(m.teams[1]);
   if (s !== null) {
     stat(m, s, PSTAT.GOALS);
     if (scoring.prevTouch !== null) stat(m, scoring.prevTouch, PSTAT.ASSISTS);
@@ -725,13 +1023,13 @@ function keeperTouch(m, k) {
   }
 }
 
-function possession(m) {
+export function possession(m) {   // (used by pens.js)
   const b = m.ball, rng = m.rng, ps = m.players;
 
   // Slide tackles knock the ball loose.
   for (let i = 0; i < 10; i++) {
     const p = ps[i];
-    if (p.state !== PS.SLIDE || p.slideHit) continue;
+    if (p.state !== PS.SLIDE || p.slideHit || p.off) continue;
     const hx = p.x + p.sdx * 3 - b.x, hy = p.y + p.sdy * 3 - b.y;
     if (b.z >= 7 || hx * hx + hy * hy >= PLAYER.slideHitR * PLAYER.slideHitR) continue;
     const o = b.owner;
@@ -755,7 +1053,7 @@ function possession(m) {
     // Standing challenges: get a foot on it and you may nick it.
     for (let i = 0; i < 10; i++) {
       const q = ps[i];
-      if (q.team === o.team || q.state !== PS.NORMAL || q.stealCd > 0 || q.kickCd > 0) continue;
+      if (q.team === o.team || q.state !== PS.NORMAL || q.stealCd > 0 || q.kickCd > 0 || q.off) continue;
       const gk = q.keeper && inOwnArea(q.team, b);
       const R = gk ? KEEPER.catchR : PLAYER.stealR;
       const dx = q.x - b.x, dy = q.y - b.y;
@@ -781,7 +1079,7 @@ function possession(m) {
   let best = null, bd = 1e9, bestGk = false;
   for (let i = 0; i < 10; i++) {
     const p = ps[i];
-    if (p.kickCd > 0) continue;
+    if (p.kickCd > 0 || p.off) continue;
     const gk = p.keeper && inOwnArea(p.team, b);
     if (p.state !== PS.NORMAL && !(gk && p.state === PS.DIVE)) continue;
     if (b.z > (gk ? KEEPER.reachZ : PLAYER.controlZ)) continue;
@@ -813,7 +1111,7 @@ function possession(m) {
   }
 }
 
-function updateBall(m, dt) {
+export function updateBall(m, dt) {   // (used by pens.js)
   const b = m.ball;
   b.px = b.x; b.py = b.y; b.pz = b.z;
   const o = b.owner;
@@ -862,11 +1160,15 @@ function updateBall(m, dt) {
   }
   sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
   if (b.z <= 0) {
-    const ns = Math.max(0, sp - (BALL.rollDecel + BALL.groundDrag * sp) * dt);
+    // m.grip: the weather's ground friction (exactly 1 without it; the AI's roll model in
+    // ai.js uses the same products)
+    const g = m.grip;
+    const ns = Math.max(0, sp - (BALL.rollDecel * g + BALL.groundDrag * g * sp) * dt);
     const s = sp > 1e-6 ? ns / sp : 0;
     b.vx *= s; b.vy *= s;
   } else {
     b.vx -= b.vx * BALL.airDrag * dt; b.vy -= b.vy * BALL.airDrag * dt;
+    b.vx += m.windX * dt; b.vy += m.windY * dt;      // the wind (exactly + 0 without it)
   }
   b.x += b.vx * dt; b.y += b.vy * dt;
   b.roll += sp * dt;
@@ -874,22 +1176,28 @@ function updateBall(m, dt) {
 }
 
 // ---- human control ----------------------------------------------------------
-function switchSelection(m, team) {
-  const b = m.ball;
+// h: the human switching (the team for P1, team.h2 for P2); the other human's player is never
+// a candidate.
+function switchSelection(m, team, h) {
+  const b = m.ball, os = otherSel(team, h);
   let best = -1, bd = 1e9, second = -1, sd = 1e9;
   for (let i = 1; i < 5; i++) {
+    if (i === os) continue;
     const p = team.players[i];
+    if (p.off) continue;
     let d = Math.sqrt((p.x - b.x) * (p.x - b.x) + (p.y - b.y) * (p.y - b.y));
     if (p.state !== PS.NORMAL) d += 60;
     if (d < bd) { second = best; sd = bd; best = i; bd = d; }
     else if (d < sd) { second = i; sd = d; }
   }
-  const pick = best === team.selected ? second : best;
-  if (pick > 0 && pick !== team.selected) {
-    team.selected = pick;
+  const pick = best === h.selected ? second : best;
+  if (pick > 0 && pick !== h.selected) {
+    h.selected = pick;
+    if (h.giveGo.on) endGiveGo(h.giveGo);     // a manual switch cancels a one-two
+    h.recv = null;                            // ...and a receive assist (feel)
     emit(m, EV.SWITCH, team.idx, 0, 0);
     // A manual switch wins: no automatic one for a moment, and nothing pending.
-    if (team.autoSwitch) { team.swCd = SW_COOLDOWN; team.swLost = false; team.swPass = false; }
+    if (team.autoSwitch) { h.swf[0] = m.feel ? FEEL.swCooldown : SW_COOLDOWN; h.swLost = false; h.swPass = false; }
   }
 }
 
@@ -910,62 +1218,76 @@ function switchSelection(m, team) {
 //     going back needs the old player to be clearly nearer in turn.
 // A trigger that cannot act yet (cooldown, a slide) stays pending while it still applies.
 // No random draws, no allocation.
+// feel (m.feel): the cooldown is FEEL.swCooldown and the loose-ball margin FEEL.swLoosePx /
+// swLooseK, and nothing switches while the side's own pass is in flight or its receive
+// assist (team.recv) is on.
 const SW_COOLDOWN = 0.35;
 const SW_LOOSE_EVERY = 0.25;
 const SW_LOOSE_PX = 24;
 const SW_LOOSE_K = 0.7;
 const SW_GOALSIDE = 12;
 
-function autoSelect(m, team, pick) {
-  team.swLost = false; team.swPass = false; team.swCd = SW_COOLDOWN;
-  if (pick <= 0 || pick === team.selected) return;
-  team.selected = pick;
+// h: the human (the team for P1, team.h2 for P2): his own switch state (sw*), and the other
+// human's player is never picked (so the carrier is never taken from him either: nothing
+// switches while our side has the ball).
+function autoSelect(m, team, h, pick) {
+  h.swLost = false; h.swPass = false; h.swf[0] = m.feel ? FEEL.swCooldown : SW_COOLDOWN;
+  if (pick <= 0 || pick === h.selected) return;
+  h.selected = pick;
+  if (h.giveGo.on) endGiveGo(h.giveGo);
+  h.recv = null;
   emit(m, EV.SWITCH, team.idx, 0, 0);
 }
 
-function autoSwitch(m, team, dt) {
+// (the tick is always DT: read here, not passed, so no fractional argument is boxed per call)
+function autoSwitch(m, team, h) {
+  const dt = DT;
   const b = m.ball, o = b.owner;
-  const fresh = m.tick !== team.swTick + 1;
-  team.swTick = m.tick;
-  if (team.swCd > 0) team.swCd -= dt;
-  if (team.swT > 0) team.swT -= dt;
+  const fresh = m.tick !== h.swTick + 1;
+  h.swTick = m.tick;
+  if (h.swf[0] > 0) h.swf[0] -= dt;
+  if (h.swf[1] > 0) h.swf[1] -= dt;
   if (fresh) {
     // First live tick after a stoppage: start tracking, nothing carried over.
-    team.swLost = false; team.swPass = false; team.swT = 0;
-    team.swOwn = o === null ? -1 : o.team.idx; team.swPassN = m.passSeq;
+    h.swLost = false; h.swPass = false; h.swf[1] = 0;
+    h.swOwn = o === null ? -1 : o.team.idx; h.swPassN = m.passSeq;
     return;
   }
   // Events since the last tick.
   if (o !== null) {
     const ot = o.team.idx;
-    if (ot === team.idx) { team.swLost = false; team.swPass = false; }
-    else if (team.swOwn === team.idx && !o.holding) team.swLost = true;
-    team.swOwn = ot;
-  } else team.swLost = false;
-  if (m.passSeq !== team.swPassN) {
-    team.swPassN = m.passSeq;
-    if (m.passTarget !== null && m.passTarget.team !== team) team.swPass = true;
+    if (ot === team.idx) { h.swLost = false; h.swPass = false; }
+    else if (h.swOwn === team.idx && !o.holding) h.swLost = true;
+    h.swOwn = ot;
+  } else h.swLost = false;
+  if (m.passSeq !== h.swPassN) {
+    h.swPassN = m.passSeq;
+    if (m.passTarget !== null && m.passTarget.team !== team) h.swPass = true;
   }
-  if (m.passTarget === null || m.passTarget.team === team || o !== null) team.swPass = false;
+  if (m.passTarget === null || m.passTarget.team === team || o !== null) h.swPass = false;
 
-  if (!team.ctrl || team.lock >= 0) return;
+  if (!h.ctrl || team.lock >= 0) return;
   if (o !== null && o.team === team) return;
-  const sel = team.players[team.selected];
-  if (sel.state === PS.SLIDE || sel.state === PS.DIVE || team.swCd > 0) return;
+  if (m.feel && (h.recv !== null || (o === null && m.passTarget !== null && m.passTarget.team === team))) return;
+  const sel = team.players[h.selected];
+  if (sel.state === PS.SLIDE || sel.state === PS.DIVE || h.swf[0] > 0) return;
+  const os = otherSel(team, h);
 
-  if (team.swLost) {
-    let best = team.selected, bd = 1e9;
+  if (h.swLost) {
+    let best = h.selected, bd = 1e9;
     for (let i = 1; i < 5; i++) {
+      if (i === os) continue;
       const p = team.players[i];
+      if (p.off) continue;
       let d = Math.sqrt((p.x - b.x) * (p.x - b.x) + (p.y - b.y) * (p.y - b.y));
       if (p.state !== PS.NORMAL) d += 60;
       if ((p.x - b.x) * team.side < 0) d -= SW_GOALSIDE;
-      if (d < bd || (d === bd && i === team.selected)) { bd = d; best = i; }
+      if (d < bd || (d === bd && i === h.selected)) { bd = d; best = i; }
     }
-    autoSelect(m, team, best);
+    autoSelect(m, team, h, best);
     return;
   }
-  if (team.swPass) {
+  if (h.swPass) {
     const t = m.passTarget;
     let px = t.x, py = t.y;
     const sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
@@ -975,39 +1297,71 @@ function autoSwitch(m, team, dt) {
       if (s < 0) s = 0;
       px = b.x + ux * s; py = b.y + uy * s;
     }
-    let best = team.selected, bd = 1e9;
+    let best = h.selected, bd = 1e9;
     for (let i = 1; i < 5; i++) {
+      if (i === os) continue;
       const p = team.players[i];
+      if (p.off) continue;
       let d = Math.sqrt((p.x - px) * (p.x - px) + (p.y - py) * (p.y - py));
       if (p.state !== PS.NORMAL) d += 60;
       if (d < bd) { bd = d; best = i; }
     }
-    autoSelect(m, team, best);
+    autoSelect(m, team, h, best);
     return;
   }
-  if (o === null && m.passTarget === null && team.swT <= 0) {
-    team.swT = SW_LOOSE_EVERY;
+  if (o === null && m.passTarget === null && h.swf[1] <= 0) {
+    h.swf[1] = SW_LOOSE_EVERY;
     let best = -1, bd = 1e9, ds = 1e9;
     for (let i = 1; i < 5; i++) {
+      if (i === os) continue;
       const p = team.players[i];
+      if (p.off) continue;
       let d = Math.sqrt((p.x - b.x) * (p.x - b.x) + (p.y - b.y) * (p.y - b.y));
       if (p.state !== PS.NORMAL) d += 60;
-      if (i === team.selected) ds = d;
+      if (i === h.selected) ds = d;
       if (d < bd) { bd = d; best = i; }
     }
-    if (best > 0 && best !== team.selected && bd <= ds - SW_LOOSE_PX && bd <= ds * SW_LOOSE_K) autoSelect(m, team, best);
+    const lpx = m.feel ? FEEL.swLoosePx : SW_LOOSE_PX, lk = m.feel ? FEEL.swLooseK : SW_LOOSE_K;
+    if (best > 0 && best !== h.selected && bd <= ds - lpx && bd <= ds * lk) autoSelect(m, team, h, best);
   }
 }
 
-function humanCmd(m, team) {
-  const s = team.ctrl, b = m.ball;
-  const p = team.players[team.selected];
+// h: the human (the team for P1, team.h2 for P2): his slot drives his selected player.
+function humanCmd(m, team, h) {
+  const s = h.ctrl, b = m.ball;
+  const p = team.players[h.selected];
   const c = p.cmd;
+  if (h.recv === p) {
+    // feel, receive assist: thinkTeam steers him onto the human's pass (his cmd is the AI's).
+    // SHOOT / SKILL / a sprint-tackle wait until he has it; a SWITCH (PASS) cancels it and
+    // switches as usual.
+    const skDown = s.skill === true;
+    if (skDown || s.skillPressed === true) h.skUsed = true;
+    h.skHeld = skDown;
+    if (s.passPressed) { h.recv = null; switchSelection(m, team, h); }
+    return;
+  }
   clearCmd(c);
   c.mx = s.mx; c.my = s.my; c.sprint = s.sprint; c.shoot = s.shoot;
+  // SKILL (the skill moves; a scripted pad never presses it): `sk` = down now or pressed
+  // since the last tick; a fresh press starts a gesture (skUsed false).
+  const skDown = s.skill === true, skPress = s.skillPressed === true, sk = skDown || skPress;
+  const skRelease = sk && !skDown || h.skHeld && !skDown;
+  if (skPress || (skDown && !h.skHeld)) h.skUsed = false;
+  h.skHeld = skDown;
   if (b.owner === p) {
     c.passPressed = s.passPressed;
+    // Chip: SKILL down when the charge starts, or pressed during it (armed until it ends).
+    if (!p.charging) p.chip = false;
+    if (sk && (s.shoot || p.charging)) { p.chip = true; h.skUsed = true; }
+    c.chip = p.chip;
+    // Through-ball: PASS while SKILL is down.
+    if (sk && s.passPressed) { c.through = true; h.skUsed = true; }
+    // One-two: SKILL tapped alone, the ball still at his feet.
+    if (skRelease && !h.skUsed && !s.passPressed && !s.shoot && !p.charging && !p.keeper) c.giveGo = true;
+    if (skRelease) h.skUsed = true;
   } else {
+    if (sk) h.skUsed = true;     // SKILL without the ball does nothing (nor its release)
     const theirs = b.owner === null || b.owner.team !== team;
     if (s.passPressed) {
       if (team.lock >= 0) {
@@ -1017,7 +1371,7 @@ function humanCmd(m, team) {
           emit(m, EV.SWITCH, team.idx, 0, 0);
         }
       }
-      else if (theirs) switchSelection(m, team);
+      else if (theirs) switchSelection(m, team, h);
     }
     if (s.sprintPressed && theirs) {
       const d = Math.sqrt((p.x - b.x) * (p.x - b.x) + (p.y - b.y) * (p.y - b.y));
@@ -1031,30 +1385,46 @@ function humanCmd(m, team) {
 }
 
 // ---- flow -------------------------------------------------------------------
+// feel: a receive assist lasts while the ball is loose, the pass is still meant for him, he is
+// the selected player and on his feet. (h: the human, the team for P1 or team.h2 for P2)
+function checkRecv(m, team, h) {
+  const r = h.recv;
+  if (r !== null && (m.ball.owner !== null || m.passTarget !== r || team.players[h.selected] !== r || r.state !== PS.NORMAL)) h.recv = null;
+}
+
+// Each human's steps run in order P1, then P2 (co-op), per team.
 function simulate(m, dt, live) {
+  const t0 = m.teams[0], t1 = m.teams[1], c2 = t0.h2.ctrl !== null;
   if (live) {
-    if (m.teams[0].autoSwitch) autoSwitch(m, m.teams[0], dt);
-    if (m.teams[1].autoSwitch) autoSwitch(m, m.teams[1], dt);
-    thinkTeam(m, m.teams[0], dt);
-    thinkTeam(m, m.teams[1], dt);
-    if (m.teams[0].ctrl) humanCmd(m, m.teams[0]);
-    if (m.teams[1].ctrl) humanCmd(m, m.teams[1]);
+    if (m.feel) { checkRecv(m, t0, t0); if (c2) checkRecv(m, t0, t0.h2); checkRecv(m, t1, t1); }
+    if (t0.autoSwitch) { autoSwitch(m, t0, t0); if (c2) autoSwitch(m, t0, t0.h2); }
+    if (t1.autoSwitch) autoSwitch(m, t1, t1);
+    thinkTeam(m, t0, dt);
+    thinkTeam(m, t1, dt);
+    if (t0.ctrl) humanCmd(m, t0, t0);
+    if (c2) humanCmd(m, t0, t0.h2);
+    if (t1.ctrl) humanCmd(m, t1, t1);
   } else {
     for (let i = 0; i < 10; i++) clearCmd(m.players[i].cmd);
   }
   for (let i = 0; i < 10; i++) {
     const p = m.players[i];
     p.px = p.x; p.py = p.y;
-    updatePlayer(m, p, dt);
+    if (!p.off) updatePlayer(m, p, dt);
   }
   separatePlayers(m);
   updateBall(m, dt);
   if (m.state === ST.PLAY && !m.ball.out && m.ball.inGoal === 0) possession(m);
   if (m.passTarget !== null) { m.passT += dt; if (m.passT > 2.5) m.passTarget = null; }
+  for (let k = 0; k < 4; k++) {
+    const tm = k < 2 ? t0 : t1, gg = (k & 1) ? tm.h2.giveGo : tm.giveGo;
+    if (gg.on) { gg.t += dt; if (gg.t > KICK.giveGoTime) endGiveGo(gg); }
+  }
 }
 
 function doRestart(m) {
   const r = m.restart, b = m.ball, team = m.teams[r.team];
+  stopSkills(m.teams[0]); stopSkills(m.teams[1]);
   let taker = team.players[0];
   if (r.keeper) {
     r.x = ownGoalX(team) + team.side * 10; r.y = FIELD.cy;
@@ -1104,6 +1474,7 @@ function endHalf(m) {
   } else {
     m.state = ST.FULLTIME; m.stateT = 0;
     const w = m.score[0] > m.score[1] ? 0 : m.score[1] > m.score[0] ? 1 : -1;
+    if (m.pens && w < 0) m.pensDue = true;     // level: a shoot-out after PEN.startDelay
     for (let i = 0; i < 10; i++) {
       const p = m.players[i];
       if (p.team.idx === w) { p.state = PS.CELEBRATE; p.animT = i * 0.37; }
@@ -1120,7 +1491,8 @@ export function stepMatch(m) {
   for (let t = 0; t < 2; t++) {
     const tm = m.teams[t], s = tm.ctrl;
     if (s === null || tm.lock < 0) continue;
-    if (s.mx !== 0 || s.my !== 0 || s.pass || s.shoot || s.sprint || s.passPressed || s.shootPressed || s.sprintPressed) tm.idleTicks = 0;
+    if (s.mx !== 0 || s.my !== 0 || s.pass || s.shoot || s.sprint || s.passPressed || s.shootPressed || s.sprintPressed ||
+      s.skill || s.skillPressed) tm.idleTicks = 0;
     else if (tm.idleTicks < IDLE_TICKS) tm.idleTicks++;
   }
 
@@ -1142,18 +1514,18 @@ export function stepMatch(m) {
         if (tm.ctrl && tm.lock >= 0 && tm.idleTicks < IDLE_TICKS) m.ctrlTicks[t]++;
       }
       simulate(m, dt, true);
-      if (m.state === ST.PLAY) {
+      if (m.state === ST.PLAY && m.drill === null) {      // a drill keeps its own clock
         m.time -= dt;
         if (m.time <= 0) { m.time = 0; endHalf(m); }
       }
       break;
     case ST.GOAL:
       simulate(m, dt, false);
-      if (m.stateT >= MATCH.goalDelay) setupKickoff(m, 1 - m.lastGoalTeam);
+      if (m.stateT >= MATCH.goalDelay && m.drill === null) setupKickoff(m, 1 - m.lastGoalTeam);
       break;
     case ST.DEAD:
       simulate(m, dt, false);
-      if (m.stateT >= MATCH.deadDelay) doRestart(m);
+      if (m.stateT >= MATCH.deadDelay && m.drill === null) doRestart(m);
       break;
     case ST.HALFTIME:
       simulate(m, dt, false);
@@ -1163,8 +1535,12 @@ export function stepMatch(m) {
         setupKickoff(m, 1 - m.firstKick);
       }
       break;
+    case ST.PENS:
+      stepPens(m, dt);
+      break;
     default:   // FULLTIME: keep the scene alive behind the result screen
       simulate(m, dt, false);
+      if (m.pensDue && m.stateT >= PEN.startDelay) startPens(m);
       break;
   }
   for (let i = 0; i < 10; i++) updateAnim(m.players[i], dt);

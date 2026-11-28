@@ -13,6 +13,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
 import { ST } from '../src/sim/defs.js';
+import { conditions } from '../src/weather.js';
 
 const BASELINE = resolve(dirname(fileURLToPath(import.meta.url)), 'sim_baseline.json');
 const f64 = new Float64Array(1), u32 = new Uint32Array(f64.buffer);
@@ -38,6 +39,7 @@ function hashState(h, m) {
     h = mix(h, p.state); h = mix(h, p.frame); h = mix(h, p.dir); h = mix(h, p.charge);
   }
   h = mix(h, m.teams[0].selected); h = mix(h, m.teams[1].selected);
+  if (m.teams[0].h2.ctrl !== null) h = mix(h, m.teams[0].h2.selected);   // co-op cases only
   return h;
 }
 
@@ -70,11 +72,14 @@ function run(c) {
   if (c.skills) opts.skills = c.skills;
   if (c.autoSwitch) opts.autoSwitch = c.autoSwitch;
   if (c.halfSeconds) opts.halfSeconds = c.halfSeconds;
+  if (c.weather) opts.weather = conditions(c.weather, 'NIGHT', c.seed);
+  if (c.feel) opts.feel = true;
+  if (c.coop) opts.ctrl0b = p1.slot;        // co-op: P2 is team 0's second human (mode '1p')
   const m = createMatch(opts);
   let h = 2166136261, guard = 0;
   while (m.state !== ST.FULLTIME) {
     if (m.state === ST.HALFTIME && (c.seed & 1)) m.skip = true;
-    if (c.mode !== 'demo') { drive(p0); if (c.mode === '2p') drive(p1); }
+    if (c.mode !== 'demo') { drive(p0); if (c.mode === '2p' || c.coop) drive(p1); }
     stepMatch(m);
     if (m.tick % 600 === 0) h = hashState(h, m);
     if (++guard > 60 * 900) throw new Error(`match did not finish: ${c.id}`);
@@ -94,6 +99,19 @@ for (let i = 0; i < 4; i++) cases.push({ id: `skills/${i}`, mode: 'demo', diffic
 // Opt-in automatic player switching (createMatch autoSwitch), appended after the 34 above.
 for (let i = 0; i < 3; i++) cases.push({ id: `auto/1p/${i}`, mode: '1p', difficulty: 'normal', seed: 7301 + i * 811, autoSwitch: [true, false] });
 for (let i = 0; i < 3; i++) cases.push({ id: `auto/2p/${i}`, mode: '2p', difficulty: 'normal', seed: 6203 + i * 977, autoSwitch: [true, true] });
+// Opt-in weather (createMatch weather, src/weather.js conditions), appended after the 40 above:
+// one per weather (CLEAR passes the neutral object: its result must equal the plain run's).
+for (const [i, w] of ['CLEAR', 'RAIN', 'SNOW', 'WINDY'].entries()) cases.push({ id: `wx/${w.toLowerCase()}`, mode: '1p', difficulty: 'normal', seed: 3307 + i * 499, weather: w });
+// Opt-in feel (createMatch feel: jockeying CPU, faster human passes, receive assist, calmer
+// auto-switch; docs/specs/feel-1-space-and-passing.md), appended after the 44 above.
+for (const [i, difficulty] of ['easy', 'normal', 'hard'].entries()) cases.push({ id: `feel/1p/${difficulty}`, mode: '1p', difficulty, seed: 8803 + i * 557, feel: true });
+cases.push({ id: 'feel/auto/1p', mode: '1p', difficulty: 'normal', seed: 8911, feel: true, autoSwitch: [true, false] });
+cases.push({ id: 'feel/auto/2p', mode: '2p', difficulty: 'normal', seed: 8923, feel: true, autoSwitch: [true, true] });
+// Opt-in co-op (createMatch ctrl0b: a second human on team 0, scripted on the second pad;
+// docs/specs/phase3-2-coop.md), appended after the 49 above.
+for (const [i, difficulty] of ['easy', 'normal', 'hard'].entries()) cases.push({ id: `coop/${difficulty}`, mode: '1p', difficulty, seed: 9203 + i * 613, feel: true, coop: true });
+cases.push({ id: 'coop/auto', mode: '1p', difficulty: 'normal', seed: 9419, feel: true, autoSwitch: [true, false], coop: true });
+cases.push({ id: 'coop/nofeel', mode: '1p', difficulty: 'normal', seed: 9431, coop: true });
 
 const out = {};
 for (const c of cases) out[c.id] = run(c);

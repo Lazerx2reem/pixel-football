@@ -1,4 +1,6 @@
-// Engine checks for the career-mode hooks (spec section 2.6).
+// Engine checks: the career-mode hooks (spec section 2.6), auto-switch (l), shoot-outs (m),
+// the human skill moves (n), weather (o), the feel option (p), co-op (q) and the training
+// drills (r: the opt-in `drill` and p.off).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -6,9 +8,12 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall } from '../src/sim/match.js';
+import { rollPrediction } from '../src/sim/ai.js';
+import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
+import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
 import { ST, PS, EV, ACT, PSTAT, PSTAT_N, oppGoalX } from '../src/sim/defs.js';
-import { AI, FIELD, DT, PLAYER, TEAM_INFO } from '../src/config.js';
+import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL } from '../src/config.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const t0 = Date.now();
@@ -97,8 +102,8 @@ const row = (m, gi, k) => m.pstat[gi * PSTAT_N + k];
 {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
-  // the 34 original cases plus 6 with autoSwitch on, appended
-  report('a', r.status === 0 && /^40\/40 cases identical/.test(line), `fingerprint: ${line}`);
+  // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on and 5 co-op, appended
+  report('a', r.status === 0 && /^54\/54 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
@@ -722,6 +727,1274 @@ function drivePro(m, team, pro, slot, st) {
     need(bad === 0 && ev === 0, `lock mode with autoSwitch on: selected != lock on ${bad} ticks, SWITCH events ${ev}`);
   }
   report('l', ok, `auto-switch: ${R.join('; ')}`);
+}
+
+// ---- (m) penalty shoot-outs (opt-in createMatch option `pens`) -------------------------------
+{
+  const ok = [];
+  const R = [];
+  const need = (c, msg) => { ok.push(!!c); R.push(`${c ? '' : 'FAIL: '}${msg}`); };
+  // Plays a pens match to the first full-time frame, the score forced level in the last
+  // seconds of the second half. Returns null if a late goal left it unequal.
+  const toLevelFullTime = (o) => {
+    const m = createMatch({ pens: true, ...o });
+    let g = 0;
+    while (m.state !== ST.FULLTIME && g++ < 60 * 900) {
+      if (m.state === ST.HALFTIME) m.skip = true;
+      if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6 && m.score[0] !== m.score[1]) m.score[1] = m.score[0];
+      stepMatch(m);
+    }
+    return m.score[0] === m.score[1] ? m : null;
+  };
+  const snap = (m) => JSON.stringify({ s: m.score, sh: m.shots, sv: m.saves, ps: Array.from(m.pstat),
+    g: [m.glog.n, Array.from(m.glog.team), Array.from(m.glog.scorer), Array.from(m.glog.assist), Array.from(m.glog.min), Array.from(m.glog.og)] });
+  // The decision rule, independently: kicks alternate from pk.first; decided in the first five
+  // as soon as one side cannot catch up, then at the end of an unequal round.
+  const decidedAt = (pk) => {
+    const sc = [0, 0], tk = [0, 0];
+    for (let n = 0; n < 2 * PK_HIST; n++) {
+      const t = n % 2 === 0 ? pk.first : 1 - pk.first;
+      const v = pk.hist[t * PK_HIST + tk[t]];
+      if (v < 0) return -1;
+      sc[t] += v; tk[t]++;
+      if (tk[0] < 5 || tk[1] < 5) {
+        if (sc[0] > sc[1] + Math.max(0, 5 - tk[1]) || sc[1] > sc[0] + Math.max(0, 5 - tk[0])) return n + 1;
+      } else if (tk[0] === tk[1] && sc[0] !== sc[1]) return n + 1;
+    }
+    return -1;
+  };
+  let runs = 0, flowBad = 0, statBad = 0, ruleBad = 0, early = 0, sudden = 0, nan = 0, goalEv = 0, scoreBad = 0, delayBad = 0;
+  const seen = [];
+  for (let i = 0; i < 40 && runs < 24; i++) {
+    const seed = 12001 + i * 7919;
+    const m = toLevelFullTime({ mode: 'demo', seed });
+    if (!m) continue;
+    runs++;
+    if (!m.pensDue || m.pensDone || m.state !== ST.FULLTIME) flowBad++;
+    const before = snap(m);
+    let tPens = -1, g = 0, pensTicks = 0;
+    while (!matchOver(m) && g++ < 60 * 400) {
+      const st = m.state, stT = m.stateT;
+      stepMatch(m);
+      if (st === ST.FULLTIME && m.state === ST.PENS) tPens = stT + DT;
+      if (m.state === ST.PENS) {
+        pensTicks++;
+        if (!finite(m)) nan++;
+        if (snap(m) !== before) statBad++;
+      }
+      for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.GOAL) goalEv++;
+    }
+    if (Math.abs(tPens - PEN.startDelay) > DT + 1e-9) delayBad++;
+    if (!(m.state === ST.FULLTIME && m.pensDone && !m.pensDue && pensTicks > 0)) flowBad++;
+    if (m.pensScore[0] === m.pensScore[1]) scoreBad++;
+    if (snap(m) !== before) statBad++;
+    const pk = m.pk, n = pk.taken[0] + pk.taken[1];
+    if (decidedAt(pk) !== n || n !== pk.n) ruleBad++;
+    let s0 = 0, s1 = 0;
+    for (let k = 0; k < PK_HIST; k++) { if (pk.hist[k] > 0) s0++; if (pk.hist[PK_HIST + k] > 0) s1++; }
+    if (s0 !== m.pensScore[0] || s1 !== m.pensScore[1]) ruleBad++;
+    if (n < 10) early++; else if (n > 10) sudden++;
+    if (seen.length < 6) seen.push(`${m.pensScore[0]}-${m.pensScore[1]} in ${n}`);
+  }
+  need(runs >= 20 && flowBad === 0 && delayBad === 0 && scoreBad === 0,
+    `${runs} level demo matches: FULLTIME+pensDue -> PENS after ${PEN.startDelay} s -> FULLTIME+pensDone, unequal (flow errors ${flowBad}, start delay off ${delayBad}, level shoot-outs ${scoreBad}); e.g. ${seen.join(', ')}`);
+  need(ruleBad === 0 && early > 0 && sudden > 0, `decision rule matches the kick history in every shoot-out (errors ${ruleBad}); decided early in the first five ${early}, sudden death ${sudden}`);
+  need(statBad === 0 && goalEv === 0, `score, glog, shots, saves, pstat unchanged on every PENS tick and after (${statBad} differences); EV.GOAL in shoot-outs ${goalEv}`);
+  need(nan === 0, `no NaN during shoot-outs (${nan})`);
+  // determinism
+  {
+    const run = () => {
+      const m = toLevelFullTime({ mode: 'demo', seed: 12001 });
+      let h = 2166136261, g = 0;
+      while (!matchOver(m) && g++ < 60 * 400) { stepMatch(m); if (m.tick % 30 === 0) h = hashState(h, m); }
+      return `${h} ${m.pensScore.join('-')} ${Array.from(m.pk.hist).join('')}`;
+    };
+    const a = run(), b = run();
+    need(a === b, `same seed, same shoot-out (${a.split(' ').slice(0, 2).join(' ')})`);
+  }
+  // pens off (default) on a level match: unchanged
+  {
+    const m = createMatch({ mode: 'demo', seed: 12001 });
+    let g = 0;
+    while (m.state !== ST.FULLTIME && g++ < 60 * 900) {
+      if (m.state === ST.HALFTIME) m.skip = true;
+      if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) m.score[1] = m.score[0];
+      stepMatch(m);
+    }
+    for (let i = 0; i < 400; i++) stepMatch(m);
+    need(m.state === ST.FULLTIME && !m.pensDue && !m.pensDone && m.pk === null && matchOver(m) && m.score[0] === m.score[1],
+      `pens off, level ${m.score.join('-')}: FULLTIME, pensDue ${m.pensDue}, no shoot-out after 400 ticks`);
+  }
+  // skipPens from PENS (mid shoot-out) and from FULLTIME + pensDue
+  {
+    const a = toLevelFullTime({ mode: 'demo', seed: 12001 });
+    const before = snap(a);
+    skipPens(a);
+    const okA = a.state === ST.FULLTIME && !a.pensDue && !a.pensDone && matchOver(a) && snap(a) === before;
+    for (let i = 0; i < 300; i++) stepMatch(a);
+    const b = toLevelFullTime({ mode: 'demo', seed: 12001 });
+    const sides = [b.teams[0].side, b.teams[1].side];
+    let g = 0;
+    while (!(b.state === ST.PENS && b.pk.phase === PK.FLIGHT) && g++ < 60 * 60) stepMatch(b);
+    const mid = b.state === ST.PENS;
+    skipPens(b);
+    const okB = mid && b.state === ST.FULLTIME && !b.pensDue && !b.pensDone && matchOver(b) && snap(b) === before &&
+      b.teams[0].side === sides[0] && b.teams[1].side === sides[1] && b.ball.owner === null;
+    skipPens(b);
+    const okC = b.state === ST.FULLTIME && !b.pensDue && !b.pensDone;
+    need(okA && okB && okC && a.state === ST.FULLTIME, `skipPens: from FULLTIME+pensDue ${okA}, from PENS mid-kick ${okB} (stats and sides restored), idempotent ${okC}`);
+  }
+  // human taker (team 0, scripted slot): stick up + full charge -> the ball crosses the top half
+  {
+    let kicks = 0, top = 0, full = 0;
+    for (let i = 0; i < 6; i++) {
+      const slot = makeInputSlot();
+      const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 13001 + i * 7919, pens: true, ctrl0: slot });
+      startPens(m);
+      let g = 0;
+      while (m.state === ST.PENS && g++ < 60 * 400) {
+        const pk = m.pk;
+        slot.my = 0; slot.shoot = false;
+        if (pk.kt === 0 && pk.phase === PK.AIM) { slot.my = -1; slot.shoot = !(pk.taker.charging && pk.taker.charge >= 1); }
+        const was = pk.phase;
+        stepMatch(m);
+        if (pk.kt === 0 && was === PK.AIM && pk.phase === PK.FLIGHT) {
+          const b = m.ball;
+          kicks++;
+          if (pk.charge >= 1 && pk.aimY === -1) full++;
+          if (b.vx > 0 && b.y + b.vy * (FIELD.x1 - b.x) / b.vx < FIELD.cy) top++;
+        }
+      }
+    }
+    need(kicks >= 10 && top === kicks && full === kicks, `human taker, stick up + full charge: ${top}/${kicks} kicks head for the top half of the goal (full charge, aim -1: ${full})`);
+  }
+  // human keeper (team 0) v a CPU taker: stick down + PASS during the run-up dives down; a
+  // dive with the stick centred does nothing
+  {
+    const slot = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 14001, pens: true, ctrl0: slot });
+    startPens(m);
+    let g = 0;
+    while (!(m.pk.kt === 1 && m.pk.phase === PK.AIM && m.pk.t > 0.1) && g++ < 60 * 60) {
+      slot.my = 0; slot.shoot = false;
+      if (m.pk.kt === 0 && m.pk.phase === PK.AIM) slot.shoot = !m.pk.taker.charging;
+      stepMatch(m); slot.passPressed = false;
+    }
+    const k = m.pk.keeper;
+    slot.my = 0; slot.passPressed = true; stepMatch(m); slot.passPressed = false;
+    const centred = k.state === PS.NORMAL && !m.pk.dived;
+    slot.my = 1; slot.passPressed = true; stepMatch(m); slot.passPressed = false;
+    need(m.pk.humanK && centred && k.state === PS.DIVE && k.sdy === 1 && m.pk.dived,
+      `human keeper: PASS with the stick centred does nothing (${centred}); stick down + PASS in the CPU run-up -> DIVE ${k.state === PS.DIVE}, sdy ${k.sdy}`);
+  }
+  // CPU taker: a worse aim multiplier misses the target more
+  {
+    const miss = (aim) => {
+      let k = 0, wide = 0;
+      for (let i = 0; i < 120; i++) {
+        const m = createMatch({ mode: 'career', seed: 15001 + i * 7919, pens: true, profiles: [AI.normal, AI.normal], players: players({ aim }, { aim }) });
+        startPens(m);
+        let g = 0;
+        while (m.state === ST.PENS && g++ < 60 * 400) {
+          stepMatch(m);
+          for (let e = 0; e < m.ev.n; e++) if (m.ev.type[e] === EV.PEN) { k++; if (m.ev.a[e] === 0 && !m.pk.saved) wide++; }
+        }
+      }
+      return wide / k;
+    };
+    const a = miss(1), b = miss(2.5);
+    need(b > a + 0.05, `CPU takers miss the target ${(100 * a).toFixed(1)}% at aim 1 v ${(100 * b).toFixed(1)}% at aim 2.5 (worse)`);
+  }
+  // calibration (spec 1.3): tools/pens_calibrate.mjs
+  {
+    const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/pens_calibrate.mjs')], { encoding: 'utf8' });
+    const lines = (r.stdout || '').trim().split('\n').filter((l) => /\(pens-\d\)/.test(l)).map((l) => l.replace(/^(PASS|FAIL)\s+\(pens-\d\) /, ''));
+    need(r.status === 0 && lines.length === 6, `calibration (npm run calibrate:pens): ${lines.join('; ')}`);
+  }
+  report('m', ok.every(Boolean), `shoot-outs: ${R.join('; ')}`);
+}
+
+// ---- (n) skill moves for humans: chip, through-ball, one-two (docs/specs/phase2-2-moves.md) ----
+// Scripted scenes through a human input slot (team 0, attacking FIELD.x1 in the first half);
+// players not in the move are parked on fixed spots before every step (the pattern of (l)).
+{
+  const R = [];
+  let ok = true;
+  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
+  const GX = FIELD.x1, CY = FIELD.cy;
+  function scene(seed) {
+    const pad = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: pad });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    return { m, pad, team: m.teams[0], opp: m.teams[1] };
+  }
+  // park everyone not in `keep` along the far touchline, standing still
+  function park(m, keep) {
+    for (const p of m.players) {
+      if (keep.includes(p)) continue;
+      p.x = p.px = FIELD.x0 + 30 + p.idx * 12 + p.team.idx * 6; p.y = p.py = FIELD.y1 - 8; p.vx = 0; p.vy = 0;
+    }
+  }
+  // a human running onto a ball: stick at where it is going (up to 1 s ahead), sprinting
+  const chase = (pad, p, b) => {
+    const t = Math.min(1, Math.hypot(b.x - p.x, b.y - p.y) / 120);
+    const dx = b.x + b.vx * t - p.x, dy = b.y + b.vy * t - p.y, l = Math.hypot(dx, dy) || 1;
+    pad.mx = dx / l; pad.my = dy / l; pad.sprint = true;
+  };
+  const rule = (d) => Math.min(1, Math.max(0, 0.25 + (d - 80) * 0.015));   // the chip's charge for a distance
+  // One strike by player 3 from (GX - d, CY + dy), stick (sx, sy), held for charge * chargeTime;
+  // SKILL held with SHOOT when chip. The keeper is held koff px off his line (hold: 'all' = still,
+  // 'x' = only his distance from the line, null = free). Then up to 4 s of flight.
+  function strike({ seed, d, dy = 0, koff = 20, charge, chip, hold = 'all', sx = 1, sy = 0, keeperOff = false }) {
+    const { m, pad, team, opp } = scene(seed);
+    const p = team.players[3], k = opp.players[0], b = m.ball;
+    const keep = keeperOff ? [p] : [p, k];
+    const ticks = Math.max(1, Math.round(charge * KICK.chargeTime / DT));
+    team.selected = 3;
+    for (let i = 0; i <= ticks; i++) {
+      park(m, keep);
+      if (keeperOff) { k.x = k.px = FIELD.x0 + 8; k.y = k.py = FIELD.y0 + 8; }
+      p.x = p.px = GX - d; p.y = p.py = CY + dy; p.vx = p.vy = 0; p.state = PS.NORMAL; p.fx = sx; p.fy = sy;
+      if (!keeperOff) { k.x = k.px = GX - koff; k.y = k.py = CY; k.vx = k.vy = 0; k.state = PS.NORMAL; }
+      if (i === 0) { b.owner = p; b.x = b.px = p.x + 6 * sx; b.y = b.py = p.y + 6 * sy; b.z = 0; b.vx = b.vy = b.vz = 0; b.lastTouch = p; }
+      pad.mx = sx; pad.my = sy;
+      pad.shoot = i < ticks; pad.shootPressed = i === 0;
+      pad.skill = chip && i < ticks; pad.skillPressed = chip && i === 0;
+      stepMatch(m);
+    }
+    pad.shoot = pad.skill = pad.shootPressed = pad.skillPressed = false; pad.mx = pad.my = 0;
+    const out = { m, p, k, vh: Math.hypot(b.vx, b.vy), vz: b.vz, x0: b.x, y0: b.y, chip: b.chip, shots: m.shots[0],
+      shotStat: row(m, p.gi, PSTAT.SHOTS), shotBy: m.shotBy === p, peak: 0, overK: false, zLine: -1, land: null, res: 'none' };
+    const score0 = m.score[0];
+    for (let i = 0; i < 240; i++) {
+      park(m, keep);
+      if (keeperOff) { k.x = k.px = FIELD.x0 + 8; k.y = k.py = FIELD.y0 + 8; }
+      else if (hold === 'all') { k.x = k.px = GX - koff; k.y = k.py = CY; k.vx = k.vy = 0; }
+      else if (hold === 'x') { k.x = k.px = GX - koff; k.vx = 0; }
+      const px = b.x, pz = b.z;
+      stepMatch(m);
+      if (b.z > out.peak) out.peak = b.z;
+      if (b.owner === null && px < GX - koff && b.x >= GX - koff) out.overK = b.z > KEEPER.reachZ;
+      if (b.owner === null && px < GX && b.x >= GX) out.zLine = pz + (b.z - pz) * (GX - px) / (b.x - px);
+      if (out.land === null && b.owner === null && pz > 0 && b.z === 0) out.land = Math.hypot(b.x - out.x0, b.y - out.y0) + 6;
+      if (m.score[0] > score0) { out.res = 'goal'; break; }
+      if (b.owner === k) { out.res = 'saved'; break; }
+      if (m.state !== ST.PLAY) { out.res = 'out'; break; }
+      if (b.owner !== null) { out.res = 'other'; break; }
+    }
+    out.glogChip = m.glog.n > 0 ? m.glog.chip[0] : -1;
+    out.ballChip = b.chip;
+    return out;
+  }
+
+  // -- chip: high, slow, lands near the target; counts as a shot
+  {
+    const c = strike({ seed: 7101, d: 90, charge: rule(90), chip: true, keeperOff: true });
+    const n = strike({ seed: 7101, d: 90, charge: rule(90), chip: false, keeperOff: true });
+    need(c.peak > KEEPER.reachZ && c.vh < n.vh * 0.6 && c.zLine >= 0 && c.zLine < GOAL.height && c.res === 'goal' && c.chip,
+      `chip from 90 px at charge ${rule(90).toFixed(2)}: peak ${c.peak.toFixed(1)} px (> reachZ ${KEEPER.reachZ}), horizontal ${c.vh.toFixed(0)} px/s v a driven shot's ${n.vh.toFixed(0)} at the same charge, crosses the line at ${c.zLine.toFixed(1)} px (< bar ${GOAL.height}), ${c.res}`);
+    need(c.shots === 1 && c.shotStat === 1 && c.shotBy, `the chip counts as a shot: shots ${c.shots}, SHOTS stat ${c.shotStat}, shotBy ${c.shotBy}`);
+    // a chip not aimed at goal (stick straight down, midfield): lands chipLand x 100 px out
+    let worst = 0, lands = [];
+    for (const ch of [0, 0.5, 1]) {
+      const l = strike({ seed: 7102, d: 240, dy: -60, charge: ch, chip: true, keeperOff: true, sx: 0, sy: 1 });
+      const want = KICK.chipLand * 100;
+      lands.push(l.land === null ? 'none' : l.land.toFixed(1));
+      worst = Math.max(worst, l.land === null ? 1e9 : Math.abs(l.land - want));
+    }
+    need(worst < 10, `chip along the stick (not at goal) lands ${lands.join(' / ')} px out at charge 0 / 0.5 / 1 (target ${KICK.chipLand * 100}, worst off by ${worst.toFixed(1)})`);
+  }
+  // -- over the advanced keeper (held still 15-25 px off his line), 70-110 px out, seeded
+  {
+    let n = 0, over = 0, under = 0, goal = 0;
+    for (let d = 70, s = 0; d <= 110; d += 5) {
+      for (const koff of [15, 20, 25]) {
+        for (const dy of [-12, 0, 12]) {
+          const t = strike({ seed: 7200 + (s++) * 7919, d, dy, koff, charge: rule(d), chip: true, hold: 'all' });
+          n++; if (t.overK) over++; if (t.zLine >= 0 && t.zLine < GOAL.height) under++; if (t.res === 'goal') goal++;
+        }
+      }
+    }
+    need(over / n >= 0.8 && goal / n >= 0.75, `over the advanced keeper (held 15-25 px off his line, 70-110 px out, ${n} seeded chips): above reachZ at the keeper ${over}/${n}, under the bar at the line ${under}/${n}, goals ${goal}/${n}`);
+    // the same with the keeper free to react (information: he back-pedals and chases)
+    let fg = 0, fn = 0, dg = 0;
+    for (let d = 70, s = 0; d <= 110; d += 10) {
+      for (const koff of [15, 20, 25]) {
+        const a = strike({ seed: 7300 + s * 7919, d, koff, charge: rule(d), chip: true, hold: null });
+        const b2 = strike({ seed: 7300 + s * 7919, d, koff, charge: rule(d), chip: false, hold: null });
+        s++; fn++; if (a.res === 'goal') fg++; if (b2.res === 'goal') dg++;
+      }
+    }
+    need(fg > dg, `with the AI keeper free (15-25 px out): chips score ${fg}/${fn}, driven shots at the same charge ${dg}/${fn}`);
+  }
+  // -- against a keeper on his line (kept 7 px off it, free to move along it): far easier to save
+  {
+    let cs = 0, cg = 0, ds = 0, dg = 0, n = 0;
+    for (let d = 70, s = 0; d <= 110; d += 10) {
+      for (const dy of [-10, 0, 10]) {
+        const a = strike({ seed: 7400 + s * 7919, d, dy, koff: KEEPER.lineMin, charge: rule(d), chip: true, hold: 'x' });
+        const b2 = strike({ seed: 7400 + s * 7919, d, dy, koff: KEEPER.lineMin, charge: rule(d), chip: false, hold: 'x' });
+        s++; n++;
+        if (a.res === 'saved') cs++; if (a.res === 'goal') cg++;
+        if (b2.res === 'saved') ds++; if (b2.res === 'goal') dg++;
+      }
+    }
+    need(cs >= 0.7 * n && cs > ds + 0.25 * n && cg * 2 <= dg, `keeper on his line: chips saved ${cs}/${n} (goals ${cg}), driven shots at the same charge saved ${ds}/${n} (goals ${dg})`);
+  }
+  // -- chip goals in the goal log; a touch clears the ball's chip flag
+  {
+    const c = strike({ seed: 7501, d: 90, charge: rule(90), chip: true, keeperOff: true });
+    const n = strike({ seed: 7501, d: 90, charge: 0.5, chip: false, keeperOff: true });
+    const sv = strike({ seed: 7502, d: 90, koff: KEEPER.lineMin, charge: rule(90), chip: true, hold: 'x' });
+    need(c.res === 'goal' && c.glogChip === 1 && n.res === 'goal' && n.glogChip === 0 && sv.res === 'saved' && sv.ballChip === false,
+      `glog.chip: chip goal ${c.glogChip}, driven goal ${n.glogChip}; a chip caught by the keeper leaves ball.chip ${sv.ballChip}`);
+  }
+  // -- gestures: SKILL with SHOOT from the start / pressed mid-charge -> chip; SHOOT alone -> not
+  {
+    const g = (mode) => {
+      const { m, pad, team, opp } = scene(7601);
+      const p = team.players[3], b = m.ball;
+      team.selected = 3;
+      for (let i = 0; i <= 20; i++) {
+        park(m, [p]);
+        p.x = p.px = FIELD.cx; p.y = p.py = CY; p.vx = p.vy = 0; p.fx = 1; p.fy = 0;
+        if (i === 0) { b.owner = p; b.x = p.x + 6; b.y = CY; b.z = 0; }
+        pad.mx = 1; pad.shoot = i < 20; pad.shootPressed = i === 0;
+        pad.skill = mode === 'start' ? i < 20 : mode === 'mid' ? i >= 10 && i < 12 : false;
+        pad.skillPressed = mode === 'start' ? i === 0 : mode === 'mid' ? i === 10 : false;
+        stepMatch(m);
+      }
+      return { chip: b.chip, vz: b.vz, gg: team.giveGo.on };
+    };
+    const a = g('start'), b2 = g('mid'), c = g('none');
+    need(a.chip && b2.chip && !c.chip && !a.gg && !b2.gg, `gestures: SKILL held from the start -> chip ${a.chip}; SKILL tapped mid-charge -> chip ${b2.chip}; SHOOT alone -> chip ${c.chip}; no one-two from either ${!a.gg && !b2.gg}`);
+  }
+
+  // -- through-ball: more lead plus the forward offset, faster; control moves to the receiver
+  {
+    const pass = (skill) => {
+      const { m, pad, team } = scene(7701);
+      const p = team.players[3], r = team.players[4], b = m.ball;
+      team.selected = 3;
+      // passer at C, receiver 70 px upfield and 40 px across, running upfield at 60 px/s
+      const put = () => {
+        park(m, [p, r]);
+        p.x = p.px = FIELD.cx - 60; p.y = p.py = CY; p.vx = p.vy = 0; p.fx = 1; p.fy = 0;
+        r.x = r.px = FIELD.cx + 10; r.y = r.py = CY - 40; r.vx = 60; r.vy = 0; r.state = PS.NORMAL;
+      };
+      put(); b.owner = p; b.x = p.x + 6; b.y = CY; b.z = 0;
+      pad.mx = 0.87; pad.my = -0.5;
+      for (let i = 0; i < 3; i++) { put(); stepMatch(m); }
+      const seq = m.passSeq;
+      put(); pad.passPressed = true; pad.pass = true; pad.skill = skill; pad.skillPressed = skill;
+      stepMatch(m);
+      pad.passPressed = false; pad.pass = false; pad.skill = false; pad.skillPressed = false;
+      // where the ball's path crosses the receiver's line of running (y = r.y), ahead of him
+      const cross = b.vy !== 0 ? b.x + b.vx * (r.y - b.y) / b.vy : NaN;
+      const res = { played: m.passSeq === seq + 1 && m.passTarget === r, sp: Math.hypot(b.vx, b.vy), ahead: cross - r.x, sel: team.selected === 4, got: false, t: -1 };
+      // the human now has the receiver and runs onto it (steering at the ball, sprinting)
+      for (let i = 0; i < 150; i++) {
+        park(m, [p, r]); chase(pad, r, b);
+        stepMatch(m);
+        if (b.owner === r) { res.got = true; res.t = i; break; }
+      }
+      pad.sprint = false;
+      return res;
+    };
+    const n = pass(false), t = pass(true);
+    need(n.played && t.played && t.ahead > n.ahead + KICK.throughAhead * 0.8 && t.sp > n.sp && t.sel && n.sel,
+      `through-ball v normal pass to a mate running upfield: the ball's path meets his line ${t.ahead.toFixed(1)} v ${n.ahead.toFixed(1)} px ahead of him, ${t.sp.toFixed(0)} v ${n.sp.toFixed(0)} px/s; control moves to him (${t.sel}, ${n.sel})`);
+    need(t.got, `the receiver (now the human's player) runs onto the through-ball: ${t.got ? 'in ' + t.t + ' ticks' : 'not reached'}`);
+  }
+
+  // -- one-two
+  {
+    // P (3) on the ball, R (4) 40 px away (the nearest), mates 1 and 2 further; P taps SKILL and
+    // runs upfield; `then(m, k)` may meddle at tick k after the tap.
+    const oneTwo = (seed, then) => {
+      const { m, pad, team, opp } = scene(seed);
+      const P = team.players[3], Rr = team.players[4], b = m.ball, gg = team.giveGo;
+      team.selected = 3;
+      const keep = [P, Rr];
+      park(m, keep);
+      P.x = P.px = FIELD.cx - 40; P.y = P.py = CY; P.vx = P.vy = 0; P.fx = 1; P.fy = 0;
+      Rr.x = Rr.px = FIELD.cx - 10; Rr.y = Rr.py = CY - 28; Rr.vx = Rr.vy = 0;
+      team.players[1].x = team.players[1].px = FIELD.cx - 120; team.players[2].x = team.players[2].px = FIELD.cx - 110;
+      b.owner = P; b.x = P.x + 6; b.y = CY; b.z = 0; b.lastTouch = P;
+      const o = { first: false, firstTo: null, sel: true, on: false, tGot: -1, tBack: -1, aheadOk: false, back: false, tP: -1, offAfter: false, seq: m.passSeq };
+      pad.skill = true; pad.skillPressed = true;     // down this tick ...
+      stepMatch(m);
+      pad.skillPressed = false; pad.skill = false;    // ... released the next
+      pad.mx = 1; pad.my = 0;
+      for (let k = 0; k < 240; k++) {
+        park(m, keep.concat(then ? [opp.players[3]] : []));
+        if (then) then(m, k, o);
+        if (o.tBack >= 0) chase(pad, P, b);     // the return is on its way: run onto it
+        const ownerBefore = b.owner;
+        stepMatch(m);
+        if (k === 0) { o.first = m.passSeq === o.seq + 1 && m.passTarget === Rr; o.on = gg.on; }
+        if (team.selected !== 3) o.sel = false;
+        if (o.tGot < 0 && b.owner === Rr) o.tGot = k;
+        if (o.tGot >= 0 && o.tBack < 0 && ownerBefore === Rr && b.owner === null) {
+          o.tBack = k; o.back = gg.back && m.passTarget === P;
+          // aimed into P's run: the ball's path passes ahead of where P is now
+          const sp = Math.hypot(b.vx, b.vy), ux = b.vx / sp, uy = b.vy / sp;
+          const s = (P.x - b.x) * ux + (P.y - b.y) * uy;
+          o.aheadOk = b.x + ux * s > P.x + 2;
+        }
+        if (o.tP < 0 && b.owner === P && k > 0) { o.tP = k; o.offAfter = !gg.on; break; }
+        if (then && !gg.on) { o.endedAt = k; break; }
+      }
+      o.endOn = gg.on;
+      o.ownerTeam = b.owner ? b.owner.team.idx : -1;
+      pad.sprint = false;
+      return o;
+    };
+    const a = oneTwo(7801);
+    need(a.first && a.on && a.sel, `one-two: SKILL tapped -> a pass to the nearest mate (${a.first}), the record on (${a.on}), the selection stays on the passer throughout (${a.sel})`);
+    need(a.tGot >= 0 && a.tBack >= 0 && a.tBack - a.tGot <= 3 && a.back && a.aheadOk,
+      `the mate receives it (tick ${a.tGot}) and returns it first time (tick ${a.tBack}, ${a.tBack - a.tGot} after), aimed ahead of the passer's run (${a.aheadOk})`);
+    need(a.tP >= 0 && a.offAfter, `the passer receives the return (tick ${a.tP}) and the record clears (${a.offAfter})`);
+    // loss: the first pass runs dead at an opponent's feet (tick 3) and he takes it
+    const loss = oneTwo(7802, (m, k, o) => {
+      const q = m.teams[1].players[3], b = m.ball;
+      if (k < 3) { q.x = q.px = FIELD.cx + 60; q.y = q.py = FIELD.y0 + 30; q.vx = q.vy = 0; }
+      if (k === 3) { b.owner = null; b.x = b.px = q.x + 2; b.y = b.py = q.y; b.z = 0; b.vx = b.vy = b.vz = 0; q.kickCd = 0; q.state = PS.NORMAL; }
+    });
+    need(loss.endOn === false && loss.endedAt === 3 && loss.ownerTeam === 1 && loss.tP < 0,
+      `the record clears when an opponent gets the ball (ended at tick ${loss.endedAt}, the tick he took it)`);
+    // timeout: the first pass is stopped dead out of everyone's reach
+    const to = oneTwo(7803, (m, k) => { if (k >= 1) { const b = m.ball; b.owner = null; b.x = b.px = FIELD.x1 - 20; b.y = b.py = FIELD.y0 + 6; b.vx = b.vy = b.vz = 0; b.z = 0; } });
+    need(to.endOn === false && to.endedAt !== undefined && Math.abs(to.endedAt * DT - KICK.giveGoTime) < 0.1, `the record clears on timeout after ${(to.endedAt * DT).toFixed(2)} s (giveGoTime ${KICK.giveGoTime})`);
+    // SKILL without the ball, and SKILL + PASS (a through-ball, no one-two on the release)
+    {
+      const { m, pad, team } = scene(7804);
+      const P = team.players[3], b = m.ball;
+      team.selected = 3;
+      park(m, [P]); b.owner = null; b.x = b.px = FIELD.cx + 100; b.y = b.py = CY; b.vx = b.vy = 0;
+      pad.skill = true; pad.skillPressed = true; stepMatch(m); pad.skillPressed = false; pad.skill = false; stepMatch(m);
+      const none = !team.giveGo.on && m.passSeq === 0;
+      need(none, `SKILL tapped without the ball does nothing (one-two ${team.giveGo.on}, passes ${m.passSeq})`);
+    }
+  }
+
+  // -- the CPU never plays a move: CPU v CPU, and 1P matches with an idle pad
+  {
+    let flags = 0, gg = 0, chipBall = 0, chipLog = 0, ticks = 0;
+    const watch = (m) => {
+      ticks++;
+      for (const p of m.players) if (p.cmd.chip || p.cmd.through || p.cmd.giveGo || p.chip) flags++;
+      if (m.teams[0].giveGo.on || m.teams[1].giveGo.on) gg++;
+      if (m.ball.chip) chipBall++;
+    };
+    const ms = [];
+    for (const seed of [8101, 8102, 8103, 8104]) ms.push(createMatch({ mode: 'demo', seed }));
+    for (const seed of [8105, 8106]) ms.push(createMatch({ mode: '1p', difficulty: 'hard', seed, ctrl0: makeInputSlot(), autoSwitch: [true, false] }));
+    ms.push(createMatch({ mode: 'career', seed: 8107, profiles: [AI.normal, AI.hard], players: players(), ctrl0: makeInputSlot(), lock: [3, -1] }));
+    for (const m of ms) {
+      play(m, { skip: true, after: watch });
+      for (let i = 0; i < m.glog.n; i++) if (m.glog.chip[i]) chipLog++;
+    }
+    need(flags === 0 && gg === 0 && chipBall === 0 && chipLog === 0,
+      `the CPU never plays a move: ${ms.length} matches (${ticks} ticks): chip/through/giveGo flags ${flags}, one-twos ${gg}, chips in flight ${chipBall}, chip goals ${chipLog}`);
+  }
+  report('n', ok, `skill moves: ${R.join('; ')}`);
+}
+
+// ---- (o) weather (opt-in createMatch option `weather`, src/weather.js) ---------------------------
+// Neutral multipliers give identical results; RAIN rolls a ball further and SNOW shorter; the wind
+// drifts a lofted ball (and never a rolling one); the players' speed follows m.speed; the AI's roll
+// model (prepBall / ballAt) matches the real ball under each grip and reads the match's grip in
+// play; determinism.
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(msg); if (!c) ok = false; };
+
+  // -- neutral: no option, CLEAR NIGHT, CLEAR DAY (same physics) and a hand-made neutral object
+  {
+    let same = 0, n = 0;
+    const neutral = { grip: 1, speed: 1, windX: 0, windY: 0 };
+    for (const seed of [9101, 9102, 9103]) {
+      for (const mode of ['demo', '1p']) {
+        const mk = (w) => createMatch(Object.assign({ mode, difficulty: 'hard', seed, ctrl0: makeInputSlot() }, w ? { weather: w } : {}));
+        const h0 = play(mk(null), { skip: true });
+        const hs = [conditions('CLEAR', 'NIGHT', seed), conditions('CLEAR', 'DAY', seed), conditions('CLEAR', 'DUSK', seed), neutral].map((w) => play(mk(w), { skip: true }));
+        for (const h of hs) { n++; if (h === h0) same++; }
+      }
+    }
+    const m0 = createMatch({ mode: 'demo', seed: 1 }), m1 = createMatch({ mode: 'demo', seed: 1, weather: conditions('SNOW', 'DAY', 1) });
+    let threw = 0;
+    for (const bad of [{ grip: NaN, speed: 1, windX: 0, windY: 0 }, { grip: 1, speed: '1', windX: 0, windY: 0 }, { grip: 1, speed: 1, windX: 0 }]) {
+      try { createMatch({ mode: 'demo', seed: 1, weather: bad }); } catch (e) { threw++; }
+    }
+    const cn = conditions('CLEAR', 'NIGHT', 7);
+    const neutralC = cn.grip === 1 && cn.speed === 1 && cn.windX === 0 && cn.windY === 0 && !cn.mud && !cn.snow && !cn.stripes && cn.particles === 0 &&
+      cn.pool === 1 && cn.lamp === 1 && cn.ambient.join() === '0.35,0.41,0.64' && cn.ballTint === -1;
+    need(same === n && m0.grip === 1 && m0.speed === 1 && m0.windX === 0 && m0.windY === 0 && m1.grip === WX.SNOW.grip && m1.speed === WX.SNOW.speed && threw === 3 && neutralC,
+      `neutral multipliers identical (${same}/${n} matches: CLEAR NIGHT / DAY / DUSK and {1, 1, 0, 0} = no option); defaults 1/1/0/0; SNOW sets ${m1.grip}/${m1.speed}; bad values refused ${threw}/3; CLEAR NIGHT conditions neutral ${neutralC}`);
+  }
+
+  // -- roll distance: a ball rolled at 200 px/s along the pitch, stepped by updateBall alone
+  const roll = (w, v0) => {
+    const m = createMatch({ mode: 'demo', seed: 3, weather: w ? conditions(w, 'NIGHT', 3) : undefined });
+    const b = m.ball;
+    b.owner = null; b.x = b.px = FIELD.x0 + 12; b.y = b.py = FIELD.cy + 70; b.z = 0; b.vx = v0; b.vy = 0; b.vz = 0; b.spin = 0;
+    let t = 0;
+    while ((b.vx !== 0 || b.vy !== 0) && t < 2000) { updateBall(m, DT); t++; }
+    return { d: b.x - (FIELD.x0 + 12), t: t * DT };
+  };
+  const rc = roll(null, 200), rr = roll('RAIN', 200), rs = roll('SNOW', 200), rw = roll('WINDY', 200);
+  need(rr.d > rc.d * 1.2 && rs.d < rc.d * 0.8 && rw.d === rc.d,
+    `roll from 200 px/s: CLEAR ${rc.d.toFixed(1)} px (${rc.t.toFixed(2)} s), RAIN ${rr.d.toFixed(1)} px (+${(100 * (rr.d / rc.d - 1)).toFixed(0)}%), ` +
+    `SNOW ${rs.d.toFixed(1)} px (${(100 * (rs.d / rc.d - 1)).toFixed(0)}%), WINDY ${rw.d.toFixed(1)} px (no wind on the ground)`);
+
+  // -- wind drift: a lofted ball (150 px/s, vz 120) to its first bounce, from several seeds
+  {
+    const loft = (w, seed) => {
+      const m = createMatch({ mode: 'demo', seed, weather: w });
+      const b = m.ball;
+      b.owner = null; b.x = b.px = FIELD.cx - 80; b.y = b.py = FIELD.cy; b.z = 0.01; b.vx = 150; b.vy = 0; b.vz = 120; b.spin = 0;
+      let g = 0;
+      while (b.z > 0 && g++ < 600) updateBall(m, DT);
+      return { x: b.x, y: b.y, t: g * DT };
+    };
+    let minDrift = 1e9, maxDrift = 0, dirOk = 0, n = 0, T = 0;
+    for (const seed of [11, 12, 13, 14, 15, 16]) {
+      const c = loft(null, seed), wc = conditions('WINDY', 'NIGHT', seed), w = loft(wc, seed);
+      const dx = w.x - c.x, dy = w.y - c.y, d = Math.hypot(dx, dy), wl = Math.hypot(wc.windX, wc.windY);
+      minDrift = Math.min(minDrift, d); maxDrift = Math.max(maxDrift, d); T = c.t; n++;
+      if ((dx * wc.windX + dy * wc.windY) / (d * wl) > 0.99) dirOk++;
+    }
+    const expect = 0.5 * WX.WINDY.wind * T * T;
+    need(minDrift > 0.8 * expect && maxDrift < 1.2 * expect && dirOk === n,
+      `wind ${WX.WINDY.wind} px/s^2 drifts a lofted ball ${minDrift.toFixed(1)}..${maxDrift.toFixed(1)} px downwind over its ${T.toFixed(2)} s flight (0.5 a t^2 = ${expect.toFixed(1)}), direction ok ${dirOk}/${n}`);
+  }
+
+  // -- player speed: a sprinting outfielder's top speed x m.speed
+  {
+    const top = (w) => {
+      const m = createMatch({ mode: 'demo', seed: 5, weather: w ? conditions(w, 'NIGHT', 5) : undefined });
+      const p = m.teams[0].players[3];
+      p.x = FIELD.x0 + 20; p.y = FIELD.cy; p.vx = 0; p.vy = 0;
+      for (let i = 0; i < 40; i++) { p.cmd.mx = 1; p.cmd.my = 0; p.cmd.sprint = true; updatePlayer(m, p, DT); }
+      return p.vx;
+    };
+    const vc = top(null), vr = top('RAIN'), vs = top('SNOW');
+    need(Math.abs(vr / vc - WX.RAIN.speed) < 1e-9 && Math.abs(vs / vc - WX.SNOW.speed) < 1e-9,
+      `sprint speed CLEAR ${vc.toFixed(1)}, RAIN ${vr.toFixed(1)} (x${(vr / vc).toFixed(2)}), SNOW ${vs.toFixed(1)} (x${(vs / vc).toFixed(2)}) px/s`);
+  }
+
+  // -- the AI's roll model vs the real ball, under each grip (and the error if it ignored the grip)
+  {
+    const out = [0, 0], res = [];
+    let worst = 0, sees = true;
+    for (const w of ['CLEAR', 'RAIN', 'SNOW']) {
+      const m = createMatch({ mode: 'demo', seed: 9, weather: conditions(w, 'NIGHT', 9) });
+      const mClear = createMatch({ mode: 'demo', seed: 9 });
+      let err = 0, blind = 0;
+      for (const v0 of [90, 160, 230]) {
+        for (const ang of [0.3, -0.25]) {
+          const b = m.ball, x0 = FIELD.x0 + 40, y0 = FIELD.cy;
+          b.owner = null; b.x = b.px = x0; b.y = b.py = y0; b.z = 0; b.vx = v0 * Math.cos(ang); b.vy = v0 * Math.sin(ang); b.vz = 0; b.spin = 0;
+          const pc = { x: x0, y: y0, vx: b.vx, vy: b.vy };
+          for (let k = 1; k <= 150; k++) {
+            updateBall(m, DT);
+            if (k % 15 !== 0) continue;
+            rollPrediction(m, pc, k * DT, out);
+            err = Math.max(err, Math.hypot(out[0] - b.x, out[1] - b.y));
+            rollPrediction(mClear, pc, k * DT, out);
+            blind = Math.max(blind, Math.hypot(out[0] - b.x, out[1] - b.y));
+          }
+        }
+      }
+      worst = Math.max(worst, err);
+      if (w !== 'CLEAR' && err > 0.15 * blind) sees = false;
+      res.push(`${w} ${err.toFixed(2)} px (ignoring the grip ${blind.toFixed(1)} px)`);
+    }
+    // (the closed form vs the 60 Hz steps: a few px on any pitch; a model blind to the grip is
+    // tens of px out in the rain and snow)
+    need(worst < 4 && sees, `AI roll prediction vs the real ball over 2.5 s (6 rolls each): worst error ${res.join(', ')}`);
+  }
+
+  // -- in play the AI thinks with the match's grip: a chaser's intercept spot is the roll model's
+  //    point for the grip of this match (and not for a CLEAR pitch)
+  {
+    const out = [0, 0];
+    let checked = 0, exact = 0, differs = 0;
+    for (const w of ['RAIN', 'SNOW']) {
+      const m = createMatch({ mode: 'demo', seed: 21, weather: conditions(w, 'NIGHT', 21) }), mClear = createMatch({ mode: 'demo', seed: 21 });
+      let g = 0;
+      while (checked < (w === 'RAIN' ? 40 : 80) && m.state !== ST.FULLTIME && g++ < 20000) {
+        // only ticks where the ball was loose for the whole step (a kick after the AI's think
+        // leaves last tick's intercepts in p.ai)
+        const loose = m.ball.owner === null, shot = m.ball.shotId;
+        stepMatch(m);
+        if (!loose || m.ball.shotId !== shot) continue;
+        if (m.state === ST.HALFTIME) m.skip = true;
+        for (const team of m.teams) {
+          const pc = team.perc;
+          if (m.ball.owner !== null || Math.hypot(pc.vx, pc.vy) < 40 || pc.z > 0) continue;
+          for (let i = 1; i < 5; i++) {
+            const p = team.players[i];
+            // (the cover man's ai.ix / iy hold his cover spot instead)
+            if (p === team.cover || !(p.ai.it > 0.1 && p.ai.it < 2)) continue;
+            checked++;
+            rollPrediction(m, pc, p.ai.it, out);
+            if (out[0] === p.ai.ix && out[1] === p.ai.iy) exact++;
+            rollPrediction(mClear, pc, p.ai.it, out);
+            if (Math.hypot(out[0] - p.ai.ix, out[1] - p.ai.iy) > 0.01) differs++;
+            break;
+          }
+        }
+      }
+    }
+    need(checked >= 60 && exact === checked && differs > checked * 0.5,
+      `in RAIN / SNOW matches the chasers' intercept spots are the roll model's for that grip: ${exact}/${checked} exact (${differs} differ from a CLEAR-pitch reading)`);
+  }
+
+  // -- determinism, and pickWeather / conditions are pure
+  {
+    const a = play(createMatch({ mode: 'demo', seed: 77, weather: conditions('WINDY', 'DAY', 77) }), { skip: true });
+    const b = play(createMatch({ mode: 'demo', seed: 77, weather: conditions('WINDY', 'DAY', 77) }), { skip: true });
+    const c = play(createMatch({ mode: 'demo', seed: 77, weather: conditions('RAIN', 'NIGHT', 77) }), { skip: true });
+    const p1 = JSON.stringify(pickWeather(4242)), p2 = JSON.stringify(pickWeather(4242));
+    const counts = {};
+    for (let s = 1; s <= 2000; s++) { const p = pickWeather(s * 7919); counts[p.weather] = (counts[p.weather] || 0) + 1; counts[p.time] = (counts[p.time] || 0) + 1; }
+    const allSeen = WEATHER.every((w) => counts[w] > 100) && TIMES.every((t) => counts[t] > 200);
+    need(a === b && a !== c && p1 === p2 && allSeen && JSON.stringify(conditions('WINDY', 'DAY', 77)) === JSON.stringify(conditions('WINDY', 'DAY', 77)),
+      `deterministic (same seed + weather -> same hash; RAIN differs); pickWeather seeded, 2000 seeds: ${JSON.stringify(counts)}; nan ${nanSeen}`);
+  }
+  report('o', ok && nanSeen === 0, `weather: ${R.join('; ')}`);
+}
+
+// ---- (p) feel: space on the ball and passing (opt-in createMatch option `feel`) -----------------
+// docs/specs/feel-1-space-and-passing.md. Scripted scenes through a human input slot (team 0,
+// attacking FIELD.x1 in the first half; the pattern of (l) / (n)), the same scene with the option
+// off for contrast, and whole matches.
+{
+  const R = [];
+  let ok = true;
+  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
+  const CX = FIELD.cx, CY = FIELD.cy;
+  function scene(seed, feel, extra = {}) {
+    const pad = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: pad, feel, ...extra });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    stepMatch(m);
+    return { m, pad, team: m.teams[0], opp: m.teams[1] };
+  }
+  function park(m, keep) {
+    for (const p of m.players) {
+      if (keep.includes(p)) continue;
+      p.x = p.px = FIELD.x0 + 30 + p.idx * 12 + p.team.idx * 6; p.y = p.py = FIELD.y1 - 8; p.vx = 0; p.vy = 0;
+    }
+  }
+  const place = (p, x, y) => { p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0; p.state = PS.NORMAL; };
+  const give = (m, p) => { const b = m.ball; b.owner = p; b.x = b.px = p.x + 6 * p.fx; b.y = b.py = p.y + 6 * p.fy; b.z = 0; b.vx = b.vy = b.vz = 0; b.lastTouch = p; };
+  const STAND = Math.min(Math.max(FEEL.standK * (1 - AI.normal.aggression) * AI.normal.pressDist, FEEL.standMin), FEEL.standMax);
+  const RUN = PLAYER.run * AI.normal.speed;
+
+  // -- 1 jockeying: the human walks upfield with it; one CPU defender starts 50 px goal-side
+  {
+    const jock = (feel, seed) => {
+      const { m, pad, team, opp } = scene(seed, feel);
+      const P = team.players[3], Dd = opp.players[3], b = m.ball;
+      team.selected = 3;
+      park(m, [P, Dd]);
+      place(P, CX - 60, CY); P.fx = 1; P.fy = 0; place(Dd, CX - 10, CY);
+      give(m, P);
+      pad.mx = 0.5; pad.my = 0;
+      const o = { jt: 0, d: 0, sprint: 0, fast: 0, behind: 0, commits: 0, run: 0, lostAt: -1, ticks: 0 };
+      for (let i = 0; i < 240; i++) {
+        park(m, [P, Dd]);
+        const on0 = Dd.ai.comOn;
+        stepMatch(m);
+        o.ticks++;
+        if (b.owner !== P) { o.lostAt = i; break; }
+        const d = Math.hypot(Dd.x - b.x, Dd.y - b.y);
+        if (on0 <= 0 && Dd.ai.comOn > 0) o.commits++;
+        if (i >= 30 && on0 <= 0 && Dd.ai.comOn <= 0 && d <= FEEL.jockeyNear) {
+          o.jt++; o.d += d; o.run++;
+          if (Dd.cmd.sprint) o.sprint++;
+          if (o.run > 5 && Math.hypot(Dd.vx, Dd.vy) > RUN + 0.5) o.fast++;
+          if (Dd.x < b.x) o.behind++;
+        } else o.run = 0;
+        if (!feel && i >= 30) { o.jt++; o.d += d; }
+      }
+      pad.mx = 0;
+      o.d /= Math.max(1, o.jt);
+      return o;
+    };
+    const on = jock(true, 9301), off = jock(false, 9301);
+    need(on.jt > 60 && on.sprint === 0 && on.fast === 0 && on.d > PLAYER.stealR + 4 && Math.abs(on.d - STAND) < 9 && on.behind === 0,
+      `jockey (feel on, CPU NORMAL v a human walking upfield): ${on.jt} jockeying ticks, mean ${on.d.toFixed(1)} px from the ball (stand-off ${STAND.toFixed(1)}), goal-side throughout ${on.behind === 0}, sprinting ${on.sprint}, over run pace ${on.fast}; commits ${on.commits}, ball lost at tick ${on.lostAt}`);
+    need(off.d < on.d - 8, `feel off, the same scene: the defender ${off.d.toFixed(1)} px from the ball on average (glued), the ball lost at tick ${off.lostAt}`);
+    // a still carrier: commits (never sooner than commitMinWait) and steals still happen; feel off takes it sooner
+    let comm = 0, stolenOn = 0, tOn = 0, tOff = 0, firstC = 1e9;
+    const seeds = [9311, 9312, 9313, 9314, 9315, 9316];
+    for (const seed of seeds) {
+      for (const feel of [true, false]) {
+        const { m, team, opp } = scene(seed, feel);
+        const P = team.players[3], Dd = opp.players[3], b = m.ball;
+        team.selected = 3;
+        park(m, [P, Dd]); place(P, CX, CY); P.fx = 1; P.fy = 0; place(Dd, CX + 40, CY + 6); give(m, P);
+        let t = -1, near0 = -1;
+        for (let i = 0; i < 900; i++) {
+          park(m, [P, Dd]); P.x = P.px = CX; P.y = P.py = CY; P.vx = P.vy = 0;
+          const on0 = Dd.ai.comOn;
+          stepMatch(m);
+          if (feel && near0 < 0 && Math.hypot(Dd.x - b.x, Dd.y - b.y) <= FEEL.jockeyNear) near0 = i;
+          if (feel && on0 <= 0 && Dd.ai.comOn > 0) { comm++; if (near0 >= 0) firstC = Math.min(firstC, (i - near0) * DT); }
+          if (b.owner !== P) { t = i; break; }
+        }
+        if (feel) { if (t >= 0) stolenOn++; tOn += t < 0 ? 900 : t; } else tOff += t < 0 ? 900 : t;
+      }
+    }
+    need(comm >= seeds.length && stolenOn === seeds.length && firstC >= FEEL.commitMinWait - DT && tOn > tOff * 1.2,
+      `a still carrier, ${seeds.length} seeds: ${comm} commits (the first ${firstC.toFixed(2)} s after he got close, >= ${FEEL.commitMinWait}), the ball won in ${stolenOn}/${seeds.length}, mean ${(tOn / seeds.length * DT).toFixed(2)} s v ${(tOff / seeds.length * DT).toFixed(2)} s with feel off`);
+  }
+
+  // -- 2 a human's pass speed: 60 / 120 / 200 px to a still mate, and a through-ball at 120 px
+  {
+    const passAt = (feel, dist, skill = false) => {
+      const { m, pad, team } = scene(9401, feel);
+      const P = team.players[3], Q = team.players[4], b = m.ball;
+      team.selected = 3;
+      park(m, [P, Q]);
+      place(P, CX - 100, CY); P.fx = 1; P.fy = 0; place(Q, CX - 100 + dist, CY);
+      give(m, P);
+      pad.mx = 1; pad.my = 0; pad.passPressed = true; pad.pass = true; pad.skill = skill; pad.skillPressed = skill;
+      stepMatch(m);
+      pad.passPressed = false; pad.pass = false; pad.skill = false; pad.skillPressed = false; pad.mx = 0;
+      return { sp: Math.hypot(b.vx, b.vy), to: m.passTarget === Q };
+    };
+    const s60 = passAt(true, 60), s120 = passAt(true, 120), s200 = passAt(true, 200), th = passAt(true, 120, true);
+    const o60 = passAt(false, 60), o120 = passAt(false, 120);
+    need(s60.to && s120.to && s200.to && s60.sp >= 165 && s120.sp >= 210 && s120.sp <= 225 && s200.sp <= FEEL.passMax && Math.max(s60.sp, s120.sp, s200.sp) < PLAYER.trapMaxSpeed,
+      `human pass speed (feel on): 60 px ${s60.sp.toFixed(0)}, 120 px ${s120.sp.toFixed(0)}, 200 px (lofted) ${s200.sp.toFixed(0)} px/s (>= 165, 210..225, <= ${FEEL.passMax}, all < trap ${PLAYER.trapMaxSpeed}); feel off ${o60.sp.toFixed(0)} / ${o120.sp.toFixed(0)}`);
+    need(th.to && Math.abs(th.sp - Math.min(s120.sp * KICK.throughSpeedMul, Math.max(KICK.throughMax, s120.sp))) < 12 && th.sp > s120.sp,
+      `through-ball at 120 px scales from the new speed: ${th.sp.toFixed(0)} px/s (x${KICK.throughSpeedMul}, cap ${KICK.throughMax}; the target's lead makes it a little longer)`);
+  }
+
+  // -- 3 the receiver runs onto it: the stick stays where the passer was running (straight
+  //    upfield) while the pass goes up and across; feel off he runs on past its line
+  {
+    const recv = (feel) => {
+      const { m, pad, team } = scene(9501, feel);
+      const P = team.players[3], Q = team.players[4], b = m.ball;
+      team.selected = 3;
+      park(m, [P, Q]);
+      place(P, CX - 60, CY); P.fx = 1; P.fy = 0; place(Q, CX, CY - 60);
+      give(m, P);
+      pad.mx = 1; pad.my = 0; pad.passPressed = true; pad.pass = true;
+      stepMatch(m);
+      pad.passPressed = false; pad.pass = false;
+      const o = { to: m.passTarget === Q, sel: team.selected === 4, recvOn: team.recv === Q, got: -1, rs: 0, hot: false, cleared: false };
+      for (let i = 0; i < 90; i++) {
+        park(m, [P, Q]);
+        const rv = Math.hypot(b.vx - Q.vx, b.vy - Q.vy), kicks = m.ball.shotId;
+        stepMatch(m);
+        if (m.ball.shotId !== kicks) { o.hot = true; break; }       // a ricochet (or anything else) touched it
+        if (b.owner === Q) { o.got = i; o.rs = rv; o.cleared = team.recv === null; break; }
+        if (b.owner !== null) break;
+      }
+      pad.mx = 0;
+      return o;
+    };
+    const on = recv(true), off = recv(false);
+    need(on.to && on.sel && on.recvOn && on.got >= 0 && !on.hot && on.rs < PLAYER.trapMaxSpeed && on.cleared,
+      `receive assist (feel on, the stick held straight upfield): the pass goes to him (${on.to}), he is selected (${on.sel}) with the assist on (${on.recvOn}), meets it in ${on.got} ticks at ${on.rs.toFixed(0)} px/s relative (< ${PLAYER.trapMaxSpeed}), no ricochet, the assist ends on receiving (${on.cleared})`);
+    need(off.to && off.got < 0, `feel off, the same stick: he overruns it (not received in 90 ticks: ${off.got < 0})`);
+    // a SWITCH (PASS without the ball) during the assist cancels it and switches
+    const { m, pad, team } = scene(9502, true);
+    const P = team.players[3], Q = team.players[4], Q2 = team.players[2];
+    team.selected = 3;
+    park(m, [P, Q, Q2]);
+    place(P, CX - 60, CY); P.fx = 1; P.fy = 0; place(Q, CX, CY - 60); place(Q2, CX - 70, CY + 30);
+    give(m, P);
+    pad.mx = 1; pad.passPressed = true; pad.pass = true; stepMatch(m); pad.passPressed = false; pad.pass = false;
+    park(m, [P, Q, Q2]); stepMatch(m);
+    const before = team.recv === Q;
+    park(m, [P, Q, Q2]); pad.passPressed = true; pad.pass = true; stepMatch(m); pad.passPressed = false; pad.pass = false; pad.mx = 0;
+    need(before && team.recv === null && team.selected !== 4, `a SWITCH during the assist cancels it (on before ${before}, after ${team.recv !== null}) and switches (selected ${team.selected})`);
+  }
+
+  // -- 4 aim assist: an opponent in the lane to the mate the stick favours -> the open one
+  {
+    const pick = (feel, both) => {
+      const { m, pad, team, opp } = scene(9601, feel);
+      const P = team.players[3], A = team.players[4], B = team.players[2], o1 = opp.players[3], o2 = opp.players[4];
+      team.selected = 3;
+      const keep = both ? [P, A, B, o1, o2] : [P, A, B, o1];
+      park(m, keep);
+      place(P, CX - 60, CY); P.fx = 1; P.fy = 0; place(A, CX, CY - 10); place(B, CX, CY + 14);
+      place(o1, CX - 30, CY - 5);
+      if (both) place(o2, CX - 30, CY + 7);
+      give(m, P);
+      o1.kickCd = o2.kickCd = 1; o1.stealCd = o2.stealCd = 1;
+      const l = Math.hypot(1, 0.05);
+      pad.mx = 1 / l; pad.my = -0.05 / l; pad.passPressed = true; pad.pass = true;
+      stepMatch(m);
+      pad.passPressed = false; pad.pass = false; pad.mx = pad.my = 0;
+      return m.passTarget === A ? 'A' : m.passTarget === B ? 'B' : String(m.passTarget && m.passTarget.idx);
+    };
+    const on = pick(true, false), off = pick(false, false), both = pick(true, true);
+    need(on === 'B' && off === 'A' && both === 'A',
+      `aim assist: the stick favours A, an opponent in A's lane -> feel on picks the open B (${on}), feel off A (${off}); both lanes blocked -> the stick's A (${both})`);
+  }
+
+  // -- 5 auto-switch: the new cooldown and loose-ball margin; never during our own pass
+  {
+    const C = { x: CX - 60, y: CY };
+    const put = (m, spots, ball) => {
+      for (const p of m.players) {
+        const s = spots[p.gi];
+        const x = s ? C.x + s[0] : p.team.idx ? FIELD.x1 - 30 : FIELD.x0 + 40 + p.idx * 12;
+        const y = s ? C.y + s[1] : p.team.idx ? FIELD.y0 + 20 + p.idx * 40 : FIELD.y1 - 20;
+        p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0;
+      }
+      const b = m.ball;
+      if (ball) { b.owner = null; b.x = b.px = C.x + ball[0]; b.y = b.py = C.y + ball[1]; b.z = 0; b.vx = 0; b.vy = 0; b.vz = 0; }
+    };
+    const Dn = Math.round(FEEL.swCooldown / DT);
+    const { m, pad, team } = scene(9701, true, { autoSwitch: [true, false] });
+    const sp = { 3: [0, 10], 4: [0, -50], 1: [-100, 40], 2: [-100, -40] };
+    put(m, sp, [0, 0]);
+    for (let i = 0; i < Dn + 2; i++) { stepMatch(m); put(m, sp, [0, 0]); }
+    pad.passPressed = true; pad.pass = true; stepMatch(m); pad.passPressed = false; pad.pass = false;
+    const manual = team.selected === 4;
+    let back = -1;
+    for (let i = 1; i <= 90 && back < 0; i++) { put(m, sp, [0, 0]); stepMatch(m); if (team.selected === 3) back = i; }
+    need(manual && back >= Dn && back <= Dn + 16, `auto-switch cooldown (feel on): a manual switch 3 -> 4, the automatic one back waits ${back} ticks (>= ${Dn}, ${FEEL.swCooldown} s)`);
+    // loose ball, a mate 25 px nearer (35 v 60): feel off switches, feel on (margin ${FEEL.swLoosePx}) does not
+    const loose = (feel) => {
+      const s = scene(9702, feel, { autoSwitch: [true, false] });
+      const spL = { 3: [0, 60], 4: [0, -35], 1: [-100, 40], 2: [-100, -40] };
+      put(s.m, spL, [0, 0]);
+      for (let i = 0; i < 40; i++) { stepMatch(s.m); put(s.m, spL, [0, 0]); }
+      return s.team.selected;
+    };
+    const lOn = loose(true), lOff = loose(false);
+    need(lOn === 3 && lOff === 4, `loose ball, a mate 35 v 60 px: feel off switches (${lOff}), feel on keeps the player (${lOn})`);
+    // whole matches, a scripted pad that passes: no automatic switch while our own pass is in flight
+    let auto = 0, mid = 0, steals = 0, hp = 0;
+    for (const seed of [9711, 9712, 9713]) {
+      const pad2 = makeInputSlot();
+      const mm = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: pad2, autoSwitch: [true, false], feel: true });
+      const tm = mm.teams[0];
+      let s = seed, hold = 0, inFlight = false, hc = false;
+      play(mm, {
+        skip: true,
+        each(mm) {
+          pad2.passPressed = false; pad2.sprintPressed = false;
+          if (hold-- <= 0) {
+            s = (Math.imul(s, 1103515245) + 12345) >>> 0;
+            hold = 6 + (s >>> 27);
+            const a = ((s >>> 8) & 1023) / 1024 * Math.PI * 2;
+            pad2.mx = Math.cos(a); pad2.my = Math.sin(a);
+            const pass = ((s >>> 18) & 7) < 2;
+            pad2.passPressed = pass && !pad2.pass; pad2.pass = pass;
+          }
+          const b = mm.ball;
+          inFlight = b.owner === null && ((mm.passTarget !== null && mm.passTarget.team === tm) || tm.recv !== null);
+          hc = b.owner !== null && b.owner === tm.players[tm.selected];
+          if (hc && pad2.passPressed) hp++;
+        },
+        after(mm) {
+          let sw = false, st = false;
+          for (let k = 0; k < mm.ev.n; k++) { if (mm.ev.type[k] === EV.SWITCH && mm.ev.a[k] === 0) sw = true; if (mm.ev.type[k] === EV.STEAL) st = true; }
+          if (hc && st) steals++;
+          if (!sw || pad2.passPressed) return;
+          auto++;
+          if (inFlight) mid++;
+        },
+      });
+    }
+    need(auto > 20 && mid === 0 && steals > 0,
+      `3 matches, feel + auto-switch, a pad that passes (${hp} human passes): ${auto} automatic switches, ${mid} while our own pass was in flight; steals against the human carrier ${steals}`);
+  }
+
+  // -- 6 off = unchanged; CPU v CPU never reads it
+  {
+    const h = (o) => play(createMatch(o), { skip: true });
+    const pad = () => makeInputSlot();
+    const a = h({ mode: 'demo', seed: 9801 }), b = h({ mode: 'demo', seed: 9801, feel: true });
+    const c = h({ mode: '1p', difficulty: 'hard', seed: 9802, ctrl0: pad() }), d = h({ mode: '1p', difficulty: 'hard', seed: 9802, ctrl0: pad(), feel: false });
+    const e = h({ mode: '1p', difficulty: 'hard', seed: 9802, ctrl0: pad(), feel: true });
+    const f = h({ mode: 'career', seed: 9803, profiles: [AI.normal, AI.hard], players: players() });
+    const g = h({ mode: 'career', seed: 9803, profiles: [AI.normal, AI.hard], players: players(), feel: true });
+    need(a === b && f === g && c === d && c !== e,
+      `CPU v CPU with feel on = off (demo ${a === b}, career with no human ${f === g}); feel: false = no option (${c === d}); a 1P match with feel on differs (${c !== e})`);
+  }
+  report('p', ok && nanSeen === 0, `feel: ${R.join('; ')}`);
+}
+
+// ---- (q) co-op: two humans v the CPU (opt-in createMatch option `ctrl0b`) -----------------------
+// docs/specs/phase3-2-coop.md. Scripted scenes through two human input slots on team 0 (P1
+// ctrl0 on team.selected, P2 ctrl0b on team.selected2; the pattern of (l) / (n) / (p)), a
+// scripted shoot-out, whole matches with two scripted pads, and the option left out.
+{
+  const R = [];
+  let ok = true;
+  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
+  const CX = FIELD.cx, CY = FIELD.cy;
+  function scene(seed, extra = {}) {
+    const a = makeInputSlot(), b = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: a, ctrl0b: b, feel: true, ...extra });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    stepMatch(m);
+    return { m, a, b, team: m.teams[0], opp: m.teams[1] };
+  }
+  function park(m, keep) {
+    for (const p of m.players) {
+      if (keep.includes(p)) continue;
+      p.x = p.px = FIELD.x0 + 30 + p.idx * 12 + p.team.idx * 6; p.y = p.py = FIELD.y1 - 8; p.vx = 0; p.vy = 0;
+    }
+  }
+  const place = (p, x, y) => { p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0; p.state = PS.NORMAL; };
+  const give = (m, p) => { const b = m.ball; b.owner = p; b.x = b.px = p.x + 6 * p.fx; b.y = b.py = p.y + 6 * p.fy; b.z = 0; b.vx = b.vy = b.vz = 0; b.lastTouch = p; };
+  const press = (s, k) => { s[k] = true; s[k + 'Pressed'] = true; };
+  const lift = (s) => { s.pass = s.passPressed = s.shoot = s.shootPressed = s.skill = s.skillPressed = s.sprint = s.sprintPressed = false; };
+
+  // -- 1 the option: defaults, refusals, ctrl0b null = left out
+  {
+    const { m, b, team } = scene(9901);
+    const errs = [];
+    const thr = (o) => { try { createMatch(o); return false; } catch (e) { return true; } };
+    const s0 = makeInputSlot();
+    if (!thr({ mode: '1p', seed: 1, ctrl0b: s0 })) errs.push('no ctrl0');
+    if (!thr({ mode: '1p', seed: 1, ctrl0: s0, ctrl0b: s0 })) errs.push('same slot');
+    if (!thr({ mode: 'demo', seed: 1, ctrl0b: s0 })) errs.push('demo');
+    if (!thr({ mode: 'career', seed: 1, profiles: [AI.normal, AI.hard], ctrl0: s0, ctrl0b: makeInputSlot(), lock: [3, -1] })) errs.push('lock');
+    const h = (o) => play(createMatch(o), { skip: true });
+    const pad = () => makeInputSlot();
+    const same = h({ mode: '1p', difficulty: 'hard', seed: 9902, ctrl0: pad(), feel: true }) === h({ mode: '1p', difficulty: 'hard', seed: 9902, ctrl0: pad(), ctrl0b: null, feel: true });
+    need(team.ctrl2 === b && team.h2.ctrl === b && team.selected === 3 && team.selected2 === 4 && m.teams[1].ctrl2 === null && errs.length === 0 && same,
+      `option: ctrl2 is P2's slot, kick-off selections 3 / 4, refused without ctrl0, with the same slot, in demo and with lock (${errs.length ? errs.join(', ') : 'all'}); ctrl0b null = left out (${same})`);
+  }
+
+  // -- 2 passes: P1 to a free mate (his selection moves, his receive assist) and P1 to P2's
+  //    player (both keep theirs; the assist is P2's and runs him onto it, P2's stick held away)
+  {
+    const pass = (toP2) => {
+      const { m, a, b, team } = scene(9911);
+      const P = team.players[3], Q = team.players[toP2 ? 4 : 2], O = team.players[toP2 ? 2 : 4], ball = m.ball;
+      team.selected = 3; team.selected2 = toP2 ? 4 : 1;
+      if (!toP2) team.selected2 = 4;
+      park(m, [P, Q, O]);
+      place(P, CX - 60, CY); P.fx = 1; P.fy = 0; place(Q, CX, CY - 40); place(O, CX - 100, CY + 60);
+      give(m, P);
+      a.mx = 1; a.my = -0.6; press(a, 'pass');
+      b.mx = toP2 ? -1 : 0; b.my = toP2 ? 1 : 0;      // P2's stick away from the ball
+      stepMatch(m); lift(a); a.mx = a.my = 0;
+      const o = { to: m.passTarget === Q, s1: team.selected, s2: team.selected2, r1: team.recv === Q, r2: team.h2.recv === Q, got: -1, after: '' };
+      for (let i = 0; i < 90; i++) {
+        park(m, [P, Q, O]);
+        stepMatch(m);
+        if (ball.owner === Q) { o.got = i; break; }
+        if (ball.owner !== null) break;
+      }
+      o.after = `${team.selected}/${team.selected2}`;
+      b.mx = b.my = 0;
+      return o;
+    };
+    const f = pass(false), t = pass(true);
+    need(f.to && f.s1 === 2 && f.s2 === 4 && f.r1 && !f.r2 && f.got >= 0 && f.after === '2/4',
+      `P1 passes to a free mate: P1's selection moves to him (${f.s1}), P2 keeps his (${f.s2}), the receive assist is P1's (${f.r1}), received in ${f.got} ticks, then ${f.after}`);
+    need(t.to && t.s1 === 3 && t.s2 === 4 && !t.r1 && t.r2 && t.got >= 0 && t.after === '3/4',
+      `P1 passes to P2's player: both keep their selections (${t.s1}/${t.s2}), the receive assist is P2's (${t.r2}) and brings him onto it with P2's stick held away (received in ${t.got} ticks), then ${t.after}`);
+  }
+
+  // -- 3 a loose ball won by an AI mate goes to the human whose player is further from it
+  {
+    const won = (p2far) => {
+      const { m, team } = scene(9921);
+      const A = team.players[3], B = team.players[4], M2 = team.players[2], ball = m.ball;
+      team.selected = 3; team.selected2 = 4;
+      park(m, [A, B, M2]);
+      place(M2, CX, CY); place(A, CX - (p2far ? 30 : 110), CY + 20); place(B, CX - (p2far ? 110 : 30), CY - 20);
+      ball.owner = null; ball.x = ball.px = CX + 3; ball.y = ball.py = CY; ball.z = 0; ball.vx = ball.vy = ball.vz = 0; ball.lastTouch = null;
+      m.passTarget = null;
+      stepMatch(m);
+      return { got: ball.owner === M2, s: `${team.selected}/${team.selected2}` };
+    };
+    const x = won(true), y = won(false);
+    need(x.got && x.s === '3/2' && y.got && y.s === '2/4',
+      `a loose ball won by AI mate 2: P2 further -> P2 takes him (${x.s}); P1 further -> P1 takes him (${y.s})`);
+  }
+
+  // -- 4 auto-switch per human: P2's own loose-ball switch never picks P1's player (nearest the
+  //    ball) and starts only P2's cooldown; a manual switch by P1 skips P2's player
+  {
+    const { m, a, team } = scene(9931, { autoSwitch: [true, false] });
+    const C0 = { x: CX - 40, y: CY };
+    const spots = { 3: [0, 15], 2: [0, -40], 4: [0, -110], 1: [-100, 40] };
+    const put = () => {
+      for (const p of m.players) {
+        const s = p.team.idx === 0 ? spots[p.idx] : null;
+        const x = s ? C0.x + s[0] : p.team.idx ? FIELD.x1 - 30 : FIELD.x0 + 20;
+        const y = s ? C0.y + s[1] : p.team.idx ? FIELD.y0 + 20 + p.idx * 40 : CY;
+        p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0;
+      }
+      const ball = m.ball;
+      ball.owner = null; ball.x = ball.px = C0.x; ball.y = ball.py = C0.y; ball.z = 0; ball.vx = ball.vy = ball.vz = 0;
+    };
+    team.selected = 3; team.selected2 = 4; m.passTarget = null;
+    put();
+    let at = -1, cd1 = -1, cd2 = -1;
+    for (let i = 0; i < 40; i++) {
+      stepMatch(m); put();
+      if (at < 0 && team.selected2 !== 4) { at = i; cd1 = team.swf[0]; cd2 = team.h2.swf[0]; }
+    }
+    const s2 = team.selected2;
+    // P1's manual switch: nearest the ball is his own 3, then P2's 2 (skipped), then 1 / 4
+    press(a, 'pass'); stepMatch(m); lift(a); put();
+    const s1 = team.selected;
+    need(s2 === 2 && at >= 0 && team.selected2 === 2 && cd2 > 0 && cd1 === 0 && s1 !== 2 && s1 !== 3 && s1 > 0 && team.swf[0] > 0,
+      `auto-switch per human: P2 (110 px from a loose ball) -> mate 2 (40 px) after ${at} ticks, not P1's 3 (15 px); P2's cooldown ${cd2.toFixed(2)} s, P1's ${cd1}; P1's manual switch skips P2's player: 3 -> ${s1}`);
+  }
+
+  // -- 5 skill moves: P2's one-two skips P1's player (the nearest) for the next mate, keeps P2 on
+  //    the passer and comes back to him; with P1's player the only mate in range nothing happens;
+  //    P2's chip
+  {
+    const gg = (only) => {
+      const { m, b, team } = scene(9941);
+      const P = team.players[4], H1 = team.players[3], M2 = team.players[2], ball = m.ball;
+      team.selected = 3; team.selected2 = 4;
+      const keep = only ? [P, H1] : [P, H1, M2];
+      park(m, keep);
+      place(P, CX - 60, CY); P.fx = 1; P.fy = 0; place(H1, CX - 40, CY - 8);
+      if (!only) place(M2, CX - 60, CY + 45);
+      give(m, P);
+      b.mx = 1; b.my = 0; b.skillPressed = true;           // SKILL tapped (pressed and released in one tick)
+      const kicks = ball.shotId;
+      stepMatch(m); b.skillPressed = false;
+      const o = { kicked: ball.shotId !== kicks, to: m.passTarget === M2, on: team.h2.giveGo.on && team.h2.giveGo.from === P && team.h2.giveGo.to === M2,
+        p1on: team.giveGo.on, s: `${team.selected}/${team.selected2}`, back: -1, end: '' };
+      for (let i = 0; i < 150 && o.kicked && !only; i++) {
+        park(m, keep);
+        stepMatch(m);
+        if (ball.owner === P) { o.back = i; break; }
+      }
+      o.end = `${team.selected}/${team.selected2} on ${team.h2.giveGo.on}`;
+      b.mx = 0;
+      return o;
+    };
+    const g = gg(false), n = gg(true);
+    need(g.kicked && g.to && g.on && !g.p1on && g.s === '3/4' && g.back >= 0 && g.end === '3/4 on false',
+      `P2's one-two: to mate 2 (P1's nearer 3 skipped: ${g.to}), P2's record on (${g.on}), P1's untouched, selections ${g.s}, returned to P2's player in ${g.back} ticks, then ${g.end}`);
+    need(!n.kicked && !n.on, `P2's one-two with only P1's player in range: nothing happens (kicked ${n.kicked})`);
+    // P2's chip: SKILL + SHOOT from 90 px
+    const { m, b, team } = scene(9942);
+    const P = team.players[4], ball = m.ball;
+    team.selected = 3; team.selected2 = 4;
+    let peak = 0;
+    for (let i = 0; i <= 18; i++) {
+      park(m, [P]);
+      if (i === 0) { place(P, FIELD.x1 - 90, CY); P.fx = 1; P.fy = 0; give(m, P); }
+      b.mx = 1; b.my = 0; b.shoot = i < 18; b.shootPressed = i === 0; b.skill = i < 18; b.skillPressed = i === 0;
+      stepMatch(m);
+    }
+    lift(b);
+    const chip = ball.chip;
+    for (let i = 0; i < 40; i++) { stepMatch(m); if (ball.z > peak) peak = ball.z; }
+    need(chip && peak > KEEPER.reachZ, `P2's chip (SKILL + SHOOT on P2's keys): a chip (${chip}), peak ${peak.toFixed(1)} px`);
+  }
+
+  // -- 6 the CPU jockeys P2's carrier (feel): the chaser goes through jockey (no sprint inside
+  //    jockeyNear); with no second human the same player (AI-run) is pressed as before
+  {
+    const run = (coop) => {
+      const a = makeInputSlot(), b = makeInputSlot();
+      const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 9951, ctrl0: a, ctrl0b: coop ? b : null, feel: true });
+      let g = 0;
+      while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+      stepMatch(m);
+      const team = m.teams[0], opp = m.teams[1], P = team.players[4], Dd = opp.players[3], ball = m.ball;
+      team.selected = 3; if (coop) team.selected2 = 4;
+      park(m, [P, Dd]);
+      place(P, CX - 60, CY); P.fx = 1; P.fy = 0; place(Dd, CX - 10, CY);
+      give(m, P);
+      b.mx = 0.5; b.my = 0;
+      let jk = 0, near = 0, sprint = 0;
+      for (let i = 0; i < 120; i++) {
+        park(m, [P, Dd]);
+        if (!coop) { P.cmd.mx = 0.5; }
+        stepMatch(m);
+        if (ball.owner !== P) break;
+        if (Dd.ai.jkTick === m.tick) jk++;
+        if (i >= 30 && Dd.ai.comOn <= 0 && Math.hypot(Dd.x - ball.x, Dd.y - ball.y) <= FEEL.jockeyNear) { near++; if (Dd.cmd.sprint) sprint++; }
+      }
+      return { jk, near, sprint };
+    };
+    const c = run(true), s = run(false);
+    need(c.jk > 60 && c.near > 20 && c.sprint === 0 && s.jk === 0,
+      `CPU v P2's carrier: jockeying ${c.jk} ticks (${c.near} inside jockeyNear, sprinting ${c.sprint}); the same player AI-run (no second human): ${s.jk}`);
+  }
+
+  // -- 7 a co-op shoot-out: team 0's kicks P1, P2, P1..; its keeper P1 for the CPU's odd kicks, P2
+  //    for its even ones; only that human's slot plays it (P2's slot holds SHOOT on every kick:
+  //    his kicks are struck at once, P1's wait for PEN.aimMax); the selection follows the duty
+  {
+    const a = makeInputSlot(), b = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 9961, ctrl0: a, ctrl0b: b, feel: true, pens: true });
+    stepMatch(m);
+    startPens(m);
+    const pk = m.pk, team = m.teams[0];
+    const t0 = [], k0 = [];
+    let bad = 0, slotBad = 0, guard = 0;
+    while (m.state === ST.PENS && guard++ < 60 * 400) {
+      const ph = pk.phase, at = pk.t;
+      b.shoot = ph === PK.AIM && pk.t < 0.3; b.shootPressed = false;
+      stepMatch(m);
+      if (team.selected === team.selected2) bad++;
+      if (ph === PK.AIM && pk.phase === PK.FLIGHT) {
+        if (pk.kt === 0) t0.push([pk.whoT, at]);
+        else k0.push(pk.whoK);
+        if (pk.kt === 0 && (pk.slotT !== (pk.whoT ? b : a) || (pk.whoT ? team.selected2 : team.selected) !== pk.taker.idx)) slotBad++;
+        if (pk.kt === 1 && (pk.slotK !== (pk.whoK ? b : a) || (pk.whoK ? team.selected2 : team.selected) !== 0)) slotBad++;
+      }
+    }
+    const tw = t0.map(x => x[0]), kw = k0;
+    const alt = (w) => w.every((v, i) => v === (i & 1));
+    // P2's kicks: struck as he lets go (0.3 s after the whistle); P1's: never pressed, so at PEN.aimMax
+    const timing = t0.every(([w, t]) => (w ? t < 0.5 : t >= PEN.aimMax - DT));
+    need(tw.length >= 3 && kw.length >= 3 && alt(tw) && alt(kw) && slotBad === 0 && bad === 0 && m.pensDone && timing,
+      `co-op shoot-out: team 0's takers ${tw.join('')} (0 P1, 1 P2), its keeper on the CPU's kicks ${kw.join('')}, slot and selection on duty every kick (${slotBad} wrong), P1 = P2 never (${bad}); struck after ${t0.map(x => x[1].toFixed(1)).join(' / ')} s (P2's slot holds SHOOT 0.3 s, P1's never: ${timing}); finished ${m.pensDone}`);
+  }
+
+  // -- 8 whole matches: two scripted pads (auto-switch, shoot-outs on): the humans never share a
+  //    player or hold the keeper in open play; deterministic
+  {
+    let ticks = 0, bad = 0, keep = 0, sw = 0, hp = [0, 0], goals = 0;
+    const hashes = [];
+    for (const seed of [9971, 9972, 9973, 9971]) {
+      const a = makeInputSlot(), b = makeInputSlot();
+      const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: a, ctrl0b: b, feel: true, autoSwitch: [true, false], pens: true });
+      const tm = m.teams[0];
+      const pads = [{ s: seed, hold: 0, slot: a }, { s: seed * 7 + 1, hold: 0, slot: b }];
+      hashes.push(play(m, {
+        skip: true,
+        each(mm) {
+          for (const pd of pads) {
+            const s = pd.slot;
+            s.passPressed = false; s.shootPressed = false; s.sprintPressed = false; s.skillPressed = false;
+            if (pd.hold-- > 0) continue;
+            pd.s = (Math.imul(pd.s, 1103515245) + 12345) >>> 0;
+            pd.hold = 6 + (pd.s >>> 27);
+            const ang = ((pd.s >>> 8) & 1023) / 1024 * Math.PI * 2;
+            s.mx = Math.cos(ang); s.my = Math.sin(ang);
+            const pass = ((pd.s >>> 18) & 7) < 2, shoot = ((pd.s >>> 21) & 7) < 1, skill = ((pd.s >>> 24) & 15) < 1;
+            s.passPressed = pass && !s.pass; s.pass = pass;
+            s.shootPressed = shoot && !s.shoot; s.shoot = shoot;
+            s.skillPressed = skill && !s.skill; s.skill = skill;
+          }
+          const o = mm.ball.owner;
+          if (o !== null && o === tm.players[tm.selected] && a.passPressed) hp[0]++;
+          if (o !== null && o === tm.players[tm.selected2] && b.passPressed) hp[1]++;
+        },
+        after(mm) {
+          ticks++;
+          if (tm.selected === tm.selected2) bad++;
+          if (mm.state !== ST.PENS && !mm.pensDone && (tm.selected === 0 || tm.selected2 === 0)) keep++;
+          for (let k = 0; k < mm.ev.n; k++) if (mm.ev.type[k] === EV.SWITCH && mm.ev.a[k] === 0) sw++;
+        },
+      }));
+    }
+    need(bad === 0 && keep === 0 && hashes[0] === hashes[3] && sw > 50 && hp[0] > 20 && hp[1] > 20,
+      `3 whole co-op matches (+1 repeat), two scripted pads, auto-switch and shoot-outs on: ${ticks} ticks, the same player ${bad} times, the keeper in open play ${keep}; ${sw} switches; passes on the ball P1 ${hp[0]} / P2 ${hp[1]}; the repeat identical (${hashes[0] === hashes[3]})`);
+  }
+  report('q', ok && nanSeen === 0, `co-op: ${R.join('; ')}`);
+}
+
+// ---- (r) training drills: the opt-in `drill` (m.drill) and p.off ------------------------------
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { if (!c) ok = false; R.push(msg); };
+  // no drill: everything identical (m.drill null, nobody off; a whole match hashes the same with
+  // `drill` left out, undefined or null)
+  {
+    const hs = [];
+    for (const extra of [{}, { drill: undefined }, { drill: null }]) {
+      const m = createMatch({ mode: 'demo', difficulty: 'normal', seed: 4711, ...extra });
+      let h = 2166136261, g = 0;
+      while (!matchOver(m) && g++ < 60 * 400) { stepMatch(m); if (m.tick % 30 === 0) h = hashState(h, m); }
+      hs.push(h);
+      if (m.drill !== null || m.players.some((p) => p.off !== false)) hs.push(-1);
+    }
+    need(hs.length === 3 && hs[0] === hs[1] && hs[1] === hs[2], `no drill: m.drill null, p.off false, a whole match identical with drill left out / undefined / null (${hs.length === 3 && hs[0] === hs[2]})`);
+    let threw = 0;
+    for (const d of [{}, { kind: '' }, { kind: 3 }]) { try { createMatch({ mode: 'demo', difficulty: 'normal', seed: 1, drill: d }); } catch (e) { threw++; } }
+    need(threw === 3, `a drill without a kind is refused (${threw}/3)`);
+  }
+  // p.off: 6 players off, two a side on (team 0: 2 and 3, team 1: the keeper and 3), the CPU
+  // against the CPU for 80 s of drill time with the ball dropped in again after each stoppage.
+  {
+    const m = createMatch({ mode: 'demo', difficulty: 'normal', seed: 9090, drill: { kind: 'test' } });
+    const on = new Set([m.teams[0].players[2], m.teams[0].players[3], m.teams[1].players[0], m.teams[1].players[3]]);
+    for (const p of m.players) if (!on.has(p)) setOff(p, true);
+    resetBall(m.ball, FIELD.cx, FIELD.cy);
+    drillLive(m);
+    const where = m.players.map((p) => [p.x, p.y]);
+    const time0 = m.time, half0 = m.half;
+    let moved = 0, owned = 0, touched = 0, cmd = 0, chased = 0, plays = 0, goals = 0, dead = 0, halfOrFull = 0, nan = 0, restarts = 0, sel = 0;
+    for (let t = 0; t < 60 * 80; t++) {
+      stepMatch(m);
+      if (!finite(m)) nan++;
+      for (let i = 0; i < 10; i++) {
+        const p = m.players[i];
+        if (!p.off) continue;
+        if (p.x !== where[i][0] || p.y !== where[i][1]) moved++;
+        const c = p.cmd;
+        if (c.mx !== 0 || c.my !== 0 || c.sprint || c.shoot || c.passPressed || c.tacklePressed || c.passTo !== null) cmd++;
+        if (p.team.chaser === p || p.team.cover === p) chased++;
+      }
+      const b = m.ball;
+      if (b.owner !== null && b.owner.off) owned++;
+      if (b.lastTouch !== null && b.lastTouch.off) touched++;
+      if (m.players[m.teams[0].selected].off || m.players[5 + m.teams[1].selected].off) sel++;
+      if (m.state === ST.PLAY) plays++;
+      if (m.state === ST.HALFTIME || m.state === ST.FULLTIME || m.state === ST.KICKOFF) halfOrFull++;
+      // (past MATCH.goalDelay / deadDelay: without a drill the match would have restarted itself)
+      if (m.state === ST.GOAL) { if (m.stateT > 4) { goals++; drillLive(m); resetBall(b, FIELD.cx, FIELD.cy); restarts++; } }
+      else if (m.state === ST.DEAD) { if (m.stateT > 2) { dead++; resetBall(b, FIELD.cx, FIELD.cy); drillLive(m); restarts++; } }
+    }
+    need(moved === 0 && owned === 0 && touched === 0 && cmd === 0 && chased === 0 && sel === 0 && nan === 0 && plays > 60 * 30,
+      `p.off: 6 off players over 80 s (${plays} ticks in play): moved ${moved}, owned the ball ${owned}, last touch ${touched}, given a command ${cmd}, chaser / cover ${chased}, selected ${sel}; NaN ${nan}`);
+    need(m.time === time0 && m.half === half0 && halfOrFull === 0 && goals + dead > 0,
+      `drill clock: 80 s and the match clock never moved (${m.time === time0}), no kick-off / half time / full time (${halfOrFull}); a goal (${goals}) or a dead ball (${dead}) waits for the drill (held > 4 s / > 2 s until it drops the ball in again)`);
+  }
+  // hold: a held side's players other than the carrier and a pass's receiver get no command
+  // (a held side stands still: the tutorial's passive keeper, the passing drills' mates)
+  {
+    const m = createMatch({ mode: 'demo', difficulty: 'normal', seed: 77, drill: { kind: 'test', hold: [false, true] } });
+    drillLive(m);
+    let moves = 0, ticks = 0;
+    for (let t = 0; t < 60 * 20; t++) {
+      const o = m.ball.owner, pt = m.passTarget;      // (the carrier when the AI thought; he may pass or lose it in the tick)
+      stepMatch(m);
+      for (const p of m.teams[1].players) if (p !== o && p !== pt && p !== m.passTarget && (p.cmd.mx !== 0 || p.cmd.my !== 0 || p.cmd.tacklePressed)) moves++;
+      ticks++;
+      if (m.state === ST.GOAL || m.state === ST.DEAD) { if (m.stateT > 1) { resetBall(m.ball, FIELD.cx, FIELD.cy); drillLive(m); } }
+    }
+    need(moves === 0 && m.drill.hold[1] === true && m.drill.hold[0] === false, `hold [false, true]: team 1 off the ball given ${moves} commands in ${ticks} ticks`);
+  }
+  // penalty practice: drill.kicks = 10 -> ten kicks each whatever the score, then full time
+  {
+    const m = createMatch({ mode: 'demo', difficulty: 'normal', seed: 31, pens: true, drill: { kind: 'pens', kicks: 10 } });
+    startPens(m);
+    let g = 0, pens = 0;
+    while (m.state !== ST.FULLTIME && g++ < 60 * 600) { stepMatch(m); for (let i = 0; i < m.ev.n; i++) if (m.ev.type[i] === EV.PEN) pens++; }
+    need(m.state === ST.FULLTIME && m.pk.taken[0] === 10 && m.pk.taken[1] === 10 && pens === 20 && m.pensDone,
+      `penalty practice (kicks 10): ${m.pk.taken[0]} + ${m.pk.taken[1]} kicks, ${pens} PEN events, ${m.pensScore[0]}-${m.pensScore[1]}, then full time (${m.state === ST.FULLTIME})`);
+  }
+  report('r', ok, `drills: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
