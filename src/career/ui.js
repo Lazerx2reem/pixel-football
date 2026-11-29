@@ -4,10 +4,13 @@
 //     open()            enter the career root (loads the save; call when CAREER is chosen)
 //     update()          once per frame on SCREEN.CAREER -> null | 'title' | { match: spec }
 //     draw(r, clock)    once per frame on SCREEN.CAREER, after scene.draw(match, 1)
-//     matchDone(m)      the played match reached full time: playRound + save (once; main.js
-//                       calls it on the first full-time frame, before the result panel)
+//     matchDone(m)      the played match is over (matchOver: full time with no shoot-out to
+//                       come, or the shoot-out played): playRound + save (once; main.js calls
+//                       it on the first such frame, before the result panel). A played
+//                       shoot-out (m.pensDone) goes in as opts.pens.
 //     abandoned(m)      SIM TO FULL TIME, or the page closing mid-match: playRound with the
-//                       rest simulated from the current minute + save (once)
+//                       rest simulated from the current minute + save (once). In or before a
+//                       shoot-out (90 minutes played): the shoot-out is simulated instead.
 //     afterMatch()      the result panel's OK: re-arm the report's OK guard (navigation only)
 //     state             the career state (or null)
 //     screen            a stable string per screen ('root', 'hub', 'report', ...)
@@ -33,6 +36,7 @@ import * as F from './flow.js';
 import { load, store } from './save.js';
 import { drawScreen, TABS, transferCheck, tiredCount } from './screens.js';
 import { ST } from '../sim/defs.js';
+import { skipPens } from '../sim/pens.js';
 
 const GUARD = 0.5;              // seconds OK is ignored after entering report / hub / pre-match
 const MSG_TIME = 2.5;
@@ -49,7 +53,8 @@ export function createCareerUi(opts) {
   const u = {
     offerStr: null,
     screen: 'root', state: null, saved: null,
-    sel: { root: 0, hub: 0, squad: 0, pro: 0, offers: 0 },
+    sel: { root: 0, hub: 0, squad: 0, pro: 0, offers: 0, ren: 0, acad: 0 },
+    renCol: 0, renDone: [], promoted: -1,       // season review: RENEW / RELEASE column, decisions shown
     rootItems: [], hubItems: [], squadRows: [],
     wiz: null, page: 0, reviewPages: [],
     mark: -1, cardPid: -1, cardBack: 'hub', squadBack: 'hub',
@@ -288,7 +293,7 @@ export function createCareerUi(opts) {
     else items.push({ id: 'advance', t: 'ADVANCE' });
     items.push(s.mode === 'manager' ? { id: 'squad', t: 'SQUAD' } : { id: 'pro', t: 'MY PRO' });
     items.push({ id: 'table', t: 'TABLE' }, { id: 'fixtures', t: 'FIXTURES' }, { id: 'cup', t: 'CUP' }, { id: 'stats', t: 'STATS' });
-    if (s.mode === 'manager') items.push({ id: 'transfers', t: 'TRANSFERS' });
+    if (s.mode === 'manager') items.push({ id: 'transfers', t: 'TRANSFERS' }, { id: 'academy', t: 'ACADEMY' });
     items.push({ id: 'save', t: 'SAVE AND EXIT' });
     // keep the cursor on the same entry when the list changes shape
     const prev = u.hubItems[u.sel.hub];
@@ -339,6 +344,7 @@ export function createCareerUi(opts) {
       case 'cup': go('cup'); break;
       case 'stats': go('stats'); break;
       case 'transfers': u.tab = 0; u.tSel = -1; buildTransfers(); go('transfers'); break;
+      case 'academy': go('academy'); break;
       case 'save': save(); return 'title';
       default: break;
     }
@@ -399,11 +405,15 @@ export function createCareerUi(opts) {
     if (rep) toReport(); else enterState();
     return true;
   }
-  function matchDone(m) { return commit(m, null); }
+  function matchDone(m) {
+    if (m && m.pensDone) return commit(m, { pens: [m.pensScore[0], m.pensScore[1]] });
+    return commit(m, null);
+  }
   // SIM TO FULL TIME, or the page closing mid-match: the rest is simulated from the minute
   // the match had reached (playRound runs abandon() on an unfinished match).
   function abandoned(m) {
-    if (!m || m.state === ST.FULLTIME) return commit(m, null);
+    if (m && (m.state === ST.FULLTIME || m.state === ST.PENS)) { skipPens(m); return commit(m, null); }
+    if (!m) return commit(m, null);
     const hs = m.halfSeconds > 0 ? m.halfSeconds : 1;
     let min = Math.floor((hs - m.time) / hs * 45) + (m.half === 2 ? 45 : 0);
     if (!(min >= 0)) min = 0;
@@ -464,11 +474,19 @@ export function createCareerUi(opts) {
   function swapSlots(club, a, b) {
     return [{ pid: a, slot: club.lineup.indexOf(b) }, { pid: b, slot: club.lineup.indexOf(a) }];
   }
+  // 'J. SMITH IS INJURED' for a player who cannot come in; other refusals as they are.
+  function refusedSwap(why, a, b) {
+    const s = u.state, club = s.clubs[s.userClub];
+    const pid = club.lineup.indexOf(a) < 0 ? a : b;
+    if (why === 'INJURED' || why === 'SUSPENDED') bad(F.dispName(s.players[pid]) + ' IS ' + why);
+    else bad(why);
+    buildSquad();
+  }
   function doSwap(a, b) {
     const s = u.state, P = s.players, club = s.clubs[s.userClub];
     const after = swapSlots(club, a, b);
     const r = F.swapLineup(s, a, b);
-    if (!r.ok) { bad(r.why); buildSquad(); return; }
+    if (!r.ok) { refusedSwap(r.why, a, b); return; }
     save();
     const off = after.filter(x => x.slot >= 0 && SLOT_POS[x.slot] !== P[x.pid].pos);
     if (off.length) {
@@ -499,6 +517,9 @@ export function createCareerUi(opts) {
         else {
           const a = u.mark, b = rw.pid, P = s.players;
           u.mark = -1;
+          // an injured or suspended player cannot come into the five: say so at once
+          const chk = F.checkSwap(s, a, b);
+          if (!chk.ok) { refusedSwap(chk.why, a, b); return null; }
           // A keeper outfield or an outfielder in goal is asked first (NO selected).
           // (an outfielder in goal is the question when both apply)
           let q = null;
@@ -639,11 +660,29 @@ export function createCareerUi(opts) {
     return null;
   }
 
+  // ---- academy (hub) ------------------------------------------------------------------------
+  function updAcademy(k) {
+    const s = u.state;
+    if (k.back) { blip(false); toHub(false); return null; }
+    if (!k.ok) return null;
+    const chk = F.checkUpgrade(s);
+    if (!chk.ok) { bad(chk.why); return null; }
+    ask(['UPGRADE THE ACADEMY TO LEVEL ' + chk.level + '?', 'COST $' + chk.price + 'K - BUDGET $' + s.clubs[s.userClub].budget + 'K'], () => {
+      const r = F.upgradeAcademy(s);
+      if (r.ok) { save(); good('ACADEMY UPGRADED - LEVEL ' + r.level); blip(true); } else bad(r.why);
+    });
+    return null;
+  }
+
   // ---- season review ------------------------------------------------------------------------
   function toReview() {
     const s = u.state;
-    u.reviewPages = s.season < 5 ? ['table', 'awards', 'dev', 'retired', 'offers'] : ['table', 'awards', 'end'];
+    // manager: the contracts and the academy intake come first, then the season itself
+    u.reviewPages = s.season >= 5 ? ['table', 'awards', 'end']
+      : s.mode === 'manager' ? ['renewals', 'academy', 'table', 'awards', 'dev', 'retired', 'offers']
+        : ['table', 'awards', 'dev', 'retired', 'offers'];
     u.page = 0;
+    u.sel.ren = 0; u.renCol = 0; u.renDone = []; u.promoted = -1; u.sel.acad = 0;
     u.offerStr = null;                  // offer strengths, worked out on the offers page
     u.sel.offers = s.offers.length;     // cursor starts on STAY
     go('review');
@@ -651,6 +690,8 @@ export function createCareerUi(opts) {
   function updReview(k) {
     const s = u.state, pg = u.reviewPages[u.page];
     if (k.back) { if (u.page > 0) { u.page--; blip(false); } return null; }
+    if (pg === 'renewals') return updRenewals(k);
+    if (pg === 'academy') return updIntake(k);
     if (pg === 'offers') {
       u.sel.offers = step(u.sel.offers, s.offers.length + 1, k);
       if (!k.ok) return null;
@@ -666,6 +707,70 @@ export function createCareerUi(opts) {
     if (pg === 'end') { finishSeason(-1); return null; }
     u.page++;
     if (u.reviewPages[u.page] === 'offers') u.sel.offers = s.offers.length;
+    return null;
+  }
+  function nextPage() {
+    blip(true);
+    u.page++;
+    if (u.reviewPages[u.page] === 'offers') u.sel.offers = u.state.offers.length;
+  }
+  // RENEWALS: rows = the expiring players, then CONTINUE. LEFT/RIGHT pick RENEW or RELEASE;
+  // ENTER asks (NO selected) and applies it at once (saved). CONTINUE with players still
+  // undecided asks first: they leave when the next season starts.
+  function updRenewals(k) {
+    const s = u.state, list = s.review.renewals, n = list.length;
+    if (u.sel.ren > n) u.sel.ren = n;
+    u.sel.ren = step(u.sel.ren, n + 1, k);
+    if (u.sel.ren < n && (k.left || k.right)) { u.renCol ^= 1; blip(false); }
+    if (!k.ok) return null;
+    if (u.sel.ren >= n) {
+      if (!n) { nextPage(); return null; }
+      ask([n + ' CONTRACT' + (n > 1 ? 'S' : '') + ' NOT DECIDED - CONTINUE?', (n > 1 ? 'THEY LEAVE' : 'HE LEAVES') + ' WHEN THE NEW SEASON STARTS.'], () => { u.page++; });
+      return null;
+    }
+    const x = list[u.sel.ren], p = s.players[x.pid], name = F.dispName(p);
+    if (u.renCol === 0) {
+      const chk = F.checkRenew(s, x.pid);
+      if (!chk.ok) { bad(chk.why); return null; }
+      ask(['RENEW ' + name + '?', 'FEE $' + chk.price + 'K - BUDGET $' + s.clubs[s.userClub].budget + 'K'], () => {
+        const r = F.renewContract(s, x.pid);
+        if (!r.ok) { bad(r.why); return; }
+        save(); u.offerStr = null;
+        u.renDone.push({ pid: x.pid, t: 'RENEWED - ' + r.con + ' SEASONS', tint: C.G5 });
+        good('RENEWED ' + name);
+      });
+    } else {
+      const chk = F.checkRelease(s, x.pid);
+      if (!chk.ok) { bad(chk.why); return null; }
+      ask(['RELEASE ' + name + '?', 'HE LEAVES AS A FREE AGENT.'], () => {
+        const r = F.releaseContract(s, x.pid);
+        if (!r.ok) { bad(r.why); return; }
+        save(); u.offerStr = null;
+        u.renDone.push({ pid: x.pid, t: 'RELEASED', tint: C.SALMON });
+        good('RELEASED ' + name);
+      });
+    }
+    return null;
+  }
+  // ACADEMY intake: rows = the prospects, then CONTINUE. ENTER on a prospect asks to promote
+  // him (the others go); RIGHT opens his card.
+  function updIntake(k) {
+    const s = u.state, pr = s.academy.prospects, n = pr.length;
+    if (u.sel.acad > n) u.sel.acad = n;
+    u.sel.acad = step(u.sel.acad, n + 1, k);
+    if (k.right && u.sel.acad < n) { blip(true); openCard(pr[u.sel.acad], 'review'); return null; }
+    if (!k.ok) return null;
+    if (u.sel.acad >= n) { nextPage(); return null; }
+    const i = u.sel.acad, p = s.players[pr[i]], name = F.dispName(p);
+    const chk = F.checkPromote(s, i);
+    if (!chk.ok) { bad(chk.why); return null; }
+    ask(['PROMOTE ' + name + ' (AGE ' + p.age + ')?', 'A 3-SEASON CONTRACT. THE OTHERS LEAVE.'], () => {
+      const r = F.promoteProspect(s, i);
+      if (!r.ok) { bad(r.why); return; }
+      save(); u.offerStr = null;
+      u.promoted = r.pid; u.sel.acad = 0;
+      good(name + ' JOINS THE SQUAD');
+    });
     return null;
   }
   function finishSeason(i) {
@@ -701,7 +806,7 @@ export function createCareerUi(opts) {
   const UPD = {
     root: updRoot, hub: updHub, prematch: updPrematch, report: updReport, squad: updSquad,
     card: updCard, pro: updPro, table: updReadOnly, fixtures: updReadOnly, cup: updReadOnly,
-    stats: updReadOnly, transfers: updTransfers, review: updReview, summary: updSummary,
+    stats: updReadOnly, transfers: updTransfers, review: updReview, summary: updSummary, academy: updAcademy,
   };
 
   function update() {

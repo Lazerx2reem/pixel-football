@@ -1,7 +1,7 @@
 // Career logic checks (spec section 8): world, schedule, kits, model, economy, save
 // round trip + fuzz, determinism with save interleaving, two-copy identity, whole 5-season
 // careers in both modes with random valid user actions and played (scripted-pad) matches.
-//   node tools/career_test.mjs
+//   node tools/career_test.mjs            (--extras: only the Phase 4 checks)
 // Deterministic (fixed seeds). One PASS/FAIL line per check; exits non-zero on any failure.
 
 import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
@@ -17,10 +17,11 @@ import {
 } from '../src/career/model.js';
 import {
   LEAGUE_DAYS, drawSeats, leagueFromSeats, drawCup, shootout, computeTable, standings, emptyTable,
-  matchSeed,
+  matchSeed, tieWinner,
 } from '../src/career/schedule.js';
 import * as F from '../src/career/flow.js';
-import { encode, decode, load, store } from '../src/career/save.js';
+import { encode, decode, load, store, SAVE_KEY } from '../src/career/save.js';
+import { EXTRAS, ACADEMY_POT, potStars, initialCon, injuryChance, academyCost } from '../src/career/extras.js';
 import { Rng } from '../src/sim/rng.js';
 
 const T0 = Date.now();
@@ -111,17 +112,31 @@ function invariants(s, what) {
   if (s.history.length !== s.season - 1 + (s.phase === 'season' ? 0 : 1)) errs.push('history length');
   if (s.results.length !== s.round) errs.push('results length');
   // money: the season ledger reconciles with the user's budget
+  // (Phase 4: start + gate + tin - tout - fees - academy = budget)
   const L = s.ledger, bud = s.clubs[s.userClub].budget;
-  if (s.phase === 'season' && L.start + L.gate + L.tin - L.tout !== bud) errs.push(`ledger ${L.start}+${L.gate}+${L.tin}-${L.tout} != budget ${bud}`);
+  if (s.phase === 'season' && L.start + L.gate + L.tin - L.tout - L.fees - L.academy !== bud) errs.push(`ledger ${L.start}+${L.gate}+${L.tin}-${L.tout}-${L.fees}-${L.academy} != budget ${bud}`);
   if (s.phase === 'review') {
     const r = s.review;
-    if (r.budgetStart + r.gate + r.budgetDelta + r.transfersIn - r.transfersOut !== bud) errs.push('review money does not reconcile');
+    if (r.budgetStart + r.gate + r.budgetDelta + r.transfersIn - r.transfersOut - L.fees - L.academy !== bud) errs.push('review money does not reconcile');
   }
-  // slot 0 holds a keeper whenever the club has one (CPU clubs; the manager may choose otherwise mid-season)
+  // slot 0 holds a keeper whenever the club has an available one (CPU clubs; the manager may
+  // choose otherwise mid-season)
+  const out = pid => pid !== s.proId && (P[pid].inj > 0 || P[pid].ban > 0);
   s.clubs.forEach((c, ci) => {
     if (s.mode === 'manager' && ci === s.userClub) return;
-    if (P[c.lineup[0]].pos !== 0 && c.squad.some(pid => P[pid].pos === 0)) errs.push(`club ${ci} outfielder in goal`);
+    if (P[c.lineup[0]].pos !== 0 && c.squad.some(pid => P[pid].pos === 0 && !out(pid))) errs.push(`club ${ci} outfielder in goal`);
+    // no injured or suspended player in a CPU five while five others can play
+    const avail = c.squad.filter(pid => !out(pid)).length;
+    if (avail >= 5 && c.lineup.some(out)) errs.push(`club ${ci} fields an unavailable player`);
   });
+  // the pro is never injured, suspended or booked; contracts 1..4 at clubs (0 only while a
+  // renewal waits); bookings reset at 3
+  if (s.mode === 'player' && (P[s.proId].inj || P[s.proId].ban || P[s.proId].book)) errs.push('pro injured or banned');
+  const pending = s.phase === 'review' ? s.review.renewals.map(x => x.pid) : [];
+  for (const p of P) {
+    if (p.club >= 0 && !(p.con >= 1 && p.con <= 4) && !(p.con === 0 && pending.indexOf(p.id) >= 0)) errs.push(`contract ${p.id} ${p.con}`);
+    if (p.book > 2 || p.ban > 2 || p.inj > 4) errs.push(`extras range ${p.id}`);
+  }
   // the season starts with a keeper in the user's goal (after that the manager's own swaps may
   // move one out; userActions checks that nothing else does)
   if ((what === 'newCareer' || what === 'nextSeason') && s.mode === 'manager' && s.phase === 'season' && P[s.clubs[s.userClub].lineup[0]].pos !== 0) errs.push('user club starts the season without a keeper in goal');
@@ -454,8 +469,10 @@ function userActions(state, arng, after, stats) {
         r = F.swapLineup(state, a, b); stats.swaps += r.ok ? 1 : 0; kind = 'swap';
       } else if (roll < 0.85) {
         r = F.setTactic(state, Math.floor(arng.next() * 3)); stats.tactics += r.ok ? 1 : 0;
-      } else if (roll < 0.9) {
+      } else if (roll < 0.88) {
         r = F.pickBest(state);
+      } else if (roll < 0.9) {
+        r = F.upgradeAcademy(state); stats.upgrades += r.ok ? 1 : 0;
       } else {
         // refused actions must not change the state
         const before = encode(state);
@@ -489,6 +506,7 @@ function runCareer(seed, mode, opts) {
   const stats = {
     errs: [], rounds: 0, played: 0, abandoned: [], home: 0, away: 0, buys: 0, sells: 0, bidsAccepted: 0, swaps: 0,
     tactics: 0, points: 0, refused: 0, offersTaken: 0, nextSeason: 0, roundMs: 0, live: 0, copies: 0, specChecks: 0,
+    renewed: 0, released: 0, promoted: 0, upgrades: 0,
   };
   const arng = new Rng(seed * 13 + 5);
   const clubPick = mode === 'player' ? 5 + (seed % 3) : seed % 8;
@@ -515,6 +533,20 @@ function runCareer(seed, mode, opts) {
     if (state.phase === 'review') {
       const e = offerErrors(state);
       if (e) stats.errs.push(e);
+      // manager: renew, release or leave each expiring contract; maybe promote a prospect
+      if (state.mode === 'manager') {
+        for (const x of state.review.renewals.slice()) {
+          const roll = arng.next();
+          const r = roll < 0.5 ? F.renewContract(state, x.pid) : roll < 0.8 ? F.releaseContract(state, x.pid) : null;
+          if (r && r.ok) { if (roll < 0.5) stats.renewed++; else stats.released++; }
+          state = after(state, 'renewal');
+        }
+        if (state.academy.prospects.length && arng.next() < 0.6) {
+          const r = F.promoteProspect(state, Math.floor(arng.next() * state.academy.prospects.length));
+          if (r.ok) stats.promoted++;
+          state = after(state, 'promote');
+        }
+      }
       const oi = state.offers.length && arng.next() < 0.6 ? Math.floor(arng.next() * state.offers.length) : -1;
       if (oi >= 0) stats.offersTaken++;
       if (state.season === SEASONS && state.offers.length) stats.errs.push('offers in season 5');
@@ -635,6 +667,12 @@ function specErrors(state, spec) {
     if (!/^[A-Z]\. [A-Z '-]{1,12}$/.test(spec.names[i])) return `name ${spec.names[i]}`;
   }
   if (new Set(spec.pids).size !== 10) return 'spec pids not distinct';
+  for (let t = 0; t < 2; t++) {
+    const c = t ? spec.away : spec.home, P = state.players;
+    const out = pid => pid !== state.proId && (P[pid].inj > 0 || P[pid].ban > 0);
+    const avail = state.clubs[c].squad.filter(pid => !out(pid)).length;
+    if (avail >= 5 && spec.pids.slice(t * 5, t * 5 + 5).some(out)) return `spec fields an unavailable player (${CLUBS[c].code})`;
+  }
   for (let t = 0; t < 2; t++) for (let i = 0; i < 5; i++) if (spec.players[t][i].sheet !== t * 5 + i) return 'sheet';
   const uc = state.userClub;
   if ((spec.human === 0 ? spec.home : spec.away) !== uc) return 'spec human side';
@@ -672,6 +710,13 @@ function exercise(s) {
   else if (a.phase === 'review') F.nextSeason(a, a.offers.length ? 0 : -1);
   F.recoverLive(clone(s));
   encode(a);
+  // Phase 4 actions on a decoded state
+  const b = clone(s), sq = b.clubs[b.userClub].squad;
+  F.checkSwap(b, sq[0], sq[sq.length - 1]); F.swapLineup(b, sq[0], sq[sq.length - 1]); F.pickBest(b);
+  if (b.review) for (const x of b.review.renewals.slice()) { F.renewContract(b, x.pid); F.releaseContract(b, x.pid); }
+  F.promoteProspect(b, 0); F.upgradeAcademy(b);
+  if (b.phase === 'review') F.nextSeason(b, -1);
+  encode(b);
 }
 
 function saveChecks(samples) {
@@ -720,7 +765,7 @@ function saveChecks(samples) {
       else { try { exercise(d); } catch (e) { exErr++; } }
     }
   }
-  const junk = [undefined, null, '', '{', '[]', '{"v":1', 'null', '1e999', '{"__proto__":{"v":1}}', 42, {}, 'true'];
+  const junk = [undefined, null, '', '{', '[]', '{"v":1', 'null', '1e999', '{"__proto__":{"v":1}}', 42, {}, 'true', '{"v":2}', '{"v":1,"players":[]}'];
   let junkOk = 0;
   for (const j of junk) { try { if (decode(j) === null) junkOk++; } catch (e) { thrown++; } }
   check('save-fuzz', thrown === 0 && exErr === 0 && junkOk === junk.length,
@@ -730,7 +775,8 @@ function saveChecks(samples) {
   // targeted rejections
   const s = samples.find(x => x.phase === 'season' && x.mode === 'player') || samples[0];
   const bad = [];
-  const mut = (name, f) => { const o = clone(s); f(o); if (decode(JSON.stringify(o)) !== null) bad.push(name); };
+  let nMut = 0;
+  const mut = (name, f) => { nMut++; const o = clone(s); f(o); if (decode(JSON.stringify(o)) !== null) bad.push(name); };
   mut('budget 1e999', o => { o.clubs[0].budget = 1e15; });
   mut('phase season at round 17', o => { o.round = 17; });
   mut('results length', o => { o.results.push([]); });
@@ -750,6 +796,25 @@ function saveChecks(samples) {
   mut('autoRotate missing', o => { delete o.autoRotate; });
   mut('ledger negative', o => { o.ledger.tin = -1; });
   mut('ledger extra key', o => { o.ledger.x = 0; });
+  // Phase 4 (save v2)
+  const ci = o => o.clubs[o.userClub].squad.find(pid => pid !== o.proId);
+  mut('v 3', o => { o.v = 3; });
+  mut('v 1 with v2 keys', o => { o.v = 1; });
+  mut('inj 5', o => { o.players[ci(o)].inj = 5; });
+  mut('ban 3', o => { o.players[ci(o)].ban = 3; });
+  mut('book 3', o => { o.players[ci(o)].book = 3; });
+  mut('con 5', o => { o.players[ci(o)].con = 5; });
+  mut('con 0 at a club', o => { o.players[ci(o)].con = 0; });
+  mut('inj missing', o => { delete o.players[ci(o)].inj; });
+  mut('con fraction', o => { o.players[ci(o)].con = 1.5; });
+  mut('ledger fees missing', o => { delete o.ledger.fees; });
+  mut('ledger academy negative', o => { o.ledger.academy = -5; });
+  mut('academy missing', o => { delete o.academy; });
+  mut('academy level 4', o => { o.academy.level = 4; });
+  mut('academy extra key', o => { o.academy.x = 1; });
+  mut('prospects in season', o => { o.academy.prospects = [o.players.findIndex(p => p.club === -2)]; });
+  mut('pro injured', o => { if (o.proId >= 0) o.players[o.proId].inj = 1; else o.v = 9; });
+  mut('pro booked', o => { if (o.proId >= 0) o.players[o.proId].book = 1; else o.v = 9; });
   const withFx = samples.find(x => x.report && x.report.fixture);
   const mutFx = (name, f) => { const o = clone(withFx); f(o.report.fixture); if (decode(JSON.stringify(o)) !== null) bad.push(name); };
   if (withFx) {
@@ -764,10 +829,31 @@ function saveChecks(samples) {
       const o = clone(withRev); o.review[k] += 1; if (decode(JSON.stringify(o)) !== null) bad.push(`review ${k} != ledger`);
       const q = clone(withRev); delete q.review[k]; if (decode(JSON.stringify(q)) !== null) bad.push(`review ${k} missing`);
     }
+    nMut += 8;
   } else bad.push('no review sample');
+  const mgrRev = samples.find(x => x.phase === 'review' && x.mode === 'manager' && x.season < SEASONS);
+  if (mgrRev) {
+    // a manager review with a pending renewal and prospects (made here if the sample has none)
+    const base = clone(mgrRev);
+    if (!base.review.renewals.length) {
+      const pid = base.clubs[base.userClub].squad[0];
+      base.players[pid].con = 0; base.review.renewals.push({ pid, fee: 10 });
+    }
+    if (decode(JSON.stringify(base)) === null) bad.push('manager review with a renewal rejected');
+    const mr = (name, f) => { nMut++; const o = clone(base); f(o); if (decode(JSON.stringify(o)) !== null) bad.push(name); };
+    mr('renewals missing', o => { delete o.review.renewals; });
+    mr('renewal of a CPU player', o => { const c = (o.userClub + 1) % 8, pid = o.clubs[c].squad[0]; o.players[pid].con = 0; o.review.renewals.push({ pid, fee: 5 }); });
+    mr('renewal twice', o => { o.review.renewals.push(clone(o.review.renewals[0])); });
+    mr('renewal on a running contract', o => { o.players[o.review.renewals[0].pid].con = 1; });
+    mr('renewal fee negative', o => { o.review.renewals[0].fee = -1; });
+    mr('prospect in a squad', o => { o.academy.prospects = [o.clubs[o.userClub].squad[1]]; });
+    mr('four prospects', o => { const ids = o.players.filter(p => p.club === -2).map(p => p.id); while (ids.length < 4) ids.push(ids[0]); o.academy.prospects = ids.slice(0, 4); });
+  } else bad.push('no manager review sample');
   // a fixture report played 2 with simFrom is accepted
   if (withFx) { const o = clone(withFx); o.report.fixture.played = 2; o.report.fixture.simFrom = 37; if (decode(JSON.stringify(o)) === null) bad.push('played 2 rejected'); }
-  check('save-reject', bad.length === 0, `31 targeted corruptions rejected (incl. autoRotate, ledger, review money fields, fixture played/simFrom); played 2 accepted` +
+  nMut += withFx ? 4 : 0;
+  check('save-reject', bad.length === 0, `${nMut} targeted corruptions rejected (incl. autoRotate, ledger, review money fields, fixture played/simFrom, ` +
+    `save v2: injuries / bans / bookings / contracts / ledger fees and academy / academy level and prospects / renewals / pro exempt); played 2 accepted` +
     `${bad.length ? '; accepted: ' + bad.join(', ') : ''}`);
 }
 
@@ -775,6 +861,102 @@ function saveChecks(samples) {
 const mgrCareer = (seed, club, diff = 1) => F.newCareer({ seed, mode: 'manager', difficulty: diff, club });
 const proCareer = (seed, club, pos) => F.newCareer({ seed, mode: 'player', difficulty: 1, club, pro: { first: 'ADAM', name: 'TESTER', pos, look: 0 } });
 const POSN = ['GK', 'DF', 'FW'];
+
+// ---- played shoot-outs (phase 2.1) --------------------------------------------------------------
+// A played cup tie is level: the user's shoot-out (opts.pens) decides it when valid; anything
+// else, and an abandoned shoot-out, falls back to the simulated shootout().
+function pensChecks() {
+  const errs = [], notes = [];
+  // A career at its first cup round (QF, round 4).
+  const s0 = mgrCareer(31, 2);
+  while (s0.round < 4) F.playRound(s0, null);
+  const spec = F.matchSpec(s0);
+  if (!spec || spec.kind === 'L') { check('pens', false, 'no cup fixture at round 4'); return; }
+  // The played match, forced level in the last seconds (pens on or off), to full time.
+  // stop: 'ft' (first full-time frame), 'pens' (mid shoot-out), 'over' (shoot-out finished)
+  const played = (pens, stop, uneven) => {
+    const m = createMatch({ ...F.matchOpts(spec, makeInputSlot()), pens });
+    let g = 0;
+    while (m.state !== ST.FULLTIME && g++ < 60 * 900) {
+      if (m.state === ST.HALFTIME) m.skip = true;
+      if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) {
+        const hi = Math.max(m.score[0], m.score[1]);
+        m.score[0] = hi; m.score[1] = hi + (uneven ? 1 : 0);
+      }
+      stepMatch(m);
+    }
+    if (stop === 'pens') { while (m.state !== ST.PENS && g++ < 60 * 900) stepMatch(m); for (let i = 0; i < 100; i++) stepMatch(m); }
+    if (stop === 'over') while (m.state !== ST.FULLTIME || m.pensDue) { stepMatch(m); if (g++ > 60 * 2000) break; }
+    return m;
+  };
+  const fix = (st) => st.report && st.report.fixture;
+  const same = (a, b) => JSON.stringify([a.hg, a.ag, a.pens, a.goals, a.shots, a.saves, a.ratings]) === JSON.stringify([b.hg, b.ag, b.pens, b.goals, b.shots, b.saves, b.ratings]);
+  // reference: pens off, level -> the simulated shoot-out
+  const ref = clone(s0);
+  F.playRound(ref, played(false, 'ft'));
+  const rf = fix(ref);
+  if (!rf || rf.hg !== rf.ag || !Array.isArray(rf.pens) || rf.played !== 1) errs.push('reference: level played tie without a simulated shoot-out');
+  // a valid played shoot-out decides the tie
+  for (const pp of [[4, 3], [2, 4]]) {
+    const st = clone(s0);
+    F.playRound(st, played(false, 'ft'), { pens: pp });
+    const f = fix(st);
+    if (!f || JSON.stringify(f.pens) !== JSON.stringify(pp)) { errs.push(`opts.pens ${pp}: fixture.pens ${f && f.pens}`); continue; }
+    const r = st.results[4].find((x) => x.h === spec.home && x.a === spec.away);
+    const w = pp[0] > pp[1] ? spec.home : spec.away;
+    if (!r || tieWinner(r) !== w || !st.cup.sf.flat().includes(w) || st.cup.sf.flat().includes(w === spec.home ? spec.away : spec.home)) errs.push(`opts.pens ${pp}: tie winner not ${w}`);
+    const back = decode(encode(st));
+    if (!back || JSON.stringify(back) !== JSON.stringify(st)) errs.push(`opts.pens ${pp}: save round trip`);
+    notes.push(`[${pp}] -> ${f.pens.join('-')}, winner ${w}`);
+  }
+  // the real thing: a shoot-out played to the end in the engine goes in as played
+  {
+    const m = played(true, 'over'), st = clone(s0);
+    if (!m.pensDone) errs.push('engine shoot-out did not finish');
+    F.playRound(st, m, { pens: [m.pensScore[0], m.pensScore[1]] });
+    const f = fix(st);
+    if (!f || JSON.stringify(f.pens) !== JSON.stringify([m.pensScore[0], m.pensScore[1]]) || f.shots.join() !== rf.shots.join() || f.saves.join() !== rf.saves.join()) errs.push('engine shoot-out: fixture pens / stats');
+    else notes.push(`engine shoot-out ${f.pens.join('-')} committed, stats as at full time`);
+  }
+  // invalid opts.pens fall back to the simulated shoot-out
+  for (const [name, pp] of [['equal', [3, 3]], ['non-integer', [4.5, 3]], ['out of range', [100, 3]], ['not a pair', [4]], ['string', '4-3']]) {
+    const st = clone(s0);
+    F.playRound(st, played(false, 'ft'), { pens: pp });
+    const f = fix(st);
+    if (!f || !same(f, rf)) errs.push(`invalid opts.pens (${name}) did not fall back`);
+  }
+  {
+    // on an unequal score: no shoot-out at all
+    const st = clone(s0);
+    F.playRound(st, played(false, 'ft', true), { pens: [4, 3] });
+    const f = fix(st);
+    if (!f || f.hg === f.ag || f.pens !== null) errs.push('opts.pens on an unequal score was not ignored');
+    // on a league round: ignored
+    const lg = mgrCareer(31, 2);
+    const ls = F.matchSpec(lg);
+    const lm = createMatch(F.matchOpts(ls, makeInputSlot()));
+    let g = 0;
+    while (lm.state !== ST.FULLTIME && g++ < 60 * 900) { if (lm.state === ST.HALFTIME) lm.skip = true; if (lm.half === 2 && lm.time < 0.6) lm.score[1] = lm.score[0]; stepMatch(lm); }
+    F.playRound(lg, lm, { pens: [4, 3] });
+    const lf = fix(lg);
+    if (!lf || lg.report.kind !== 'L' || lf.pens !== null) errs.push('opts.pens on a league round was not ignored');
+  }
+  // abandoning in PENS / at FULLTIME with the shoot-out due -> the simulated shoot-out
+  for (const stop of ['ft', 'pens']) {
+    const m = played(true, stop);
+    const at = stop === 'ft' ? m.state === ST.FULLTIME && m.pensDue : m.state === ST.PENS;
+    const st = clone(s0);
+    F.playRound(st, m);
+    const f = fix(st);
+    if (!at || !f || !same(f, rf) || f.played !== 1 || m.state !== ST.FULLTIME || m.pensDue || m.pensDone) errs.push(`abandon at ${stop}: not the simulated shoot-out`);
+    // and through F.abandon (SIM TO FULL TIME) directly
+    const m2 = played(true, stop);
+    F.abandon(m2, spec);
+    if (m2.state !== ST.FULLTIME || m2.pensDue || m2.pensDone || m2.teams[0].ctrl !== null || m2.teams[1].ctrl !== null) errs.push(`F.abandon at ${stop}`);
+  }
+  notes.push(`invalid / league / unequal fall back; abandoned in PENS and at FULLTIME+pensDue -> simulated ${rf.pens.join('-')}`);
+  check('pens', errs.length === 0, `played shoot-outs: ${notes.join('; ')}${errs.length ? ': ' + errs.slice(0, 6).join('; ') : ''}`);
+}
 
 function keeperRetireChecks() {
   const errs = [];
@@ -1057,7 +1239,328 @@ function proArcChecks() {
 }
 const PRO_BAND = [75, 88], PRO_GAP = 5;
 
+// ---- Phase 4: injuries, bans, contracts, academy, save v2 -----------------------------------------
+const isOutP = (s, pid) => pid !== s.proId && (s.players[pid].inj > 0 || s.players[pid].ban > 0);
+
+// Quick-sim careers, round by round: injury rate against the kick-off fitness, durations,
+// healing; bookings -> bans, served only in matches; nobody unavailable in a five.
+function injuryBanChecks() {
+  const errs = [];
+  let pm = 0, inj = 0, tiredPm = 0, tiredInj = 0, freshPm = 0, freshInj = 0, expect = 0;
+  const dur = [0, 0, 0, 0, 0];
+  let banY = 0, banR = 0, served = 0, carried = 0, spec = 0, cpuFives = 0, healed = 0, seasons = 0;
+  for (const [seed, mode] of [[71, 'manager'], [72, 'player'], [73, 'manager'], [74, 'manager']]) {
+    const s = mode === 'manager' ? mgrCareer(seed, seed % 8) : proCareer(seed, 6, 2), P = s.players;
+    while (s.phase !== 'done') {
+      if (s.phase === 'review') {
+        F.nextSeason(s, -1);
+        seasons++;
+        if (s.phase === 'season') {
+          if (P.some(p => p.inj > 0 || p.book > 0)) errs.push('injuries or bookings left after nextSeason');
+          else healed++;
+        }
+        continue;
+      }
+      F.closeWindow(s);
+      // who kicks off: the user's spec, the CPU stored fives (lineupOf covers them anyway)
+      const fx = F.fixturesOf(s, s.round), sp = F.matchSpec(s);
+      const kick = new Map();
+      for (const f of fx) for (const c of f) {
+        const lu = sp && (c === (sp.human === 0 ? sp.home : sp.away)) ? sp.pids.slice(sp.human * 5, sp.human * 5 + 5) : s.clubs[c].lineup;
+        const avail = s.clubs[c].squad.filter(pid => !isOutP(s, pid)).length;
+        if (avail >= 5 && lu.some(pid => isOutP(s, pid))) errs.push(`s${s.season} r${s.round}: ${CLUBS[c].code} fields an unavailable player`);
+        if (sp && c === s.userClub) spec++; else cpuFives++;
+        for (const pid of lu) if (pid !== s.proId) kick.set(pid, P[pid].fit);
+      }
+      const before = P.map(p => ({ inj: p.inj, ban: p.ban, book: p.book, club: p.club }));
+      const playedClubs = new Set(fx.flat());
+      F.playRound(s, null);
+      for (const p of P) {
+        const b = before[p.id];
+        if (!b) continue;                     // joined during the round (academy, backfill)
+        const k = kick.get(p.id);
+        if (k !== undefined) {
+          pm++; expect += injuryChance(k);
+          const fresh = p.inj > Math.max(0, b.inj - 1);
+          if (k < 70) tiredPm++; else freshPm++;
+          if (fresh) { inj++; dur[p.inj]++; if (k < 70) tiredInj++; else freshInj++; }
+        } else if (p.inj > Math.max(0, b.inj - 1)) errs.push(`${p.id} injured without playing`);
+        // bans: a new one from 3 bookings (book back to 0) or a red (2); else served in matches
+        if (p.ban > Math.max(0, b.ban - (playedClubs.has(b.club) ? 1 : 0))) {
+          if (k === undefined) errs.push(`${p.id} banned without playing`);
+          if (p.ban === 1 && b.book === 2 && p.book === 0) banY++;
+          else if (p.ban === 2) banR++;
+          else errs.push(`odd ban ${b.ban}/${b.book} -> ${p.ban}/${p.book}`);
+        } else if (b.ban > 0 && b.club >= 0) {
+          if (playedClubs.has(b.club)) { if (p.ban !== b.ban - 1) errs.push('ban not served in a match'); else served++; }
+          else if (p.ban !== b.ban) errs.push('ban served in a round the club did not play'); else carried++;
+        }
+        if (p.id === s.proId && (p.inj || p.ban || p.book)) errs.push('the pro was injured or booked');
+      }
+    }
+  }
+  const rate = inj / pm, want = expect / pm;
+  if (!(Math.abs(rate - want) < 0.35 * want)) errs.push(`injury rate ${(100 * rate).toFixed(2)}% vs expected ${(100 * want).toFixed(2)}%`);
+  if (!(tiredInj / tiredPm > freshInj / freshPm)) errs.push('tired players are not injured more often');
+  if (!(dur[1] > dur[3] && dur[2] > dur[4] && dur[1] + dur[2] > dur[3] + dur[4])) errs.push(`durations ${dur.slice(1).join('/')}`);
+  if (!(banY > 0 && banR > 0 && served > 0 && carried > 0)) errs.push(`bans: ${banY} from bookings, ${banR} reds, ${served} served, ${carried} carried`);
+  check('injuries-bans', errs.length === 0,
+    `${seasons} seasons: ${inj} injuries in ${pm} player-matches = ${(100 * rate).toFixed(2)}% (expected ${(100 * want).toFixed(2)}% from kick-off fitness; ` +
+    `tired ${(100 * tiredInj / tiredPm).toFixed(1)}% v fresh ${(100 * freshInj / freshPm).toFixed(1)}%), 1-4 rounds ${dur.slice(1).join('/')}, all healed at ${healed} season starts; ` +
+    `bans ${banY} from 3 bookings + ${banR} reds, ${served} rounds served in matches, ${carried} carried over a round off; no unavailable player in ${spec} user specs / ${cpuFives} CPU fives; the pro never` +
+    `${errs.length ? ': ' + [...new Set(errs)].slice(0, 4).join('; ') : ''}`);
+}
+
+// Fewer than five can play; the swap refusals; the per-match cover and its news.
+function availabilityChecks() {
+  const errs = [], notes = [];
+  const s = mgrCareer(81, 4), P = s.players, uc = 4, c = s.clubs[uc];
+  F.closeWindow(s);
+  while (!F.matchSpec(s)) F.playRound(s, null);
+  for (const p of P) { p.inj = 0; p.ban = 0; }
+  // the swap refusals
+  const bench = c.squad.filter(pid => c.lineup.indexOf(pid) < 0 && P[pid].pos !== 0);
+  P[bench[0]].inj = 2;
+  const r1 = F.swapLineup(s, c.lineup[3], bench[0]);
+  P[bench[0]].inj = 0; P[bench[0]].ban = 1;
+  const r2 = F.swapLineup(s, bench[0], c.lineup[4]);
+  const lu0 = c.lineup.slice();
+  if (r1.ok || r1.why !== 'INJURED' || r2.ok || r2.why !== 'SUSPENDED' || c.lineup.join() !== lu0.join()) errs.push(`swap refusals ${r1.why}/${r2.why}`);
+  P[bench[0]].ban = 0;
+  const st = F.swapLineup(s, c.lineup[1], c.lineup[2]);         // two starters may still trade places
+  if (!st.ok) errs.push('two starters could not swap');
+  // the cover: a starter injured, auto-rotate on and off; news in the report
+  for (const rot of [1, 0]) {
+    const a = clone(s);
+    F.setAutoRotate(a, rot);
+    const A = a.players, ac = a.clubs[uc], starter = ac.lineup[3];
+    for (const q of A) q.fit = 100;
+    A[starter].inj = 2;
+    const sp = F.matchSpec(a), mine = sp.pids.slice(sp.human * 5, sp.human * 5 + 5);
+    if (mine.indexOf(starter) >= 0 || ac.lineup.indexOf(starter) !== 3) errs.push(`cover (rotate ${rot}): ${mine.join(',')}`);
+    const rep = F.playRound(a, null);
+    if (!rep.news.some(n => n.includes('INJURED - ') && n.endsWith('PLAYS'))) errs.push(`no cover news (rotate ${rot})`);
+    if (rep.fixture.pids.indexOf(starter) >= 0) errs.push('covered starter played');
+    if (rot === 1) notes.push(rep.news.find(n => n.endsWith('PLAYS')));
+  }
+  // fewer than five available: the ones back soonest come in, keeper handling as repair
+  {
+    const a = clone(s), A = a.players, ac = a.clubs[uc];
+    const outs = ac.squad.filter(pid => A[pid].pos !== 0);
+    outs.forEach((pid, i) => { A[pid].inj = 1 + (i % 4); });
+    const avail = ac.squad.filter(pid => !isOutP(a, pid));
+    F.pickBest(a);
+    const lu = ac.lineup, need = 5 - avail.length;
+    const back = outs.slice().sort((x, y) => (A[x].inj - A[y].inj) || (x - y)).slice(0, need);
+    const set = new Set(lu);
+    if (lu.length !== 5 || set.size !== 5 || !avail.every(pid => set.has(pid)) || !back.every(pid => set.has(pid))) errs.push(`short squad pick ${lu.join(',')} (avail ${avail.join(',')}, back ${back.join(',')})`);
+    if (A[lu[0]].pos !== 0) errs.push('short squad: no keeper in goal');
+    const sp = F.matchSpec(a);
+    if (!sp || new Set(sp.pids).size !== 10) errs.push('short squad spec');
+    notes.push(`${avail.length} available + ${need} back (${back.map(pid => 'INJ ' + A[pid].inj).join(', ')})`);
+    const rep = F.playRound(a, null);
+    if (!rep) errs.push('short squad round');
+    // a CPU club the same
+    const b = clone(s), B = b.players, cc = (uc + 1) % 8, bc = b.clubs[cc];
+    bc.squad.forEach((pid, i) => { if (i < bc.squad.length - 3) B[pid].ban = 1 + (i % 2); });
+    F.playRound(b, null);
+    if (new Set(bc.lineup).size !== 5 || bc.lineup.some(pid => bc.squad.indexOf(pid) < 0)) errs.push('CPU short squad line-up');
+  }
+  check('availability', errs.length === 0, `swap refused with INJURED / SUSPENDED (two starters may trade places); an unavailable starter is covered for the match ` +
+    `(auto-rotate on and off) with news '${notes[0]}'; fewer than five available: ${notes[1]}, keeper in goal` +
+    `${errs.length ? ': ' + errs.slice(0, 4).join('; ') : ''}`);
+}
+
+// Contracts: a season off each, CPU clubs renew, the user's renew (fee) or release (refusals).
+function contractChecks() {
+  const errs = [], notes = [];
+  // world contracts 1..4 from the seed hash; bought players 2..4
+  const w = mgrCareer(91, 2), WP = w.players;
+  if (!WP.every(p => p.con >= 1 && p.con <= 4 && p.inj === 0 && p.ban === 0 && p.book === 0)) errs.push('world contracts');
+  // (players the CPU clubs signed in the opening window have a new 2-4 contract)
+  const stay = p => (p.id < 64 && p.club === p.id >> 3) || (p.id >= 64 && p.id < 76 && p.club === -1);
+  if (WP.some(p => stay(p) && p.con !== initialCon(w.seed, p.id)) || WP.filter(stay).length < 60) errs.push('world contract not initialCon');
+  const fa = w.freeAgents.find(pid => F.checkBuy(w, pid).ok);
+  if (fa !== undefined) { F.buyPlayer(w, fa); if (!(WP[fa].con >= 2 && WP[fa].con <= 4)) errs.push('bought con'); }
+  // season end
+  let s = null;
+  for (let seed = 92; seed < 140 && !s; seed++) {
+    const t = mgrCareer(seed, seed % 8);
+    for (const pid of t.clubs[t.userClub].squad.slice(0, 3)) t.players[pid].con = 1;      // three expire
+    const pre = t.players.map(p => ({ con: p.con, club: p.club }));
+    while (t.phase === 'season') F.playRound(t, null);
+    if (t.review.renewals.length < 3) continue;
+    for (const p of t.players) {
+      const b = pre[p.id];
+      if (!b || b.club < 0 || p.club !== b.club) continue;
+      const cpu = b.club !== t.userClub;
+      if (b.con > 1 && p.con !== b.con - 1) errs.push(`con ${b.con} -> ${p.con}`);
+      if (b.con === 1 && cpu && !(p.con >= 2 && p.con <= 3)) errs.push(`CPU renewal ${p.con}`);
+      if (b.con === 1 && !cpu && (p.con !== 0 || !t.review.renewals.some(x => x.pid === p.id))) errs.push('user renewal not pending');
+    }
+    s = t;
+  }
+  if (!s) { check('contracts', false, 'no career with three renewals'); return; }
+  const P = s.players, uc = s.userClub, club = s.clubs[uc];
+  const [x0, x1, x2] = s.review.renewals.map(x => clone(x));
+  if (x0.fee !== Math.max(1, Math.round(0.15 * P[x0.pid].val))) errs.push('fee is not 15% of value');
+  // not enough money
+  const keep = club.budget;
+  club.budget = x0.fee - 1;
+  const poor = F.renewContract(s, x0.pid);
+  club.budget = keep;
+  // renew
+  const L0 = s.ledger.fees, b0 = club.budget;
+  const rn = F.renewContract(s, x0.pid);
+  if (poor.ok || poor.why !== 'NOT ENOUGH MONEY' || !rn.ok || club.budget !== b0 - x0.fee || s.ledger.fees !== L0 + x0.fee || !(P[x0.pid].con >= 2 && P[x0.pid].con <= 3)) errs.push('renew');
+  if (F.renewContract(s, x0.pid).ok) errs.push('renewed twice');
+  // undecided renewals at the next season: each leaves while the squad can lose him, else stays
+  const pre2 = clone(s), n8 = pre2.clubs[uc].squad.length;
+  // release, then a release below the minimum squad is refused
+  const rl = F.releaseContract(s, x1.pid);
+  if (!rl.ok || P[x1.pid].club !== -1 || s.freeAgents.indexOf(x1.pid) < 0) errs.push('release');
+  const a = clone(s), A = a.players, ac = a.clubs[uc];
+  while (ac.squad.length > 7) { const pid = ac.squad.find(q => q !== x2.pid && A[q].pos !== 0 && F.canMove(a, q, -1, 0)); if (pid === undefined) break; F.movePlayer(a, pid, -1, 0); }
+  const refused = F.releaseContract(a, x2.pid);
+  if (ac.squad.length !== 7 || refused.ok || !/KEEP 7|KEEPER|OUTFIELDERS/.test(refused.why)) errs.push(`short release ${refused.why}`);
+  F.nextSeason(pre2, -1);
+  const fate = [x1, x2].map(x => pre2.players[x.pid].club === -1 ? 'LEFT' : pre2.players[x.pid].club === uc && pre2.players[x.pid].con === 1 ? 'STAYED' : '?');
+  const left = fate.filter(f => f === 'LEFT').length;
+  if (fate.indexOf('?') >= 0 || pre2.clubs[uc].squad.length < 7 || (n8 >= 9 ? left !== 2 : left !== n8 - 7)) errs.push(`undecided ${fate.join('/')} from ${n8}`);
+  if (left && !pre2.news.some(n => n.endsWith('LEAVES - CONTRACT ENDED'))) errs.push('no LEAVES news');
+  if (left < 2 && !pre2.news.some(n => n.endsWith('STAYS ONE MORE SEASON'))) errs.push('no STAYS news');
+  notes.push(`undecided from a squad of ${n8}: ${fate.join(' / ')}`);
+  notes.push(`fee ${x0.fee} (15% of ${P[x0.pid].val}), renewed for ${P[x0.pid].con}, refused '${poor.why}' / '${refused.why}'`);
+  // money: the review reconciles with the fees
+  const rv = s.review, bud = club.budget;
+  if (rv.budgetStart + rv.gate + rv.budgetDelta + rv.transfersIn - rv.transfersOut - s.ledger.fees - s.ledger.academy !== bud) errs.push('review money with fees');
+  // pro careers: every contract renews by itself, no renewals page
+  const q = proCareer(93, 6, 2);
+  while (q.phase === 'season') F.playRound(q, null);
+  if (q.review.renewals.length || q.players.some(p => p.club >= 0 && p.con < 1)) errs.push('pro career renewals');
+  check('contracts', errs.length === 0, `world 1-4 (seeded), bought 2-4; a season off each; CPU clubs renew 2-3; ${notes.join('; ')}; ` +
+    `undecided ones leave at the next season (stay one season at the minimum squad); pro careers renew all` +
+    `${errs.length ? ': ' + errs.slice(0, 5).join('; ') : ''}`);
+}
+
+// The academy: three prospects a summer with potential by level, promote one, upgrades.
+function academyChecks() {
+  const errs = [], rows = [];
+  const base = mgrCareer(101, 5);
+  while (base.round < 16) F.playRound(base, null);
+  for (let lv = 1; lv <= 3; lv++) {
+    let lo = 99, hi = 0, stars = new Set(), n = 0;
+    for (let k = 0; k < 12; k++) {
+      const s = clone(base);
+      s.academy.level = lv; s.rng = (s.rng + k * 7919) | 0;
+      F.playRound(s, null);
+      const pr = s.academy.prospects;
+      if (pr.length !== 3) errs.push(`level ${lv}: ${pr.length} prospects`);
+      for (const pid of pr) {
+        const p = s.players[pid];
+        if (p.club !== -2 || p.age < 16 || p.age > 17 || p.con !== 3) errs.push('prospect shape');
+        if (p.pot < ACADEMY_POT[lv][0] || p.pot > ACADEMY_POT[lv][1]) errs.push(`level ${lv} pot ${p.pot}`);
+        lo = Math.min(lo, p.pot); hi = Math.max(hi, p.pot); stars.add(potStars(p.pot)); n++;
+      }
+    }
+    rows.push(`L${lv} pot ${lo}-${hi} stars ${[...stars].sort().join('')}`);
+  }
+  // promote one: he joins on 3 seasons, the others are gone at the next season
+  const s = clone(base);
+  F.playRound(s, null);
+  const pr = s.academy.prospects.slice(), uc = s.userClub, c = s.clubs[uc];
+  const full = clone(s);
+  while (full.clubs[uc].squad.length < 10) { const pid = full.freeAgents[0]; full.players[pid].club = uc; full.freeAgents.shift(); full.clubs[uc].squad.push(pid); full.clubs[uc].squad.sort((a, b) => a - b); full.players[pid].con = 2; }
+  const rf = F.promoteProspect(full, 0);
+  const n0 = c.squad.length;
+  const rp = F.promoteProspect(s, 1);
+  if (rf.ok || rf.why !== 'YOUR SQUAD IS FULL (10)') errs.push(`full squad promote ${rf.why}`);
+  if (!rp.ok || c.squad.length !== n0 + 1 || s.players[pr[1]].club !== uc || s.players[pr[1]].con !== 3 || s.academy.prospects.length) errs.push('promote');
+  if (F.promoteProspect(s, 0).ok) errs.push('promoted twice');
+  if (decode(encode(s)) === null) errs.push('promoted state does not save');
+  F.nextSeason(s, -1);
+  if (s.players[pr[0]].club !== -2 || s.academy.prospects.length) errs.push('unchosen prospects not gone');
+  // upgrades: 150K to level 2, 300K to level 3, then refused; not enough money refused
+  const u = clone(s), uclub = u.clubs[uc];
+  uclub.budget = 1000; u.ledger.start += 1000 - s.clubs[uc].budget;
+  const a1 = F.upgradeAcademy(u), a2 = F.upgradeAcademy(u), a3 = F.upgradeAcademy(u);
+  const poor = clone(s); poor.clubs[uc].budget = 149;
+  const a0 = F.upgradeAcademy(poor);
+  if (!a1.ok || a1.price !== academyCost(1) || !a2.ok || a2.price !== academyCost(2) || a3.ok || u.academy.level !== 3 ||
+      u.ledger.academy !== academyCost(1) + academyCost(2) || uclub.budget !== 1000 - academyCost(1) - academyCost(2) || a0.ok || a0.why !== 'NOT ENOUGH MONEY') {
+    errs.push(`upgrades ${a1.price}/${a2.price}/${a3.why}/${a0.why}`);
+  }
+  const L = u.ledger;
+  if (L.start + L.gate + L.tin - L.tout - L.fees - L.academy !== uclub.budget) errs.push('ledger with academy');
+  const pq = proCareer(102, 6, 1);
+  if (F.upgradeAcademy(pq).ok) errs.push('academy in a pro career');
+  check('academy', errs.length === 0, `3 prospects aged 16-17 each summer: ${rows.join(', ')}; promote one (3 seasons; refused with a full squad), the rest gone; ` +
+    `upgrades $${academyCost(1)}K / $${academyCost(2)}K in ledger.academy, refused at level 3, short of money and in a pro career` +
+    `${errs.length ? ': ' + errs.slice(0, 5).join('; ') : ''}`);
+}
+
+// A stored v1 save (the format before Phase 4) loads, upgrades to v2 and plays on.
+function toV1(state) {
+  const o = clone(state);
+  o.v = 1;
+  for (const p of o.players) { delete p.inj; delete p.ban; delete p.book; delete p.con; }
+  delete o.ledger.fees; delete o.ledger.academy;
+  delete o.academy;
+  if (o.review) delete o.review.renewals;
+  return o;
+}
+function v1Checks() {
+  const errs = [], rows = [];
+  const cases = [];
+  const m = mgrCareer(111, 3);
+  for (let i = 0; i < 6; i++) F.playRound(m, null);
+  cases.push(['manager mid-season', m]);
+  const p = proCareer(112, 7, 2);
+  while (p.phase === 'season') F.playRound(p, null);
+  cases.push(['pro review', p]);
+  const d = mgrCareer(113, 1);
+  for (let g = 0; g < 200 && d.phase !== 'done'; g++) { if (d.phase === 'season') F.playRound(d, null); else F.nextSeason(d, -1); }
+  cases.push(['manager done', d]);
+  for (const [lab, st] of cases) {
+    // a v1 save has no injuries, bookings, fees or academy yet
+    const src = clone(st);
+    for (const q of src.players) { q.inj = 0; q.ban = 0; q.book = 0; }
+    src.ledger.fees = 0; src.ledger.academy = 0;
+    const v1 = toV1(src), text = JSON.stringify(v1);
+    const storage = { m: new Map([[SAVE_KEY, text]]), getItem(k) { return this.m.has(k) ? this.m.get(k) : null; }, setItem(k, v) { this.m.set(k, v); } };
+    const got = load(storage);
+    if (!got) { errs.push(`${lab}: v1 save did not load`); continue; }
+    if (got.v !== 2 || got.rng !== v1.rng || got.seed !== v1.seed) errs.push(`${lab}: v ${got.v}, rng moved`);
+    if (!got.players.every(q => q.inj === 0 && q.ban === 0 && q.book === 0 && q.con === initialCon(got.seed, q.id))) errs.push(`${lab}: defaults`);
+    if (JSON.stringify(got.academy) !== '{"level":1,"prospects":[]}' || got.ledger.fees !== 0 || got.ledger.academy !== 0) errs.push(`${lab}: academy / ledger defaults`);
+    if (got.review && JSON.stringify(got.review.renewals) !== '[]') errs.push(`${lab}: renewals default`);
+    const again = decode(encode(got));
+    if (!again || encode(again) !== encode(got) || JSON.parse(encode(got)).v !== 2) errs.push(`${lab}: re-encode as v2`);
+    // the upgraded career plays on
+    try {
+      if (got.phase === 'season') F.playRound(got, null);
+      else if (got.phase === 'review') F.nextSeason(got, -1);
+      if (decode(encode(got)) === null) errs.push(`${lab}: invalid after playing on`);
+    } catch (e) { errs.push(`${lab}: ${e.message}`); }
+    // a v1 save that already has a v2 field, or a broken v1 player, is refused
+    const mixed = clone(v1); mixed.players[0].con = 2;
+    const broken = clone(v1); delete broken.players[0].fit;
+    const noLedger = clone(v1); delete noLedger.ledger;
+    if (decode(JSON.stringify(mixed)) !== null || decode(JSON.stringify(broken)) !== null || decode(JSON.stringify(noLedger)) !== null) errs.push(`${lab}: bad v1 accepted`);
+    rows.push(lab);
+  }
+  check('save-v1-upgrade', errs.length === 0, `v1 saves (${rows.join(', ')}) load from storage, get inj/ban/book 0, con = initialCon(seed, id), ledger fees/academy 0, ` +
+    `academy level 1, no renewals; rng untouched; re-encode as v2 and play on; mixed or broken v1 saves -> null` +
+    `${errs.length ? ': ' + errs.slice(0, 4).join('; ') : ''}`);
+}
+
 // ---- main ---------------------------------------------------------------------------------------
+const ONLY_EXTRAS = process.argv.includes('--extras');
+if (ONLY_EXTRAS) {
+  injuryBanChecks(); availabilityChecks(); contractChecks(); academyChecks(); v1Checks();
+  console.log(`${failed ? 'FAILED' : 'OK'}: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
 worldChecks();
 scheduleChecks();
 kitChecks();
@@ -1076,7 +1579,8 @@ for (const mode of ['manager', 'player']) {
     const lab = `${mode}/${seed}`;
     const ok = st.errs.length === 0 && st.played >= 20 && st.abandoned.length === 3 && st.live === 1 && st.home > 0 && st.away > 0;
     check(`career ${lab}`, ok, `${st.rounds} rounds, ${st.played} played (${st.home} home / ${st.away} away), abandoned ${st.abandoned.join('/')}, ` +
-      (mode === 'manager' ? `buys ${st.buys} sells ${st.sells} bids ${st.bidsAccepted} swaps ${st.swaps} tactics ${st.tactics}` : `points spent ${st.points}`) +
+      (mode === 'manager' ? `buys ${st.buys} sells ${st.sells} bids ${st.bidsAccepted} swaps ${st.swaps} tactics ${st.tactics} ` +
+        `renewed ${st.renewed} released ${st.released} promoted ${st.promoted} academy upgrades ${st.upgrades}` : `points spent ${st.points}`) +
       `, offers taken ${st.offersTaken}, refused ${st.refused}, live ${st.live}, specs ${st.specChecks}, grade ${st.grade} (${st.score})` +
       `${st.errs.length ? ' ERR: ' + [...new Set(st.errs)].slice(0, 4).join(' | ') : ''}`);
     careerRows.push({ lab, st });
@@ -1103,6 +1607,12 @@ rotateChecks();
 dfVerdictChecks();
 reasonChecks();
 proArcChecks();
+pensChecks();
+injuryBanChecks();
+availabilityChecks();
+contractChecks();
+academyChecks();
+v1Checks();
 
 // save round trip + fuzz on states from many phases
 {

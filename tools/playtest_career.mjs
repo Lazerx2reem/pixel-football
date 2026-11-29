@@ -82,7 +82,32 @@ function buildLateStates() {
     while (s.phase === 'season' && s.round < 12) F.playRound(s, null);
     if (s.phase === 'season' && F.tiredStarters(s) > 0) mgrMid = s;
   }
-  return { proReview, mgrReview5, mgrMid, mgrDone: m.phase === 'done' ? m : null, ms: Date.now() - t0 };
+  // manager at the first cup round (QF, round 4): a played cup tie (shoot-out checks)
+  const cupTie = F.newCareer({ seed: 616161, mode: 'manager', difficulty: 1, club: 2 });
+  while (cupTie.round < 4) F.playRound(cupTie, null);
+  // Phase 4: a manager mid-season with an injured starter, an injured and a suspended bench
+  // player (squad tags, the refused swap, the match cover, the academy upgrade)
+  const mgrInj = F.newCareer({ seed: 828282, mode: 'manager', difficulty: 1, club: 4 });
+  F.closeWindow(mgrInj);
+  for (let i = 0; i < 3; i++) F.playRound(mgrInj, null);
+  {
+    const c = mgrInj.clubs[4], P = mgrInj.players;
+    for (const pid of c.squad) { P[pid].inj = 0; P[pid].ban = 0; P[pid].fit = 100; }
+    const bench = c.squad.filter((pid) => c.lineup.indexOf(pid) < 0 && P[pid].pos !== 0);
+    P[c.lineup[3]].inj = 2; P[bench[0]].inj = 3; P[bench[1]].ban = 1;
+    const add = Math.max(0, 400 - c.budget);
+    c.budget += add; mgrInj.ledger.start += add;
+  }
+  // a manager season-1 review with three contracts to renew and three prospects
+  let mgrReview1 = null;
+  for (let k = 0; k < 6 && !mgrReview1; k++) {
+    const s = F.newCareer({ seed: 838383 + k, mode: 'manager', difficulty: 1, club: 5 });
+    for (const pid of s.clubs[5].squad.slice(1, 4)) s.players[pid].con = 1;
+    while (s.phase === 'season') F.playRound(s, null);
+    if (s.review.renewals.length === 3 && s.academy.prospects.length === 3 && s.clubs[5].squad.length === 8 &&
+      s.review.renewals.every((x) => x.fee <= s.clubs[5].budget / 3)) mgrReview1 = s;
+  }
+  return { proReview, mgrReview5, mgrMid, mgrDone: m.phase === 'done' ? m : null, cupTie, mgrInj, mgrReview1, ms: Date.now() - t0 };
 }
 
 // ---- page helpers ----------------------------------------------------------------------
@@ -152,7 +177,7 @@ function makeRun(page, tag) {
   // Title -> CAREER -> root.
   R.toCareer = async () => {
     const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (3 - menu + 6) % 6);
+    await R.press('ArrowDown', (3 - menu + 7) % 7);
     const m3 = await page.evaluate(() => __pf.app.menu);
     await R.press('Enter');
     const ok = await R.waitScreen('root');
@@ -203,15 +228,16 @@ function makeRun(page, tag) {
       side, human: sp.human, home: sp.home, away: sp.away, lock: sp.lock.slice(), pids: sp.pids.slice(),
       appScreen: app.screen, mode: app.mode, cscreen: __pf.career.screen, matchMode: m.mode,
       ctrlOk: t.ctrl === __pf.slot && o.ctrl === null, twoPlayer: __pf.input.twoPlayer,
-      keepFocus: __pf.scene.keepFocus, teamLock: t.lock, oppLock: o.lock,
+      keepFocus: __pf.scene.keepFocus, teamLock: t.lock, oppLock: o.lock, feel: m.feel,
       live: saved && saved.live, stateLive: __pf.career.state.live, round: __pf.career.state.round, sheets,
     };
   }, SAVE_KEY);
-  // Run to full time and past the result delay; return the score.
+  // Run to match over (full time, and a cup tie's shoot-out if level) and past the result
+  // delay; return the score.
   R.runToResult = () => page.evaluate(() => {
     const { ST } = __pf; const inp = __pf.input; inp.down.fill(0); inp.latch.fill(0);
     let g = 0;
-    while (__pf.match.state !== ST.FULLTIME && g++ < 40000) { if (__pf.match.state === ST.HALFTIME) __pf.match.skip = true; __pf.step(1); }
+    while ((__pf.match.state !== ST.FULLTIME || __pf.match.pensDue) && g++ < 80000) { if (__pf.match.state === ST.HALFTIME) __pf.match.skip = true; __pf.step(1); }
     __pf.step(120);
     return { ft: __pf.match.state === ST.FULLTIME, stateT: __pf.match.stateT, score: Array.from(__pf.match.score) };
   });
@@ -221,6 +247,7 @@ function makeRun(page, tag) {
 // ---- the suite (one URL variant) ------------------------------------------------------
 async function runSuite(browser, run, late) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });   // no goal replays (phase 2.3) in this suite
   const page = await ctx.newPage();
   const errors = [], badRequests = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -441,6 +468,7 @@ async function runSuite(browser, run, late) {
       pm && s.appScreen === 1 && s.mode === 'career' && s.cscreen === 'match' && s.side === side && s.human === side && s.ctrlOk &&
       !s.twoPlayer && s.keepFocus === false && s.teamLock === -1 && s.live === 1 && s.stateLive === 1 && s.sheets.every((n) => n > 0),
       `side ${s.side}, ${s.home} v ${s.away}, live saved ${s.live}, shirt px in sheets 1/0/6/5: ${s.sheets.join('/')}, keepFocus ${s.keepFocus}`);
+    R.check(`${label} fixture: the played career match has the feel option on`, s.feel === true, `m.feel ${s.feel}`);
     // The human side moves (right, then left), all in one evaluate.
     const mv = await page.evaluate(() => {
       const { ST } = __pf; const inp = __pf.input, m = __pf.match, side = __pf.app.side;
@@ -577,7 +605,7 @@ async function runSuite(browser, run, late) {
     R.check('SAVE AND EXIT -> title with the state saved', tScreen === 0 && sv === before, `screen ${tScreen}, saved equals state ${sv === before}`);
     const h = await R.hashes();
     R.check('after SAVE AND EXIT the boot hashes match again', sameAsBoot(h), hashDetail(h));
-    await R.press('ArrowDown', ((0 - (await page.evaluate(() => __pf.app.menu))) + 6) % 6);
+    await R.press('ArrowDown', ((0 - (await page.evaluate(() => __pf.app.menu))) + 7) % 7);
     // 1 PLAYER now goes through the team pickers and the match-up (teams spec): ENTER x4
     await R.press('Enter', 3);
     await R.press('Enter', 1, 300);
@@ -829,6 +857,83 @@ async function runSuite(browser, run, late) {
     await R.toCareer();
     return R.rootIds();
   };
+
+  // ---- a played cup tie that ends level: the shoot-out (phase 2.1) ---------------------------
+  // Forced level in the last second; app.committed stays false through the pause before the
+  // shoot-out and the shoot-out itself (handleUi runs on real frames in between), and becomes
+  // true at match over with the report's pens = the shoot-out played.
+  const toLevelCupTie = async (label) => {
+    await inject(late.cupTie);
+    await R.press('Enter');
+    await R.waitScreen('hub');
+    const { s } = await playFixture(label);
+    const ft = await page.evaluate(() => {
+      const { ST } = __pf; const inp = __pf.input; inp.down.fill(0); inp.latch.fill(0);
+      const m = __pf.match; let g = 0;
+      while (m.state !== ST.FULLTIME && g++ < 40000) {
+        if (m.state === ST.HALFTIME) m.skip = true;
+        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+        __pf.step(1);
+      }
+      return { pens: m.pens, due: m.pensDue, state: m.state, round: __pf.career.state.round };
+    });
+    await sleep(200);
+    ft.committedAtFt = await page.evaluate(() => __pf.app.committed);
+    return { s, ft };
+  };
+  if (late.cupTie) {
+    const { s, ft } = await toLevelCupTie('cup');
+    await page.evaluate(() => { const { ST } = __pf; let g = 0; while (__pf.match.state !== ST.PENS && g++ < 2000) __pf.step(1); __pf.step(70); });
+    await sleep(250);
+    const mid = await page.evaluate(() => ({ st: __pf.match.state, committed: __pf.app.committed, live: __pf.career.state.live, n: __pf.match.pk.n }));
+    await R.pal('cup-shootout');
+    const end = await page.evaluate(() => {
+      const { ST } = __pf; const m = __pf.match; let g = 0, committed = 0;
+      while ((m.state !== ST.FULLTIME || m.pensDue) && g++ < 80000) { __pf.step(1); if (__pf.app.committed) committed++; }
+      __pf.step(120);
+      return { done: m.pensDone, pens: Array.from(m.pensScore), committedInSteps: committed };
+    });
+    await sleep(250);
+    const res = await page.evaluate(() => {
+      const st = __pf.career.state, f = st.report && st.report.fixture;
+      return { committed: __pf.app.committed, round: st.round, live: st.live, played: f ? f.played : -1, pens: f && f.pens ? f.pens.slice() : null,
+        panel: [__pf.app.pens0, __pf.app.pens1], hg: f ? f.hg : -1, ag: f ? f.ag : -1 };
+    });
+    const text = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.pal('cup-shootout-result');
+    R.check('cup tie forced level: FULLTIME with the shoot-out due -> PENS; not committed before or during the shoot-out',
+      s.appScreen === 1 && ft.pens && ft.due && ft.state === 5 && !ft.committedAtFt && mid.st === 6 && !mid.committed && mid.live === 1 && end.committedInSteps === 0,
+      `pens option ${ft.pens}, due ${ft.due}, committed at FULLTIME ${ft.committedAtFt}, in PENS ${mid.committed} (state ${mid.st}, live ${mid.live})`);
+    R.check('cup tie: committed at match over with the played shoot-out (report pens = m.pensScore = result panel)',
+      end.done && res.committed && res.round === ft.round + 1 && res.live === 0 && res.played === 1 && res.hg === res.ag &&
+      JSON.stringify(res.pens) === JSON.stringify(end.pens) && JSON.stringify(res.panel) === JSON.stringify(end.pens) &&
+      /PENALTIES/.test(text) && /YOU (WIN|LOSE)/.test(text),
+      `shoot-out ${end.pens.join('-')}, report pens ${res.pens && res.pens.join('-')}, panel ${res.panel.join('-')}, round ${ft.round} -> ${res.round}`);
+    await R.press('Enter', 1, 50);
+    await R.waitScreen('report');
+    await R.waitGuard();
+    await R.reportToHub(null);
+
+    // SIM SHOOT-OUT from the pause menu, mid shoot-out: a simulated shoot-out is committed
+    const b = await toLevelCupTie('cup-sim');
+    await page.evaluate(() => { const { ST } = __pf; let g = 0; while (__pf.match.state !== ST.PENS && g++ < 2000) __pf.step(1); __pf.step(40); });
+    await R.press('Escape', 1, 150);
+    const ptext = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.press('ArrowDown');
+    await R.pal('pause-sim-shootout');
+    await R.press('Enter', 1, 50);
+    const rep = await R.waitScreen('report');
+    const sim = await page.evaluate(() => {
+      const st = __pf.career.state, f = st.report && st.report.fixture;
+      return { round: st.round, live: st.live, played: f ? f.played : -1, pens: f && f.pens ? f.pens.slice() : null, hg: f ? f.hg : -1, ag: f ? f.ag : -1, paused: __pf.app.paused };
+    });
+    R.check('cup tie: pause in the shoot-out reads SIM SHOOT-OUT; choosing it commits a simulated shoot-out (played 1, level score kept)',
+      /SIM SHOOT-OUT/.test(ptext) && !/SIM TO FULL TIME/.test(ptext) && rep && !sim.paused && sim.round === b.ft.round + 1 && sim.live === 0 && sim.played === 1 &&
+      sim.hg === sim.ag && Array.isArray(sim.pens) && sim.pens[0] !== sim.pens[1],
+      `pause rows '${ptext}', report ${sim.hg}-${sim.ag} pens ${sim.pens && sim.pens.join('-')}, played ${sim.played}`);
+    await R.waitGuard();
+    await R.reportToHub(null);
+  }
   if (late.mgrMid) {
     const ids = await inject(late.mgrMid);
     await R.press('Enter');
@@ -862,6 +967,142 @@ async function runSuite(browser, run, late) {
     R.check('pre-match: LEFT opens the squad, Esc returns to the pre-match, Esc again to the hub', sq && pm && hb);
     await R.press('Escape', 1, 150);
   } else R.check('late: Node built a mid-season state with tired starters', false, 'no seed produced one');
+  // ---- Phase 4: squad tags, the refused swap, the match cover, the academy upgrade ------------
+  if (late.mgrInj) {
+    const L0 = late.mgrInj, uc = L0.userClub;
+    const ids = await inject(L0);
+    await R.press('Enter');
+    const hub = await R.waitScreen('hub');
+    await R.hubGo('squad');
+    await R.waitScreen('squad');
+    await R.pal('squad-tags');
+    const texts = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s));
+    const want = ['INJ 2', 'INJ 3', 'BAN 1', 'CON'];
+    R.check('squad: INJ n / BAN n tags on the unavailable players and a CON column (manager)', ids[0] === 'continue' && hub && want.every((w) => texts.includes(w)),
+      `found ${want.filter((w) => texts.includes(w)).join(', ')}`);
+    // mark the injured bench player, then ENTER on a starter: refused at once, line-up kept
+    const P = L0.players, club = L0.clubs[uc];
+    const injB = club.squad.find((pid) => P[pid].inj === 3);
+    const q0 = await page.evaluate((pid) => ({ rows: __pf.career.ui.squadRows.map((r) => r.pid), sel: __pf.career.ui.sel.squad }), injB);
+    const ri = q0.rows.indexOf(injB);
+    await R.press('ArrowDown', ri - q0.sel);
+    await R.press('Enter');
+    await R.press('ArrowUp', ri - 4);
+    await R.press('Enter');
+    const q1 = await page.evaluate(() => { const u = __pf.career.ui, s = __pf.career.state; return { msg: u.msg, mark: u.mark, confirm: !!u.confirm, lineup: s.clubs[s.userClub].lineup.slice() }; });
+    await R.pal('squad-refused');
+    const name = F.dispName(P[injB]);
+    R.check('squad: an injured player cannot come into the five (refused with "<NAME> IS INJURED", no question, line-up unchanged)',
+      ri > 4 && q1.msg === name + ' IS INJURED' && !q1.confirm && q1.mark === -1 && q1.lineup.join() === club.lineup.join(), `row ${ri}, '${q1.msg}', confirm ${q1.confirm}`);
+    await R.press('Escape');
+    await R.waitScreen('hub');
+    // ACADEMY: UPGRADE asks (NO selected), YES pays $150K into ledger.academy
+    await R.hubGo('academy');
+    const ac = await R.waitScreen('academy');
+    await R.pal('academy');
+    await R.press('Enter');
+    const c0 = await page.evaluate(() => (__pf.career.ui.confirm ? __pf.career.ui.confirm.sel : -1));
+    await R.pal('academy-confirm');
+    await R.press('ArrowRight'); await R.press('Enter');
+    const a1 = JSON.parse(await R.stateJson());
+    await R.pal('academy-upgraded');
+    const sv = await R.saved();
+    R.check('hub ACADEMY: UPGRADE asks with NO selected; YES pays $150K (ledger.academy), level 2, saved',
+      ac && c0 === 0 && a1.academy.level === 2 && a1.ledger.academy === 150 && a1.clubs[uc].budget === club.budget - 150 && sv && sv.academy.level === 2,
+      `confirm ${c0}, level ${a1.academy.level}, ledger.academy ${a1.ledger.academy}, budget ${club.budget} -> ${a1.clubs[uc].budget}`);
+    await R.press('Escape');
+    await R.waitScreen('hub');
+    // QUICK SIM with the injured starter: covered for the match, the report says who played
+    await R.hubGo('sim');
+    await sleep(80);
+    await R.press('ArrowDown'); await R.press('Enter');
+    const rep = await R.waitScreen('report');
+    const s2 = JSON.parse(await R.stateJson());
+    const injS = club.lineup[3];
+    const node = clone(L0); F.upgradeAcademy(node); F.playRound(node, null);
+    const d = firstDiff(node, s2);
+    const cover = s2.report.news.find((n) => / INJURED - .* PLAYS$/.test(n));
+    R.check('QUICK SIM with an injured starter: he is covered for the match, the report says who plays; equals Node',
+      rep && s2.report.fixture && s2.report.fixture.pids.indexOf(injS) < 0 && !!cover && d === null, `'${cover}'${d ? '; first difference ' + d : ''}`);
+    await R.reportToHub('report-cover');
+    await R.press('Escape', 1, 150);
+  } else R.check('late: Node built the injured-squad state', false);
+  if (late.mgrReview1) {
+    const L1 = late.mgrReview1, uc = L1.userClub, P = L1.players;
+    const ids = await inject(L1);
+    await R.press('Enter');
+    const rv = await R.waitScreen('review');
+    const pg0 = await page.evaluate(() => ({ pages: __pf.career.ui.reviewPages.slice(), page: __pf.career.ui.page }));
+    await R.pal('review-renewals');
+    const xs = L1.review.renewals.map((x) => clone(x));
+    // RENEW the first (NO selected first; YES pays)
+    await R.press('Enter');
+    const c0 = await page.evaluate(() => (__pf.career.ui.confirm ? __pf.career.ui.confirm.sel : -1));
+    await R.press('ArrowRight'); await R.press('Enter');
+    const s1 = JSON.parse(await R.stateJson());
+    R.check('review: manager pages start RENEWALS, ACADEMY; RENEW asks (NO selected), YES pays the fee into ledger.fees, 2-3 seasons',
+      ids[0] === 'continue' && rv && pg0.pages.join() === 'renewals,academy,table,awards,dev,retired,offers' && pg0.page === 0 && c0 === 0 &&
+      s1.review.renewals.length === 2 && s1.ledger.fees === xs[0].fee && s1.clubs[uc].budget === L1.clubs[uc].budget - xs[0].fee && s1.players[xs[0].pid].con >= 2,
+      `pages ${pg0.pages.join('>')}, confirm ${c0}, pending ${s1.review.renewals.length}, fees ${s1.ledger.fees}`);
+    // a reload mid-review keeps the pending choices
+    const sv1 = await page.evaluate((k) => localStorage.getItem(k), SAVE_KEY);
+    await reload();
+    await R.toCareer();
+    await R.press('Enter');
+    const rv2 = await R.waitScreen('review');
+    const back = await page.evaluate(() => ({ s: JSON.stringify(__pf.career.state), pg: __pf.career.ui.reviewPages[__pf.career.ui.page] }));
+    R.check('review: a reload mid-review resumes on RENEWALS with the undecided contracts (state = save)',
+      rv2 && back.pg === 'renewals' && back.s === sv1 && JSON.parse(back.s).review.renewals.length === 2, `page ${back.pg}`);
+    // RELEASE the next; the last cannot go (the squad is down to 7)
+    await R.press('ArrowRight'); await R.press('Enter');
+    await R.press('ArrowRight'); await R.press('Enter');
+    const s2 = JSON.parse(await R.stateJson());
+    await R.pal('review-renewals-done');
+    await R.press('Enter');
+    const r3 = await page.evaluate(() => ({ msg: __pf.career.ui.msg, confirm: !!__pf.career.ui.confirm, col: __pf.career.ui.renCol }));
+    await R.pal('review-renewals-refused');
+    R.check('review: RELEASE frees him (free agent); the next RELEASE below 7 players is refused with the reason',
+      s2.players[xs[1].pid].club === -1 && s2.review.renewals.length === 1 && s2.clubs[uc].squad.length === 7 && r3.col === 1 && !r3.confirm && r3.msg === 'YOU MUST KEEP 7 PLAYERS',
+      `club ${s2.players[xs[1].pid].club}, squad ${s2.clubs[uc].squad.length}, '${r3.msg}'`);
+    // CONTINUE with one undecided: asked first
+    await R.press('ArrowDown'); await R.press('Enter');
+    const c4 = await page.evaluate(() => (__pf.career.ui.confirm ? __pf.career.ui.confirm.lines[0] : ''));
+    await R.press('ArrowRight'); await R.press('Enter');
+    const ap = await page.evaluate(() => __pf.career.ui.reviewPages[__pf.career.ui.page]);
+    await R.pal('review-academy');
+    const pr = L1.academy.prospects.slice();
+    await R.press('Enter');
+    const c5 = await page.evaluate(() => (__pf.career.ui.confirm ? __pf.career.ui.confirm.lines[0] : ''));
+    await R.press('ArrowRight'); await R.press('Enter');
+    const s5 = JSON.parse(await R.stateJson());
+    await R.pal('review-academy-promoted');
+    R.check('review: CONTINUE with an undecided contract asks first; ACADEMY intake of 3 -> PROMOTE asks, YES: he joins on 3 seasons, the others go',
+      /1 CONTRACT NOT DECIDED/.test(c4) && ap === 'academy' && /^PROMOTE /.test(c5) && s5.players[pr[0]].club === uc && s5.players[pr[0]].con === 3 &&
+      s5.academy.prospects.length === 0 && s5.clubs[uc].squad.length === 8, `'${c4}', '${c5}', prospects left ${s5.academy.prospects.length}`);
+    // on through the review: the money lines show RENEWALS; STAY -> season 2 = Node
+    await R.press('Enter');                       // CONTINUE -> table
+    await R.press('Enter');                       // -> awards
+    const aw = await page.evaluate(() => __pf.career.ui.reviewPages[__pf.career.ui.page]);
+    await R.pal('review-awards-money');
+    const texts = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s));
+    R.check('review awards: the money lines include RENEWALS (-fee) and ACADEMY', aw === 'awards' && texts.includes('RENEWALS') && texts.includes('-$' + xs[0].fee + 'K') && texts.includes('ACADEMY'),
+      `page ${aw}`);
+    for (let g = 0; g < 4; g++) {
+      const pg = await page.evaluate(() => __pf.career.ui.reviewPages[__pf.career.ui.page]);
+      if (pg === 'offers') break;
+      await R.press('Enter', 1, 100);
+    }
+    await R.pal('review-offers-manager');
+    await R.press('Enter');
+    const hub = await R.waitScreen('hub');
+    const s6 = JSON.parse(await R.stateJson());
+    const node = clone(L1);
+    F.renewContract(node, xs[0].pid); F.releaseContract(node, xs[1].pid); F.promoteProspect(node, 0); F.nextSeason(node, -1);
+    const d = firstDiff(node, s6);
+    R.check('review: STAY -> season 2 hub (the undecided contract settled); equals Node', hub && s6.season === 2 && d === null,
+      `season ${s6.season}${d ? '; first difference ' + d : ''}`);
+    await R.press('Escape', 1, 150);
+  } else R.check('late: Node built a manager review with three renewals', false);
   if (late.proReview) {
     const ids = await inject(late.proReview);
     await R.press('Enter');
@@ -941,7 +1182,9 @@ async function runSuite(browser, run, late) {
       'table', 'fixtures', 'cup', 'stats', 'transfers', 'pro', 'confirm-quicksim', 'prematch-home', 'prematch-away', 'match-home', 'result-home', 'pause-menu',
       'report-home-p1', 'report-home-p2', 'review-table', 'review-awards', 'review-dev', 'review-retired', 'review-offers', 'review5-end', 'summary',
       'squad-gk-confirm', 'squad-out-of-position', 'squad-rotate-off', 'transfers-row', 'transfers-card', 'report-simulated-rest', 'root-after-hub-esc',
-      'wiz-name-max', 'hub-tired', 'confirm-quicksim-tired', 'mid-stats', 'mid-prematch', 'review5-awards'];
+      'wiz-name-max', 'hub-tired', 'confirm-quicksim-tired', 'mid-stats', 'mid-prematch', 'review5-awards',
+      'squad-tags', 'squad-refused', 'academy', 'academy-confirm', 'academy-upgraded', 'report-cover-p1', 'report-cover-p2', 'review-renewals',
+      'review-renewals-done', 'review-renewals-refused', 'review-academy', 'review-academy-promoted', 'review-awards-money', 'review-offers-manager'];
     frameSummary(R.pals, R.check);
     const miss = need.filter((n) => !R.screens.has(n));
     R.check('screen coverage', miss.length === 0, miss.length ? 'not reached: ' + miss.join(', ') : `${need.length} required screens reached`);

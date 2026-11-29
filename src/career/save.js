@@ -1,9 +1,14 @@
 // Career mode: save slot (spec 5.9). Pure; never logs; decode never throws.
+// Format v2 (Phase 4: injuries, bans, contracts, the academy). A v1 save is upgraded on load:
+// the new fields get their defaults BEFORE the strict check (no rng use), then v = 2.
 //
 // API:
-//   SAVE_KEY = 'floodlight-fives.career.v1'
+//   SAVE_KEY = 'floodlight-fives.career.v1'   (the key stays; the stored object's v is 2)
+//   SAVE_V = 2
 //   encode(state) -> string
 //   decode(string) -> state | null    full validation; `table` is recomputed from `results`
+//   upgradeV1(object) -> object       fills the v2 defaults into a parsed v1 save (throws on
+//                                     anything that is not v1-shaped; decode turns that into null)
 //   load(storage) -> state | null     storage = window.localStorage (or any getItem/setItem)
 //   store(storage, state) -> boolean
 //   erase(storage) -> boolean
@@ -11,9 +16,11 @@
 import { LOOKS, ROUND_KIND, ROUNDS, SEASONS, SQUAD } from './data.js';
 import { XP_PER_POINT } from './model.js';
 import { leagueFromSeats, computeTable, tieWinner, roundFixtures } from './schedule.js';
-import { MONEY_MAX, NEWS_MAX, NEWS_LEN, validSurname } from './flow.js';
+import { MONEY_MAX, NEWS_MAX, NEWS_LEN, REPORT_NEWS_MAX, validSurname } from './flow.js';
+import { EXTRAS, initialCon } from './extras.js';
 
 export const SAVE_KEY = 'floodlight-fives.career.v1';
+export const SAVE_V = 2;
 
 export function encode(state) { return JSON.stringify(state); }
 
@@ -41,6 +48,7 @@ export function decode(text) {
   try {
     if (typeof text !== 'string' || text.length > 4000000) return null;
     const s = JSON.parse(text);
+    if (isObj(s) && s.v === 1) upgradeV1(s);
     check(s);
     s.table = computeTable(s.results);
     return s;
@@ -76,9 +84,32 @@ const RAT = 99999;
 
 const TOP = ['v', 'seed', 'rng', 'mode', 'difficulty', 'season', 'round', 'phase', 'live', 'window',
   'userClub', 'proId', 'clubs', 'players', 'freeAgents', 'seats', 'league', 'cup', 'results', 'table',
-  'bids', 'offers', 'objective', 'news', 'history', 'review', 'pro', 'report', 'autoRotate', 'ledger'];
+  'bids', 'offers', 'objective', 'news', 'history', 'review', 'pro', 'report', 'autoRotate', 'ledger', 'academy'];
 const PKEYS = ['id', 'first', 'name', 'age', 'pos', 'pac', 'sho', 'pas', 'def', 'gk', 'pot', 'look',
-  'fit', 'club', 's', 'c', 'val'];
+  'fit', 'club', 's', 'c', 'val', 'inj', 'ban', 'book', 'con'];
+const TOP_V1 = TOP.filter(k => k !== 'academy');
+const PKEYS_V1 = PKEYS.slice(0, 17);
+const REVIEW_KEYS = ['dev', 'retired', 'prize', 'budgetDelta', 'bonusPoints', 'awards',
+  'budgetStart', 'gate', 'transfersIn', 'transfersOut', 'renewals'];
+
+// v1 -> v2: every v1 key must be there and no v2 key yet; the defaults are inj 0, ban 0,
+// book 0, con initialCon(seed, id) (a hash: no rng draw, so loading never moves the career
+// rng), ledger fees / academy 0, academy level 1 with no prospects, no pending renewals.
+export function upgradeV1(s) {
+  obj(s, TOP_V1);
+  int32(s.seed);
+  arr(s.players, 1, 5000);
+  s.players.forEach((p, i) => {
+    obj(p, PKEYS_V1);
+    p.inj = 0; p.ban = 0; p.book = 0; p.con = initialCon(s.seed, i);
+  });
+  obj(s.ledger, ['start', 'gate', 'tin', 'tout']);
+  s.ledger.fees = 0; s.ledger.academy = 0;
+  if (s.review !== null) { obj(s.review, REVIEW_KEYS.slice(0, 10)); s.review.renewals = []; }
+  s.academy = { level: 1, prospects: [] };
+  s.v = SAVE_V;
+  return s;
+}
 
 function checkPlayer(p, i) {
   obj(p, PKEYS);
@@ -93,6 +124,7 @@ function checkPlayer(p, i) {
   obj(p.c, ['apps', 'goals', 'assists', 'rat']);
   int(p.c.apps, 0, COUNT); int(p.c.goals, 0, COUNT); int(p.c.assists, 0, COUNT); int(p.c.rat, 0, RAT);
   int(p.val, 0, MONEY_MAX);
+  int(p.inj, 0, 4); int(p.ban, 0, EXTRAS.banRed); int(p.book, 0, EXTRAS.bookLimit - 1); int(p.con, 0, EXTRAS.conMax);
 }
 
 function checkGoal(g, np) {
@@ -133,7 +165,7 @@ function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
 function check(s) {
   obj(s, TOP);
-  need(s.v === 1);
+  need(s.v === SAVE_V);
   int32(s.seed); int32(s.rng);
   oneOf(s.mode, ['manager', 'player']);
   int(s.difficulty, 0, 2);
@@ -144,9 +176,10 @@ function check(s) {
   int(s.userClub, 0, 7);
   int(s.autoRotate, 0, 1);
   // season money counters of the user's club (season review reconciliation)
-  obj(s.ledger, ['start', 'gate', 'tin', 'tout']);
+  obj(s.ledger, ['start', 'gate', 'tin', 'tout', 'fees', 'academy']);
   int(s.ledger.start, 0, MONEY_MAX); int(s.ledger.gate, 0, MONEY_MAX);
   int(s.ledger.tin, 0, MONEY_MAX); int(s.ledger.tout, 0, MONEY_MAX);
+  int(s.ledger.fees, 0, MONEY_MAX); int(s.ledger.academy, 0, MONEY_MAX);
   const manager = s.mode === 'manager';
 
   // players
@@ -280,8 +313,7 @@ function check(s) {
 
   // review
   if (s.phase === 'review') {
-    const r = obj(s.review, ['dev', 'retired', 'prize', 'budgetDelta', 'bonusPoints', 'awards',
-      'budgetStart', 'gate', 'transfersIn', 'transfersOut']);
+    const r = obj(s.review, REVIEW_KEYS);
     int(r.budgetStart, 0, MONEY_MAX); int(r.gate, 0, MONEY_MAX);
     int(r.transfersIn, 0, MONEY_MAX); int(r.transfersOut, 0, MONEY_MAX);
     need(r.budgetStart === s.ledger.start && r.gate === s.ledger.gate &&
@@ -296,7 +328,33 @@ function check(s) {
     int(r.prize, 0, MONEY_MAX); int(r.budgetDelta, 0, MONEY_MAX); int(r.bonusPoints, 0, 99);
     obj(r.awards, ['topScorer', 'best']);
     checkAward(r.awards.topScorer, np, true); checkAward(r.awards.best, np, false);
+    // contracts waiting for RENEW / RELEASE: the manager's own players on 0 seasons
+    arr(r.renewals, 0, SQUAD.MAX);
+    if (r.renewals.length) need(manager && s.season < SEASONS);
+    const rp = [];
+    for (const x of r.renewals) {
+      obj(x, ['pid', 'fee']);
+      int(x.pid, 0, np - 1); int(x.fee, 0, MONEY_MAX);
+      need(owner[x.pid] === s.userClub && s.players[x.pid].con === 0 && rp.indexOf(x.pid) < 0);
+      rp.push(x.pid);
+    }
   } else need(s.review === null);
+  // every player at a club has a contract, except those waiting in the renewals
+  const pending = s.phase === 'review' ? s.review.renewals.map(x => x.pid) : [];
+  for (let i = 0; i < np; i++) if (owner[i] >= 0 && s.players[i].con === 0) need(pending.indexOf(i) >= 0);
+
+  // academy: level 1..3 (manager); this summer's prospects wait outside every squad
+  obj(s.academy, ['level', 'prospects']);
+  int(s.academy.level, 1, EXTRAS.academyMax);
+  arr(s.academy.prospects, 0, EXTRAS.prospects);
+  if (!manager) need(s.academy.level === 1);
+  if (s.academy.prospects.length) need(manager && s.phase === 'review' && s.season < SEASONS);
+  const seenPr = [];
+  for (const pid of s.academy.prospects) {
+    int(pid, 0, np - 1);
+    need(owner[pid] === -3 && s.players[pid].club === -2 && seenPr.indexOf(pid) < 0);
+    seenPr.push(pid);
+  }
 
   // pro
   if (manager) need(s.pro === null);
@@ -308,6 +366,7 @@ function check(s) {
     oneOf(pr.target.kind, ['goals', 'rating']); int(pr.target.value, 0, 999);
     const p = s.players[s.proId];
     need(p.club === s.userClub && (p.pos === 1 || p.pos === 2) && validSurname(p.name));
+    need(p.inj === 0 && p.ban === 0 && p.book === 0);          // the pro is never injured or banned
     need(s.clubs[s.userClub].lineup.indexOf(s.proId) === (p.pos === 2 ? 3 : 2));
   }
 
@@ -328,7 +387,7 @@ function checkReport(r, np) {
   }
   int(r.pos, 1, 8); int(r.gate, 0, MONEY_MAX); int(r.xp, 0, 999); int(r.points, 0, 99);
   int(r.wage, 0, MONEY_MAX);
-  arr(r.news, 0, 16);
+  arr(r.news, 0, REPORT_NEWS_MAX);
   for (const n of r.news) str(n, 0, NEWS_LEN);
   if (r.fixture !== null) {
     const f = obj(r.fixture, ['fi', 'home', 'away', 'hg', 'ag', 'pens', 'human', 'played', 'simFrom', 'goals', 'shots', 'saves', 'pids', 'ratings']);

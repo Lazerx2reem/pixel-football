@@ -10,7 +10,8 @@
 //   checkBid, buyPrice, sellNowPrice); swapLineup, setTactic, spendPoint
 //   setAutoRotate(state, 0|1), tiredStarters(state) -> count of user starters with fit < 70
 //   matchSpec, matchOpts, summarize, simulate, simulateAsPlayed, abandon,
-//   playRound(state, played, opts?) (opts = { simFrom: minute } -> report.fixture.played 2),
+//   playRound(state, played, opts?) (opts = { simFrom: minute } -> report.fixture.played 2;
+//     opts.pens = [h, a]: the shoot-out the user played, for a level cup tie),
 //   recoverLive, endSeason, nextSeason, legacy; objectiveFor, addNews; read helpers below.
 //   clubStrength(state, c) = mean slot overall of the CURRENT line-up; bestStrength(state, c) =
 //   the same for the club's best five (autoPick on a scratch copy, fitness ignored), which is
@@ -24,6 +25,7 @@
 import { Rng } from '../sim/rng.js';
 import { createMatch, stepMatch } from '../sim/match.js';
 import { ST, PSTAT, PSTAT_N } from '../sim/defs.js';
+import { PEN_ORDER, skipPens } from '../sim/pens.js';
 import {
   CLUBS, LOOKS, FIRST_NAMES, fixtureKits, kitSpec, ROUND_LABELS, ROUND_KIND, ROUNDS, SEASONS,
   LEAGUE_PRIZES, CUP_PRIZES, GATE_PER_STAR, PRICE, START_BUDGET_MUL, OBJECTIVE_BONUS_MUL,
@@ -38,14 +40,19 @@ import {
   drawSeats, leagueFromSeats, drawCup, roundFixtures, cupAfterRound, tieWinner, matchSeed,
   shootout, emptyTable, addToTable, standings,
 } from './schedule.js';
+import {
+  EXTRAS, INJ_WEIGHTS, ACADEMY_POT, injuryChance, unavailable, outFor, initialCon, renewFee,
+  academyCost,
+} from './extras.js';
 
 export const MONEY_MAX = 9999999;
 export const NEWS_MAX = 40;
 export const NEWS_LEN = 52;
+export const REPORT_NEWS_MAX = 16;    // a round report's own news lines
 export const ATTRS = ['pac', 'sho', 'pas', 'def'];
 const MATCH_GUARD = 40000;
 const PRO_SLOT = [-1, 2, 3];          // by pro.pos: DF slot 2, FW slot 3
-export const PEN_ORDER = [3, 4, 2, 1, 0];    // shoot-out takers by line-up slot
+export { PEN_ORDER };                         // shoot-out takers by line-up slot (src/sim/pens.js)
 export const TIRED = 70;              // auto-rotation rests starters below this fitness
 
 // ---- small helpers ---------------------------------------------------------------------
@@ -77,7 +84,7 @@ export function addNews(state, line, list) {
   const s = clean(line);
   state.news.push(s);
   while (state.news.length > NEWS_MAX) state.news.shift();
-  if (list) list.push(s);
+  if (list && list.length < REPORT_NEWS_MAX) list.push(s);
 }
 
 function insertSorted(arr, id) {
@@ -93,6 +100,13 @@ function removeId(arr, id) {
 export function isCpu(state, c) { return !(state.mode === 'manager' && c === state.userClub); }
 export function proPlayer(state) { return state.proId >= 0 ? state.players[state.proId] : null; }
 const isProId = (state, pid) => state.proId >= 0 && pid === state.proId;
+// Injured or suspended (Phase 4): never picked, never put in the five (the pro never is).
+const isOut = (state, pid) => !isProId(state, pid) && unavailable(state.players[pid]);
+// '' when he can play, else 'INJURED' or 'SUSPENDED' (the swap refusal and the news).
+export function outWhy(state, pid) {
+  if (!validPid(state, pid) || !isOut(state, pid)) return '';
+  return state.players[pid].inj > 0 ? 'INJURED' : 'SUSPENDED';
+}
 
 export function squadCounts(state, c) {
   let gk = 0, df = 0, fw = 0;
@@ -165,17 +179,25 @@ function keeperJoins(state, c, pid) {
 // an outfielder holds slot 0 (season start), leaving the rest of the manager's five alone.
 function repair(state, c, keeper) {
   if (isCpu(state, c)) { autoPick(state, c); return; }
-  const club = state.clubs[c], lu = club.lineup, P = state.players;
+  const club = state.clubs[c], lu = club.lineup;
   const seen = [];
   for (let s = 0; s < 5; s++) {
     const pid = lu[s];
     if (!(pid >= 0) || club.squad.indexOf(pid) < 0 || seen.indexOf(pid) >= 0) lu[s] = -1;
     else seen.push(pid);
   }
+  fillSlots(state, club, lu, keeper);
+}
+
+// Fills the -1 slots of a line-up from the club's squad (repair, and the per-match cover of
+// an unavailable starter). Injured or suspended players are left out; only when nobody
+// available is left does a slot take the unavailable player back soonest (fewest rounds out).
+function fillSlots(state, club, lu, keeper) {
+  const P = state.players;
   if (lu[0] < 0 || (keeper && P[lu[0]].pos !== 0)) {
     let best = -1, bv = -1;
     for (const pid of club.squad) {
-      if (P[pid].pos !== 0 || lu.indexOf(pid) >= 0) continue;
+      if (P[pid].pos !== 0 || lu.indexOf(pid) >= 0 || isOut(state, pid)) continue;
       const v = effOverall(P[pid], 0, false);
       if (v > bv) { bv = v; best = pid; }
     }
@@ -191,15 +213,31 @@ function repair(state, c, keeper) {
     let best = -1, bv = -1;
     for (const pass of [0, 1]) {
       for (const pid of club.squad) {
-        if (lu.indexOf(pid) >= 0) continue;
+        if (lu.indexOf(pid) >= 0 || isOut(state, pid)) continue;
         if (pass === 0 && (s === 0 ? P[pid].pos !== 0 : P[pid].pos === 0)) continue;
         const v = effOverall(P[pid], s, isProId(state, pid));
         if (v > bv) { bv = v; best = pid; }
       }
       if (best >= 0) break;
     }
+    if (best < 0) {
+      let bo = 1e9;
+      for (const pid of club.squad) {
+        if (lu.indexOf(pid) >= 0) continue;
+        const o = outFor(P[pid]);
+        if (o < bo) { bo = o; best = pid; }
+      }
+    }
     lu[s] = best;
   }
+}
+
+// A copy of a line-up for one match with every unavailable starter replaced (fillSlots).
+function coverLineup(state, c, lu) {
+  let any = false;
+  for (let s = 0; s < 5; s++) if (lu[s] >= 0 && isOut(state, lu[s])) { lu[s] = -1; any = true; }
+  if (any) fillSlots(state, state.clubs[c], lu, false);
+  return lu;
 }
 
 export function canMove(state, pid, to, fee) { return moveWhy(state, pid, to, fee) === ''; }
@@ -239,11 +277,24 @@ export function movePlayer(state, pid, to, fee) {
 // whenever the squad has a free one); then the best (player, slot) pair among the open
 // outfield slots, repeatedly (outfielders while there are enough; ties lower id).
 // val(p, slot, isPro) -> number.
-function pickFive(state, c, val) {
+// avail: leave out the injured and suspended (line-ups); when fewer are available than there
+// are open slots, the unavailable come back in order of fewest rounds out (then id).
+function pickFive(state, c, val, avail) {
   const club = state.clubs[c], lu = [-1, -1, -1, -1, -1];
   const P = state.players;
   if (state.proId >= 0 && P[state.proId].club === c) lu[PRO_SLOT[P[state.proId].pos]] = state.proId;
-  const free = club.squad.filter(pid => lu.indexOf(pid) < 0);   // ascending ids
+  let free = club.squad.filter(pid => lu.indexOf(pid) < 0);   // ascending ids
+  if (avail) {
+    const need = lu.filter(x => x < 0).length;
+    const fit = free.filter(pid => !isOut(state, pid));
+    if (fit.length < need) {
+      const out = free.filter(pid => isOut(state, pid));
+      out.sort((a, b) => (outFor(P[a]) - outFor(P[b])) || (a - b));
+      for (let i = 0; fit.length < need && i < out.length; i++) fit.push(out[i]);
+      fit.sort((a, b) => a - b);
+    }
+    free = fit;
+  }
   if (lu[0] < 0) {
     const anyGk = free.some(pid => P[pid].pos === 0);
     let best = -1, bv = -1;
@@ -274,7 +325,7 @@ function pickFive(state, c, val) {
 }
 
 export function autoPick(state, c) {
-  state.clubs[c].lineup = pickFive(state, c, effOverall);
+  state.clubs[c].lineup = pickFive(state, c, effOverall, true);
 }
 
 function autoPickCpu(state) {
@@ -288,7 +339,8 @@ function sumSlots(state, lu) {
 }
 // Mean slot overall (fitness ignored) of the club's current line-up.
 export function clubStrength(state, c) { return Math.round(sumSlots(state, state.clubs[c].lineup) / 5); }
-// The club's best five from its whole squad (fitness ignored; never the current line-up).
+// The club's best five from its whole squad (fitness, injuries and bans ignored; never the
+// current line-up).
 export function bestFive(state, c) { return pickFive(state, c, (p, s) => slotOverall(p, s)); }
 export function bestStrength(state, c) { return Math.round(sumSlots(state, bestFive(state, c)) / 5); }
 function strengthRank(state) {
@@ -320,7 +372,7 @@ function rotatedLineup(state) {
       let best = -1, bv = effOverall(p, s, false);
       for (const b of club.squad) {
         const q = P[b];
-        if (lu.indexOf(b) >= 0 || isProId(state, b) || q.pos !== SLOT_POS[s]) continue;
+        if (lu.indexOf(b) >= 0 || isProId(state, b) || q.pos !== SLOT_POS[s] || isOut(state, b)) continue;
         if (s === 0 && !(q.fit > p.fit)) continue;
         const v = effOverall(q, s, false);
         if (v > bv) { bv = v; best = b; }
@@ -334,8 +386,10 @@ function rotatedLineup(state) {
 function rotate(state) {
   if (rotates(state)) state.clubs[state.userClub].lineup = rotatedLineup(state);
 }
+// The five a club fields in a match: the user's after auto-rotation; every unavailable
+// starter covered for this match only (the stored line-up keeps him).
 function lineupOf(state, c) {
-  return c === state.userClub ? rotatedLineup(state) : state.clubs[c].lineup;
+  return coverLineup(state, c, c === state.userClub ? rotatedLineup(state) : state.clubs[c].lineup.slice());
 }
 
 export function setAutoRotate(state, v) {
@@ -356,16 +410,28 @@ export function tiredStarters(state) {
 }
 
 // ---- player generation -------------------------------------------------------------------
+// Phase 4 fields on every player: injury rounds, ban matches, bookings, contract seasons.
+function extraFields(state, p, con) {
+  p.inj = 0; p.ban = 0; p.book = 0;
+  p.con = con === undefined ? initialCon(state.seed, p.id) : con;
+  return p;
+}
 function newPlayer(state, rng, pos, age, ovr, club, pot) {
   const o = { id: state.players.length, pos, age, ovr, club };
   if (pot !== undefined) o.pot = pot;
-  return makePlayer(rng, o);
+  return extraFields(state, makePlayer(rng, o));
 }
 function youth(state, rng, pos, club, ageLo, ageHi) {
   const base = club >= 0 ? CLUBS[club].base : 60;
   const age = ri(rng, ageLo, ageHi);
   const ovr = clampi(base - 15 + ri(rng, -3, 3), 42, 66);
-  return _add(state, newPlayer(state, rng, pos, age, ovr, club));
+  const p = newPlayer(state, rng, pos, age, ovr, club);
+  p.con = EXTRAS.youthCon;
+  return _add(state, p);
+}
+// A player who has just joined a club by transfer: a 2-4 season contract.
+function signCon(state, rng, pid) {
+  state.players[pid].con = ri(rng, EXTRAS.boughtMin, EXTRAS.boughtMax);
 }
 
 function generateWorld(state, rng) {
@@ -431,12 +497,13 @@ export function proTargetMet(state) {
 
 function blankState(seed, mode, difficulty, club) {
   return {
-    v: 1, seed, rng: new Rng(seed).s, mode, difficulty, season: 1, round: 0, phase: 'season',
+    v: 2, seed, rng: new Rng(seed).s, mode, difficulty, season: 1, round: 0, phase: 'season',
     live: 0, window: 0, userClub: club, proId: -1, autoRotate: 1,
     clubs: [], players: [], freeAgents: [], seats: [], league: [],
     cup: { qf: [], sf: [null, null], f: null }, results: [], table: emptyTable(),
     bids: [], offers: [], objective: null, news: [], history: [], review: null, pro: null, report: null,
-    ledger: { start: 0, gate: 0, tin: 0, tout: 0 },
+    ledger: { start: 0, gate: 0, tin: 0, tout: 0, fees: 0, academy: 0 },
+    academy: { level: 1, prospects: [] },
   };
 }
 
@@ -477,7 +544,7 @@ export function newCareer(opts) {
     generateWorld(state, rng);
     if (o.mode === 'player') {
       const pr = o.pro;
-      const p = makePro({ id: state.players.length, first: pr.first, name: pr.name, pos: pr.pos, look: pr.look, club: o.club });
+      const p = extraFields(state, makePro({ id: state.players.length, first: pr.first, name: pr.name, pos: pr.pos, look: pr.look, club: o.club }));
       state.proId = p.id;
       state.pro = { xp: 0, points: 0, earned: 0, earnings: 0, wage: proWage(p, CLUBS[o.club].stars), target: null };
       _add(state, p);
@@ -497,7 +564,7 @@ function startSeason(state, rng) {
   autoPickCpu(state);
   rotate(state);
   const uc = state.userClub;
-  state.ledger = { start: state.clubs[uc].budget, gate: 0, tin: 0, tout: 0 };
+  state.ledger = { start: state.clubs[uc].budget, gate: 0, tin: 0, tout: 0, fees: 0, academy: 0 };
   if (state.mode === 'manager') state.objective = objectiveFor(state, uc);
   else {
     state.pro.target = proTarget(state);
@@ -577,6 +644,7 @@ function cpuTransfers(state, rng) {
     if (best >= 0) {
       const from = P[best].club;
       _move(state, best, c, bprice);
+      signCon(state, rng, best);
       moved.push(best);
       if (from === state.userClub || c === state.userClub || bso >= 75) {
         addNews(state, `${CLUBS[c].code} SIGN ${dispName(P[best])} ${from >= 0 ? `FROM ${CLUBS[from].code}` : '(FREE)'}`);
@@ -624,7 +692,7 @@ function backfillOne(state, rng, c, forcePos) {
     if (p.pos !== pos) continue;
     if (best < 0 || overall(p) > overall(state.players[best])) best = pid;
   }
-  if (best >= 0) _move(state, best, c, 0);
+  if (best >= 0) { _move(state, best, c, 0); signCon(state, rng, best); }
   else youth(state, rng, pos, c, 17, 18);
 }
 
@@ -665,6 +733,7 @@ export function buyPlayer(state, pid) {
   if (!r.ok) return r;
   const p = state.players[pid], from = p.club;
   _move(state, pid, state.userClub, r.price);
+  withRng(state, rng => signCon(state, rng, pid));
   pruneBids(state);
   addNews(state, `SIGNED ${dispName(p)} ${from >= 0 ? `FROM ${CLUBS[from].code}` : '(FREE AGENT)'} $${r.price}K`);
   return r;
@@ -702,6 +771,7 @@ export function acceptBid(state, index) {
   if (!r.ok) return r;
   state.bids.splice(index, 1);
   _move(state, r.pid, r.club, r.price);
+  withRng(state, rng => signCon(state, rng, r.pid));
   pruneBids(state);
   addNews(state, `SOLD ${dispName(state.players[r.pid])} TO ${CLUBS[r.club].code} $${r.price}K`);
   return r;
@@ -709,7 +779,9 @@ export function acceptBid(state, index) {
 
 // Swap two of the manager's players: both starters -> swap slots; one starter -> the other
 // takes his slot.
-export function swapLineup(state, a, b) {
+// An injured or suspended player cannot come into the five (refused with INJURED or
+// SUSPENDED); two starters may still trade places.
+export function checkSwap(state, a, b) {
   if (state.mode !== 'manager') return no('MANAGER ONLY');
   if (state.phase === 'done') return no('CAREER OVER');
   const club = state.clubs[state.userClub];
@@ -717,6 +789,15 @@ export function swapLineup(state, a, b) {
   if (club.squad.indexOf(a) < 0 || club.squad.indexOf(b) < 0) return no('NOT IN YOUR SQUAD');
   const la = club.lineup.indexOf(a), lb = club.lineup.indexOf(b);
   if (la < 0 && lb < 0) return no('BOTH ON THE BENCH');
+  const comes = la < 0 ? a : lb < 0 ? b : -1;
+  if (comes >= 0 && outWhy(state, comes)) return no(outWhy(state, comes));
+  return ok();
+}
+export function swapLineup(state, a, b) {
+  const r = checkSwap(state, a, b);
+  if (!r.ok) return r;
+  const club = state.clubs[state.userClub];
+  const la = club.lineup.indexOf(a), lb = club.lineup.indexOf(b);
   if (la >= 0 && lb >= 0) { club.lineup[la] = b; club.lineup[lb] = a; }
   else if (la >= 0) club.lineup[la] = b;
   else club.lineup[lb] = a;
@@ -877,14 +958,17 @@ export function simulateAsPlayed(spec) {
   return summarize(runToEnd(createMatch(o)));
 }
 
-// The rest of an abandoned match (SIM TO FULL TIME) runs with leftProfiles.
+// The rest of an abandoned match (SIM TO FULL TIME) runs with leftProfiles. A shoot-out under
+// way or still to come is dropped (skipPens): the round simulates one instead (shootout()).
 export function abandon(m, spec) {
   const pr = leftProfiles(spec);
   for (let t = 0; t < 2; t++) {
     const tm = m.teams[t];
     tm.ctrl = null; tm.lock = -1; tm.call = 0; tm.skill = pr[t];
   }
-  return runToEnd(m);
+  if (m.state !== ST.PENS) runToEnd(m);
+  skipPens(m);
+  return m;
 }
 
 // ---- playing a round -----------------------------------------------------------------------
@@ -899,14 +983,20 @@ function scoreLine(r) {
 // played = the finished engine match of the user's fixture, or null (quick sim / advance).
 // opts = { simFrom: minute }: the match was abandoned at that minute and the rest simulated
 // (report.fixture.played 2, simFrom = minute); otherwise played 1 for a played match, 0 else.
+// opts.pens = [h, a]: the shoot-out the user played (m.pensScore). Used only for the user's
+// own played fixture, and only when valid: two integers 0..99, not equal, on a cup round
+// whose played score is level. Otherwise ignored, and shootout() decides as for any tie.
 export function playRound(state, played, opts) {
   if (state.phase !== 'season' || state.round < 0 || state.round >= ROUNDS) return null;
   const o = opts && typeof opts === 'object' ? opts : {};
   const simFrom = played && Number.isFinite(o.simFrom) ? clampi(Math.floor(o.simFrom), 0, 90) : -1;
-  return withRng(state, rng => playRoundR(state, played || null, rng, simFrom, false));
+  const pp = o.pens;
+  const pens = played && simFrom < 0 && Array.isArray(pp) && pp.length === 2 && Number.isInteger(pp[0]) && Number.isInteger(pp[1]) &&
+    pp[0] >= 0 && pp[0] <= 99 && pp[1] >= 0 && pp[1] <= 99 && pp[0] !== pp[1] ? [pp[0], pp[1]] : null;
+  return withRng(state, rng => playRoundR(state, played || null, rng, simFrom, false, pens));
 }
 
-function playRoundR(state, played, rng, simFrom, asPlayed) {
+function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
   closeWindowR(state, rng);
   rotate(state);
   const round = state.round, kind = ROUND_KIND[round], P = state.players, uc = state.userClub;
@@ -915,13 +1005,22 @@ function playRoundR(state, played, rng, simFrom, asPlayed) {
   const specs = fx.map((f, fi) => (spec && spec.fi === fi ? spec : buildSpec(state, fi, f, -1)));
   const sums = specs.map(sp => {
     if (sp === spec && played) {
-      if (played.state !== ST.FULLTIME) abandon(played, spec);
+      if (played.state !== ST.FULLTIME || played.pensDue) abandon(played, spec);   // not over: the rest simulated
       return summarize(played);
     }
     if (sp === spec && asPlayed) return simulateAsPlayed(sp);
     return simulate(sp);
   });
   const news = [], res = [];
+  // the user's starters who cannot play were covered for this match (lineupOf): say who
+  if (spec && state.mode === 'manager') {
+    const stored = state.clubs[uc].lineup, mine = spec.pids.slice(spec.human * 5, spec.human * 5 + 5);
+    for (let s = 0; s < 5; s++) {
+      const pid = stored[s];
+      if (pid >= 0 && mine.indexOf(pid) < 0 && outWhy(state, pid)) addNews(state, `${dispName(P[pid])} ${outWhy(state, pid)} - ${dispName(P[mine[s]])} PLAYS`, news);
+    }
+  }
+  const fit0 = [], tackles = [];        // per fixture: kick-off fitness and tackles, by engine slot
   const report = {
     season: state.season, round, label: ROUND_LABELS[round], kind, fixture: null,
     results: [], pos: 0, gate: 0, xp: 0, points: 0, wage: 0, news,
@@ -930,8 +1029,11 @@ function playRoundR(state, played, rng, simFrom, asPlayed) {
     const sp = specs[fi], sum = sums[fi];
     const hg = clampi(sum.score[0], 0, 99), ag = clampi(sum.score[1], 0, 99);
     let pens = null;
-    if (kind !== 'L' && hg === ag) {
-      const lh = state.clubs[sp.home].lineup, la = state.clubs[sp.away].lineup;
+    if (kind !== 'L' && hg === ag && sp === spec && played && playedPens) {
+      pens = [playedPens[0], playedPens[1]];     // the shoot-out the user played
+    } else if (kind !== 'L' && hg === ag) {
+      // the fives that played (sp.pids: the stored line-ups unless a starter was covered)
+      const lh = sp.pids.slice(0, 5), la = sp.pids.slice(5, 10);
       pens = shootout(sp.seed, PEN_ORDER.map(s => P[lh[s]].sho), P[lh[0]].gk, PEN_ORDER.map(s => P[la[s]].sho), P[la[0]].gk);
     }
     const goals = sum.goals.map(g => ({
@@ -942,13 +1044,15 @@ function playRoundR(state, played, rng, simFrom, asPlayed) {
     res.push(r);
     report.results.push({ h: r.h, a: r.a, hg, ag, pens });
     // player stats, ratings, fitness
-    const ratings = [];
+    const ratings = [], f0 = [], tk = [];
+    fit0.push(f0); tackles.push(tk);
     for (let gi = 0; gi < 10; gi++) {
       const t = gi < 5 ? 0 : 1, slot = gi % 5, p = P[sp.pids[gi]];
       const gf = t ? ag : hg, ga = t ? hg : ag;
       const row = sum.pstat.slice(gi * PSTAT_N, gi * PSTAT_N + PSTAT_N);
       const rat = matchRating(row, slot, gf, ga);
       ratings.push(rat);
+      f0.push(p.fit); tk.push(row[PSTAT.TACKLES]);
       const s = p.s, c = p.c;
       s.apps++; c.apps++;
       s.goals += row[PSTAT.GOALS]; c.goals += row[PSTAT.GOALS];
@@ -1003,6 +1107,7 @@ function playRoundR(state, played, rng, simFrom, asPlayed) {
     }
     if (kind === 'F' && res.length && res[0].h !== uc && res[0].a !== uc) addNews(state, `${CLUBS[tieWinner(res[0])].code} WIN THE CUP`, news);
   }
+  injuriesAndBans(state, rng, specs, fit0, tackles, news);
   // recovery, pro wage, CPU line-ups
   for (const p of P) {
     if (p.club === -2) continue;
@@ -1021,6 +1126,50 @@ function playRoundR(state, played, rng, simFrom, asPlayed) {
   return report;
 }
 
+// After a round: injuries count down every round, bans only when the player's club played;
+// then each player who played (CPU sides too, never the pro) may be injured (more likely the
+// more tired he kicked off) and booked from his tackles (3 bookings -> 1-match ban; a rare
+// straight red -> 2). News of the user's club go into the report.
+function injuriesAndBans(state, rng, specs, fit0, tackles, news) {
+  const P = state.players, E = EXTRAS, uc = state.userClub;
+  const playedClubs = [];
+  for (const sp of specs) playedClubs.push(sp.home, sp.away);
+  for (const p of P) {
+    if (p.inj > 0) p.inj--;
+    if (p.ban > 0 && p.club >= 0 && playedClubs.indexOf(p.club) >= 0) p.ban--;
+  }
+  for (let fi = 0; fi < specs.length; fi++) {
+    const sp = specs[fi];
+    for (let gi = 0; gi < 10; gi++) {
+      const pid = sp.pids[gi], p = P[pid];
+      if (isProId(state, pid)) continue;
+      const mine = p.club === uc;
+      if (rng.next() < injuryChance(fit0[fi][gi])) {
+        let r = rng.next(), n = INJ_WEIGHTS.length;
+        for (let k = 0; k < INJ_WEIGHTS.length; k++) { r -= INJ_WEIGHTS[k]; if (r < 0) { n = k + 1; break; } }
+        p.inj = Math.max(p.inj, n);
+        if (mine) addNews(state, `${dispName(p)} INJURED - ${n} ROUND${n > 1 ? 'S' : ''}`, news);
+      }
+      const t = tackles[fi][gi];
+      if (t <= 0) continue;
+      if (rng.next() < E.redPerMatch) {
+        p.ban = Math.max(p.ban, E.banRed);
+        if (mine) addNews(state, `${dispName(p)} SUSPENDED - ${E.banRed} MATCHES (RED CARD)`, news);
+        continue;
+      }
+      let yellow = false;
+      for (let k = 0; k < t && !yellow; k++) if (rng.next() < E.bookPerTackle) yellow = true;
+      if (!yellow) continue;
+      p.book++;
+      if (p.book >= E.bookLimit) {
+        p.book = 0;
+        p.ban = Math.max(p.ban, E.banBookings);
+        if (mine) addNews(state, `${dispName(p)} SUSPENDED - ${E.banBookings} MATCH (${E.bookLimit} BOOKINGS)`, news);
+      }
+    }
+  }
+}
+
 // A save with live === 1 (the page closed during a played match): that fixture is simulated
 // with the profiles as played (simulateAsPlayed), never the plain AI profiles, so walking out
 // of a match cannot help the user. report.fixture.played = 0.
@@ -1030,7 +1179,7 @@ export function recoverLive(state) {
   if (state.phase === 'season' && state.round >= 0 && state.round < ROUNDS &&
       withRng(state, rng => playRoundR(state, null, rng, -1, true))) {
     addNews(state, 'MATCH ABANDONED - RESULT SIMULATED');
-    if (state.report) state.report.news.push('MATCH ABANDONED - RESULT SIMULATED');
+    if (state.report && state.report.news.length < REPORT_NEWS_MAX) state.report.news.push('MATCH ABANDONED - RESULT SIMULATED');
   }
   return true;
 }
@@ -1121,6 +1270,7 @@ function endSeasonR(state, rng) {
   const review = {
     dev: [], retired: [], prize: prize[uc], budgetDelta: prize[uc] + bonus, bonusPoints, awards: aw,
     budgetStart: L.start, gate: L.gate, transfersIn: L.tin, transfersOut: L.tout,
+    renewals: [],
   };
   state.offers = [];
   // 4 development, ageing, retirement, values, offers
@@ -1141,6 +1291,8 @@ function endSeasonR(state, rng) {
       if (p.club === uc) review.dev.push({ pid: i, d });
     }
     for (let i = 0; i < n; i++) if (P[i].club !== -2) P[i].age++;
+    // a season off every contract (the academy replacements below start on fresh ones)
+    for (let i = 0; i < n; i++) if (P[i].club >= 0 && P[i].con > 0) P[i].con--;
     for (let i = 0; i < n; i++) {
       const p = P[i];
       if (p.club === -2 || isProId(state, i)) continue;
@@ -1154,12 +1306,46 @@ function endSeasonR(state, rng) {
       if (from >= 0) review.retired.push({ name: dispName(p), pos: p.pos, age: p.age, club: from, newPid });
     }
     for (const p of P) if (p.club !== -2) p.val = valueOf(p);
+    expiringContracts(state, rng, review);
+    if (state.mode === 'manager') academyIntake(state, rng);
     if (state.pro) state.pro.wage = proWage(proPlayer(state), CLUBS[uc].stars);
     makeOffers(state, rng, objective);
   }
   for (let c = 0; c < 8; c++) repair(state, c);
   state.review = review;
   state.phase = 'review';
+}
+
+// Contracts run out: CPU clubs (and every club in a pro career) renew for 2-3 seasons; the
+// manager's expiring players wait in review.renewals for RENEW (a fee) or RELEASE.
+function expiringContracts(state, rng, review) {
+  const P = state.players;
+  let mine = 0;
+  for (const p of P) {
+    if (p.club < 0 || p.con > 0) continue;
+    if (isCpu(state, p.club)) p.con = ri(rng, EXTRAS.renewMin, EXTRAS.renewMax);
+    else { review.renewals.push({ pid: p.id, fee: renewFee(p) }); mine++; }
+  }
+  if (mine) addNews(state, `${mine} CONTRACT${mine > 1 ? 'S' : ''} TO RENEW - SEASON REVIEW`);
+}
+
+// The summer's academy intake (manager): three 16-17-year-olds, potential by academy level.
+// They wait outside every squad (club -2) until one is promoted; the rest are gone at the
+// next season.
+function academyIntake(state, rng) {
+  const uc = state.userClub, E = EXTRAS, lv = clampi(state.academy.level, 1, E.academyMax);
+  const band = ACADEMY_POT[lv], POSS = [0, 1, 1, 1, 2, 2, 2];
+  state.academy.prospects = [];
+  for (let k = 0; k < E.prospects; k++) {
+    const pos = POSS[Math.floor(rng.next() * POSS.length)];
+    const age = ri(rng, E.prospectAgeLo, E.prospectAgeHi);
+    const pot = ri(rng, band[0], band[1]);
+    const ovr = clampi(Math.min(CLUBS[uc].base - 15 + ri(rng, -3, 3), pot - 6), 40, 66);
+    const p = newPlayer(state, rng, pos, age, ovr, -2, pot);
+    p.con = E.youthCon;
+    state.players.push(p);
+    state.academy.prospects.push(p.id);
+  }
 }
 
 function makeOffers(state, rng, objective) {
@@ -1226,6 +1412,7 @@ function releaseForPro(state, c) {
 function transferPro(state, rng, to) {
   const from = state.userClub;
   _move(state, state.proId, to, 0);
+  signCon(state, rng, state.proId);
   if (state.clubs[to].squad.length > SQUAD.MAX) releaseForPro(state, to);
   for (let g = 0; g < 10; g++) {
     const k = squadCounts(state, from);
@@ -1262,6 +1449,8 @@ export function nextSeason(state, offerIndex) {
   if (oi >= state.offers.length || oi < -1) return no('NO SUCH OFFER');
   let offerWage = 0;
   withRng(state, rng => {
+    settleRenewals(state, rng, oi >= 0 && state.offers[oi].kind === 'job');
+    state.academy.prospects = [];             // the prospects nobody promoted are gone
     if (oi >= 0) {
       const of = state.offers[oi];
       if (of.kind === 'transfer') {
@@ -1282,6 +1471,7 @@ export function nextSeason(state, offerIndex) {
       const s = p.s;
       s.apps = 0; s.goals = 0; s.assists = 0; s.rat = 0; s.cs = 0; s.saves = 0;
       p.fit = 100;
+      p.inj = 0; p.book = 0;                  // injuries heal over the summer; bans carry over
     }
     // a new manager starts from the club's best five, not the last CPU rotation
     if (newJob) autoPick(state, state.userClub);
@@ -1300,6 +1490,115 @@ export function nextSeason(state, offerIndex) {
     if (offerWage > 0) state.pro.wage = Math.max(state.pro.wage, offerWage);
   });
   return ok();
+}
+
+// Renewals still undecided when the next season starts: a manager leaving for a new job
+// leaves them to the old club (it renews, as CPU clubs do); otherwise each leaves as a free
+// agent, unless the squad cannot lose him (then he stays one more season, no fee).
+function settleRenewals(state, rng, newJob) {
+  const rv = state.review;
+  if (!rv || !rv.renewals) return;
+  const list = rv.renewals.slice();
+  rv.renewals = [];
+  for (const x of list) {
+    const p = state.players[x.pid];
+    if (p.club !== state.userClub) continue;
+    if (newJob) p.con = ri(rng, EXTRAS.renewMin, EXTRAS.renewMax);
+    else if (moveWhy(state, x.pid, -1, 0) === '') {
+      _move(state, x.pid, -1, 0);
+      addNews(state, `${dispName(p)} LEAVES - CONTRACT ENDED`);
+    } else {
+      p.con = 1;
+      addNews(state, `${dispName(p)} STAYS ONE MORE SEASON`);
+    }
+  }
+}
+
+// ---- contracts and the academy (manager; Phase 4) -------------------------------------------
+function reviewOpen(state) { return state.mode === 'manager' && state.phase === 'review' && !!state.review; }
+function renewalIndex(state, pid) {
+  if (!reviewOpen(state) || !Array.isArray(state.review.renewals)) return -1;
+  return state.review.renewals.findIndex(x => x.pid === pid);
+}
+
+export function checkRenew(state, pid) {
+  if (state.mode !== 'manager') return no('MANAGER ONLY');
+  const i = renewalIndex(state, pid);
+  if (i < 0) return no('NO CONTRACT TO RENEW');
+  const fee = state.review.renewals[i].fee;
+  if (state.clubs[state.userClub].budget < fee) return no('NOT ENOUGH MONEY');
+  return ok({ price: fee, index: i });
+}
+// RENEW: pays the fee (ledger.fees) for a new 2-3 season contract.
+export function renewContract(state, pid) {
+  const r = checkRenew(state, pid);
+  if (!r.ok) return r;
+  const p = state.players[pid], club = state.clubs[state.userClub];
+  club.budget = money(club.budget - r.price);
+  state.ledger.fees = money(state.ledger.fees + r.price);
+  state.review.renewals.splice(r.index, 1);
+  p.con = withRng(state, rng => ri(rng, EXTRAS.renewMin, EXTRAS.renewMax));
+  addNews(state, `RENEWED ${dispName(p)} - ${p.con} SEASONS $${r.price}K`);
+  return ok({ price: r.price, con: p.con });
+}
+
+export function checkRelease(state, pid) {
+  if (state.mode !== 'manager') return no('MANAGER ONLY');
+  const i = renewalIndex(state, pid);
+  if (i < 0) return no('NO CONTRACT TO END');
+  const why = moveWhy(state, pid, -1, 0);
+  if (why) return no(why);
+  return ok({ index: i });
+}
+// RELEASE: he leaves as a free agent (refused below the minimum squad, or without a keeper).
+export function releaseContract(state, pid) {
+  const r = checkRelease(state, pid);
+  if (!r.ok) return r;
+  state.review.renewals.splice(r.index, 1);
+  _move(state, pid, -1, 0);
+  addNews(state, `${dispName(state.players[pid])} LEAVES - CONTRACT ENDED`);
+  return ok();
+}
+
+export function checkPromote(state, index) {
+  if (state.mode !== 'manager') return no('MANAGER ONLY');
+  if (!reviewOpen(state)) return no('NOT AT SEASON END');
+  const pr = state.academy.prospects;
+  if (!Number.isInteger(index) || index < 0 || index >= pr.length) return no('NO SUCH PROSPECT');
+  if (state.clubs[state.userClub].squad.length >= SQUAD.MAX) return no(`YOUR SQUAD IS FULL (${SQUAD.MAX})`);
+  return ok({ pid: pr[index] });
+}
+// PROMOTE one prospect onto a 3-season contract; the others are gone.
+export function promoteProspect(state, index) {
+  const r = checkPromote(state, index);
+  if (!r.ok) return r;
+  const p = state.players[r.pid];
+  state.academy.prospects = [];
+  p.con = EXTRAS.youthCon;
+  _move(state, r.pid, state.userClub, 0);
+  addNews(state, `${dispName(p)} PROMOTED FROM THE ACADEMY`);
+  return r;
+}
+
+export function checkUpgrade(state) {
+  if (state.mode !== 'manager') return no('MANAGER ONLY');
+  if (state.phase !== 'season') return no('ONLY DURING THE SEASON');
+  const lv = state.academy.level;
+  if (lv >= EXTRAS.academyMax) return no('ACADEMY AT THE TOP LEVEL');
+  const cost = academyCost(lv);
+  if (state.clubs[state.userClub].budget < cost) return no('NOT ENOUGH MONEY');
+  return ok({ price: cost, level: lv + 1 });
+}
+// UPGRADE the academy one level (ledger.academy); it shows from the next intake.
+export function upgradeAcademy(state) {
+  const r = checkUpgrade(state);
+  if (!r.ok) return r;
+  const club = state.clubs[state.userClub];
+  club.budget = money(club.budget - r.price);
+  state.ledger.academy = money(state.ledger.academy + r.price);
+  state.academy.level = r.level;
+  addNews(state, `ACADEMY UPGRADED TO LEVEL ${r.level} - $${r.price}K`);
+  return r;
 }
 
 // ---- legacy ----------------------------------------------------------------------------------

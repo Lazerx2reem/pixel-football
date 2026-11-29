@@ -11,7 +11,8 @@
 // bad SALMON, the user's club YELLOW, the selected row on a NAVY bar with a SLATE rim and a
 // YELLOW '>'. SLATE text is kept for disabled / locked / empty entries only.
 
-import { panel, rect, label, labelC, labelR, labelFit, num, numSigned, rating, hline, logGfx, logCover } from '../ui.js';
+import { panel, rect, label, labelC, labelR, labelFit, num, numSigned, rating, hline, logGfx, logCover, hitRow, hitPick, hitText, hitKey, HIT_ESC, touchUi } from '../ui.js';
+import { UI } from '../input.js';
 import { MENU_W, MENU_H } from '../config.js';
 import { C } from '../palette.js';
 import { CLUBS, LOOKS, ROUND_LABELS, ROUND_KIND, ROUNDS, SEASONS } from './data.js';
@@ -19,6 +20,7 @@ import { overall, slotOverall, TACTICS, TACTICS_ENABLED, XP_PER_POINT } from './
 import * as M from './model.js';
 import * as F from './flow.js';
 import { tieWinner } from './schedule.js';
+import { EXTRAS, ACADEMY_POT, potStars, academyCost } from './extras.js';
 
 export const POS3 = ['GK', 'DF', 'FW'];
 export const SLOT3 = ['GK', 'DF', 'DF', 'FW', 'FW'];
@@ -60,6 +62,19 @@ export function transferCheck(s, tab, it) {
 export function attrTint(v) { return v >= 80 ? C.G5 : v >= 65 ? C.CHALK : v >= 50 ? C.PALE : C.SALMON; }
 export function ratTint(t) { return t >= 75 ? C.G5 : t >= 60 ? C.CHALK : C.SALMON; }
 export function fitTint(f) { return f >= 85 ? C.G5 : f >= 70 ? C.YELLOW : C.SALMON; }
+// 'INJ 2' (red) / 'BAN 1' (yellow) for a player who cannot play, else null.
+export function outTag(p) {
+  if (p.inj > 0) return { t: 'INJ ' + p.inj, tint: C.RED };
+  if (p.ban > 0) return { t: 'BAN ' + p.ban, tint: C.YELLOW };
+  return null;
+}
+// 'INJURED - 2 ROUNDS' / 'SUSPENDED - 1 MATCH' / '2 BOOKINGS' / '' (card and footers).
+export function statusText(p) {
+  if (p.inj > 0) return 'INJURED - ' + p.inj + ' ROUND' + (p.inj > 1 ? 'S' : '');
+  if (p.ban > 0) return 'SUSPENDED - ' + p.ban + ' MATCH' + (p.ban > 1 ? 'ES' : '');
+  if (p.book > 0) return p.book + ' BOOKING' + (p.book > 1 ? 'S' : '');
+  return '';
+}
 
 // ---- layout constants ----------------------------------------------------------------------
 export const SW = MENU_W, SH = MENU_H;     // the menu view: 400 x 225
@@ -71,12 +86,49 @@ export const FOOT = SH - 19;               // footer rule (206); its text sits a
 const FY = FOOT + 5;
 
 // ---- drawing helpers -----------------------------------------------------------------------
+// With the touch controls showing (src/touch.js) the header's right end holds a BACK button
+// (ESC): the context text moves left of it, and is left out when the title leaves no room.
+export const BACK_X = SW - 47, BACK_W = 44;
 export function frame(r, title, right, rightTint) {
   panel(r, 0, 0, SW, SH);
   rect(r, 1, 1, SW - 2, 16, C.NIGHT, 1);
   label(r, title, ML, 5, C.YELLOW, 1);
-  if (right) labelR(r, right, MR, 5, rightTint === undefined ? C.PALE : rightTint);
+  let mr = MR;
+  if (touchUi()) {
+    rect(r, BACK_X, 2, BACK_W, 14, C.SLATE, 1);
+    rect(r, BACK_X + 1, 3, BACK_W - 2, 12, C.NAVY, 1);
+    label(r, '< BACK', BACK_X + 4, 5, C.WHITE, 1);
+    hitKey(BACK_X - 14, 0, SW - BACK_X + 14, 20, HIT_ESC);
+    mr = BACK_X - 6;
+  }
+  if (right && (mr === MR || ML + title.length * 6 + 12 <= mr - right.length * 6)) labelR(r, right, mr, 5, rightTint === undefined ? C.PALE : rightTint);
   hline(r, 1, 17, SW - 2, C.SLATE);
+}
+
+// The key a footer prompt part stands for (a tap on it sends it), or -1: 'ENTER - X' OK,
+// 'ESC - X' / 'ENTER/ESC - X' ESC, 'LEFT - X' / 'RIGHT - X' those; UP/DOWN and LEFT/RIGHT
+// parts are left to swipes.
+function promptKey(s) {
+  if (s.startsWith('ENTER/ESC') || s.startsWith('ESC')) return HIT_ESC;
+  if (s.startsWith('ENTER')) return UI.OK;
+  if (s.startsWith('LEFT -')) return UI.LEFT;
+  if (s.startsWith('RIGHT -')) return UI.RIGHT;
+  return -1;
+}
+// Registers the key parts of a prompt drawn at (x, y): parts are separated by 2+ spaces.
+export function hitPrompt(s, x, y) {
+  let i = 0;
+  const n = s.length;
+  while (i < n) {
+    while (i < n && s.charCodeAt(i) === 32) i++;
+    let j = i;
+    while (j < n && !(s.charCodeAt(j) === 32 && s.charCodeAt(j + 1) === 32)) j++;
+    if (j > i) {
+      const k = promptKey(s.slice(i, j));
+      if (k >= 0) hitKey(x + i * 6 - 3, y - 4, (j - i) * 6 + 6, 16, k);
+    }
+    i = j;
+  }
 }
 
 // The footer: a message while one is up (else the prompt) on the left, `right` on the right
@@ -85,8 +137,11 @@ export function footer(r, u, prompt, right) {
   hline(r, 1, FOOT, SW - 2, C.SLATE);
   const msg = !!(u.msg && u.now < u.msgUntil);
   if (msg) label(r, u.msg, ML, FY, u.msgTint, 1);
-  else if (prompt) label(r, prompt, ML, FY, C.PALE, 1);
-  if (right && !(msg && (u.msg.length + right.length + 2) * 6 > MR - ML)) labelR(r, right, MR, FY, C.PALE);
+  else if (prompt) { label(r, prompt, ML, FY, C.PALE, 1); hitPrompt(prompt, ML, FY); }
+  if (right && !(msg && (u.msg.length + right.length + 2) * 6 > MR - ML)) {
+    labelR(r, right, MR, FY, C.PALE);
+    hitPrompt(right, MR - right.length * 6, FY);
+  }
 }
 
 // Highlight bar behind a row whose text sits at y (8 px glyphs): NAVY with a SLATE rim, h px
@@ -100,12 +155,16 @@ export function bar(r, x, y, w, tint, h) {
 
 // Left-aligned list row with the '>' cursor at x - 9 on a bar from x - 12.
 export function row(r, s, x, y, sel, tint, w, h) {
+  const hh = h || 13;
+  hitRow(x - 12, y - ((hh - 7) >> 1), w || 190, hh, sel, 0);
   if (sel) { bar(r, x - 12, y, w || 190, undefined, h); label(r, '>', x - 9, y, C.YELLOW, 1); }
   label(r, s, x, y, sel ? C.WHITE : tint === undefined ? C.CHALK : tint, 1);
 }
 
 // Centred menu row on a bar.
 export function crow(r, s, cx, y, sel, tint, w) {
+  const hw = w || (s.length * 6 + 48);
+  hitRow(Math.round(cx - hw / 2), y - 5, hw, 17, sel, 0);
   if (sel) {
     const bw = w || (s.length * 6 + 48);
     bar(r, Math.round(cx - bw / 2), y, bw);
@@ -202,6 +261,7 @@ function resultLine(res) {
 
 // A framed option card (wizard choices, offers): YELLOW rim and NAVY inside when on.
 function card(r, x, y, w, h, on) {
+  hitRow(x, y, w, h, on, 0);
   rect(r, x, y, w, h, on ? C.YELLOW : C.SLATE, 1);
   rect(r, x + 1, y + 1, w - 2, h - 2, on ? C.NAVY : C.NIGHT, 1);
 }
@@ -220,6 +280,7 @@ export function drawConfirm(r, u) {
   for (let i = 0; i < c.lines.length; i++) labelC(r, c.lines[i], CX, y + 9 + i * 12, i === 0 ? C.WHITE : C.CHALK, 1);
   const yy = y + h - 16;
   const opt = (s, cx, sel) => {
+    hitRow(cx - 30, yy - 5, 60, 17, sel, 1);
     if (sel) { bar(r, cx - 26, yy, 52); label(r, '>', cx - 21, yy, C.YELLOW, 1); }
     labelC(r, s, cx, yy, sel ? (s === 'YES' ? C.G5 : C.WHITE) : C.PALE, 1);
   };
@@ -296,6 +357,7 @@ function drawWizDiff(r, u) {
   const desc = ['SLOWER OPPONENTS, A WEAKER KEEPER', 'THE CLUBS AS THEY ARE', 'QUICKER, SHARPER OPPONENTS'];
   for (let i = 0; i < 3; i++) {
     const y = 60 + i * 36, on = u.wiz.diff === i;
+    hitRow(70, y - 6, 260, 30, on, 0);
     if (on) { bar(r, 70, y + 6, 260, undefined, 30); label(r, '>', 80, y + 6, C.YELLOW, 1); }
     label(r, DIFF_WORD[i], 96, y, DIFF_TINT[i], 1);
     label(r, desc[i], 96, y + 12, on ? C.CHALK : C.STEEL, 1);
@@ -315,6 +377,7 @@ function drawWizClub(r, u) {
   const pitch = pro ? 18 : 14;
   for (let i = 0; i < ids.length; i++) {
     const c = ids[i], y = 40 + i * pitch, on = u.wiz.club === c;
+    hitRow(8, y - 3, SW - 16, Math.min(pitch, 13), on, 0);
     if (on) { bar(r, 8, y, SW - 16); label(r, '>', 15, y, C.YELLOW, 1); }
     label(r, CLUBS[c].name, 28, y, on ? C.WHITE : CLUBS[c].kit.chip, 1);
     stars(r, CLUBS[c].stars, 150, y);
@@ -386,6 +449,7 @@ function drawWizName(r, u, t) {
   const on0 = w.nameRow === 0, fx = 139;
   if (on0) label(r, '>', fx - 44, 64, C.YELLOW, 1);
   label(r, 'NAME', fx - 32, 64, on0 ? C.WHITE : C.PALE, 1);
+  hitText(fx - 48, 56, 122 + 48 + 8, 23, on0, 0);
   rect(r, fx, 58, 122, 19, on0 ? C.YELLOW : C.SLATE, 1);
   rect(r, fx + 1, 59, 120, 17, C.NIGHT, 1);
   label(r, w.name, fx + 6, 60, C.WHITE, 2);
@@ -584,7 +648,8 @@ function drawPrematch(r, u, t) {
   footer(r, u, '', 'ESC - BACK');
   if (!(u.msg && u.now < u.msgUntil)) {
     label(r, 'ENTER - KICK OFF', ML, FY, ready && (Math.floor(t * 2) & 1) ? C.WHITE : C.CHALK, 1);
-    if (u.state.mode === 'manager') label(r, 'LEFT - SQUAD', 136, FY, C.PALE, 1);
+    hitPrompt('ENTER - KICK OFF', ML, FY);
+    if (u.state.mode === 'manager') { label(r, 'LEFT - SQUAD', 136, FY, C.PALE, 1); hitPrompt('LEFT - SQUAD', 136, FY); }
   }
 }
 export function tacticTint(t) { return t === 0 ? C.SKY : t === 2 ? C.ORANGE : C.WHITE; }
@@ -719,7 +784,8 @@ function drawReport(r, u, t) {
 function drawSquad(r, u) {
   const s = u.state, club = s.clubs[s.userClub];
   frame(r, 'SQUAD - ' + CLUBS[s.userClub].name, 'STRENGTH ' + F.clubStrength(s, s.userClub) + '  ' + club.squad.length + '/10');
-  const cols = [['AGE', 196], ['OVR', 224], ['PAC', 254], ['SHO', 280], ['PAS', 306], ['DEF', 332], ['GK', 358], ['FIT', 388]];
+  // NAME 70..142 (12 characters), the INJ / BAN tag at 146, then right-aligned columns
+  const cols = [['CON', 196], ['AGE', 218], ['OVR', 242], ['PAC', 266], ['SHO', 290], ['PAS', 314], ['DEF', 338], ['GK', 362], ['FIT', 388]];
   label(r, 'SLOT', 12, 23, C.STEEL, 1); label(r, 'POS', 44, 23, C.STEEL, 1); label(r, 'NAME', 70, 23, C.STEEL, 1);
   for (const [n, x] of cols) labelR(r, n, x, 23, C.STEEL);
   hline(r, 6, 32, SW - 12, C.NAVY);
@@ -732,17 +798,21 @@ function drawSquad(r, u) {
     const on = u.sel.squad === i;
     if (rw.kind === 'p') {
       const p = s.players[rw.pid], marked = u.mark === rw.pid;
+      hitRow(6, y - 2, SW - 12, 12, on, 0);
       if (marked) bar(r, 6, y, SW - 12, C.PURPLE, 12);
       else if (on) bar(r, 6, y, SW - 12, undefined, 12);
       if (on) label(r, '>', 4 + 2, y, C.YELLOW, 1);
       label(r, rw.slot >= 0 ? SLOT3[rw.slot] : 'SUB', 16, y, rw.slot >= 0 ? C.PALE : C.STEEL, 1);
       label(r, POS3[p.pos], 46, y, C.STEEL, 1);
-      labelFit(r, F.dispName(p), 70, y, 96, on || marked ? C.WHITE : rw.slot >= 0 ? C.CHALK : C.PALE, 0);
-      labelR(r, String(p.age), 196, y, C.CHALK);
+      const tag = outTag(p);
+      labelFit(r, F.dispName(p), 70, y, 72, tag ? C.STEEL : on || marked ? C.WHITE : rw.slot >= 0 ? C.CHALK : C.PALE, 0);
+      if (tag) label(r, tag.t, 146, y, tag.tint, 1);
+      labelR(r, String(p.con), 196, y, p.con <= 1 ? C.ORANGE : C.PALE);
+      labelR(r, String(p.age), 218, y, C.CHALK);
       const o = rw.slot >= 0 ? slotOverall(p, rw.slot) : overall(p);
-      labelR(r, String(o), 224, y, rw.slot >= 0 && o < overall(p) - 3 ? C.SALMON : C.WHITE);
+      labelR(r, String(o), 242, y, rw.slot >= 0 && o < overall(p) - 3 ? C.SALMON : C.WHITE);
       const v = [p.pac, p.sho, p.pas, p.def, p.gk];
-      for (let k = 0; k < 5; k++) labelR(r, String(v[k]), cols[2 + k][1], y, attrTint(v[k]));
+      for (let k = 0; k < 5; k++) labelR(r, String(v[k]), cols[3 + k][1], y, attrTint(v[k]));
       labelR(r, String(p.fit), 388, y, fitTint(p.fit));
       if (i === 4 && rows[5] && rows[5].kind === 'p') hline(r, 6, y + 9, SW - 12, C.SLATE);
     } else if (rw.kind === 'tactic') {
@@ -766,7 +836,9 @@ function drawSquad(r, u) {
   }
   const sel = rows[u.sel.squad];
   let prompt = 'ENTER - MARK   RIGHT - CARD   ESC - BACK';
+  const selP = sel && sel.kind === 'p' ? s.players[sel.pid] : null;
   if (u.mark >= 0) prompt = 'ENTER - SWAP WITH MARKED   ESC - UNMARK';
+  else if (selP && outTag(selP)) prompt = statusText(selP) + (sel.slot >= 0 ? ' - COVERED IN MATCHES' : '') + '   ESC - BACK';
   else if (sel && sel.kind === 'tactic') prompt = 'LEFT/RIGHT - CHANGE TACTIC   ESC - BACK';
   else if (sel && sel.kind === 'rotate') prompt = 'LEFT/RIGHT - AUTO-ROTATE ON/OFF   ESC - BACK';
   else if (sel && sel.kind === 'auto') prompt = 'ENTER - PICK THE BEST FIVE   ESC - BACK';
@@ -802,9 +874,13 @@ function seasonStats(r, p, y) {
 function drawCard(r, u) {
   const s = u.state, p = s.players[u.cardPid];
   const isPro = p.id === s.proId;
-  frame(r, 'PLAYER CARD', p.club >= 0 ? CLUBS[p.club].name : p.club === -1 ? 'FREE AGENT' : 'RETIRED', clubChip(p.club));
+  const prospect = s.academy && s.academy.prospects.indexOf(p.id) >= 0;
+  frame(r, 'PLAYER CARD', p.club >= 0 ? CLUBS[p.club].name : p.club === -1 ? 'FREE AGENT' : prospect ? 'ACADEMY PROSPECT' : 'RETIRED', prospect ? C.G5 : clubChip(p.club));
   label(r, F.dispName(p), 12, 25, isPro ? C.YELLOW : C.WHITE, 2);
-  label(r, POS_WORD[p.pos] + ' - AGE ' + p.age + (isPro ? ' - YOU' : ''), 12, 46, C.PALE, 1);
+  const head1 = POS_WORD[p.pos] + ' - AGE ' + p.age + (isPro ? ' - YOU' : '');
+  label(r, head1, 12, 46, C.PALE, 1);
+  const st = statusText(p);
+  if (st) label(r, '- ' + st, 12 + (head1.length + 1) * 6, 46, p.inj > 0 ? C.RED : p.ban > 0 ? C.YELLOW : C.ORANGE, 1);
   ovrBadge(r, overall(p));
   hline(r, 8, 63, SW - 16, C.NAVY);
   const keys = ['pac', 'sho', 'pas', 'def', 'gk'], names = ['PACE', 'SHOOTING', 'PASSING', 'DEFENDING', 'KEEPING'];
@@ -823,6 +899,7 @@ function drawCard(r, u) {
   ];
   if (p.club >= 0 && p.club !== s.userClub && s.mode === 'manager') info.push(['PRICE', money(F.buyPrice(s, p.id)), C.CHALK]);
   if (p.club === -1) info.push(['PRICE', money(F.buyPrice(s, p.id)), C.CHALK]);
+  if (p.club >= 0 && s.mode === 'manager') info.push(['CONTRACT', p.con + ' SEASON' + (p.con === 1 ? '' : 'S'), p.con <= 1 ? C.ORANGE : C.CHALK]);
   for (let i = 0; i < info.length; i++) {
     const y = 70 + i * 13;
     label(r, info[i][0], 232, y, C.STEEL, 1);
@@ -871,6 +948,7 @@ function drawPro(r, u, t) {
   const wts = M.WEIGHTS ? M.WEIGHTS[p.pos] : null;
   for (let i = 0; i < 4; i++) {
     const y = 70 + i * 15, on = u.sel.pro === i, v = p[ATTR_KEYS[i]];
+    hitRow(8, y - 3, 256, 13, on, 0);
     if (on) { bar(r, 8, y, 256); label(r, '>', 12, y, C.YELLOW, 1); }
     label(r, ATTR_NAMES[i], 24, y, on ? C.WHITE : C.CHALK, 1);
     labelR(r, String(v), 112, y, attrTint(v));
@@ -1082,9 +1160,12 @@ function drawStats(r, u) {
 
 // ---- transfers ------------------------------------------------------------------------------
 // Tabs as small framed boxes from x along y (text at y + 3); returns nothing.
-export function tabs(r, names, sel, x, y) {
+// The tabs are touch picks along LEFT/RIGHT; `active` false (the cursor is elsewhere): none
+// of them is the selected one.
+export function tabs(r, names, sel, x, y, active) {
   for (let i = 0; i < names.length; i++) {
     const w = (names[i].length + 2) * 6 + 2, on = sel === i;
+    hitPick(x, y - 2, w + 3, 18, on && active !== false, 1);
     rect(r, x, y, w, 14, on ? C.YELLOW : C.SLATE, 1);
     rect(r, x + 1, y + 1, w - 2, 12, on ? C.NAVY : C.NIGHT, 1);
     label(r, names[i], x + 7, y + 3, on ? C.WHITE : C.PALE, 1);
@@ -1100,7 +1181,8 @@ function drawTransfers(r, u) {
   // tabs (a navy strip behind them while the cursor is on the tab bar)
   const onTabs = u.tSel < 0;
   if (onTabs) { rect(r, 3, 19, 264, 18, C.NAVY, 1); }
-  tabs(r, TABS, u.tab, 8, 21);
+  hitPick(3, 19, 264, 18, onTabs, 0);            // the tab bar: the list's row -1
+  tabs(r, TABS, u.tab, 8, 21, onTabs);
   labelR(r, money(s.clubs[uc].budget), MR, 24, C.G5);
   const tab = TABS[u.tab], list = u.tList, per = u.tPer;
   const page = Math.floor(Math.max(0, u.tSel) / per), pages = Math.max(1, Math.ceil(list.length / per));
@@ -1127,6 +1209,7 @@ function drawTransfers(r, u) {
     const i = page * per + k;
     if (i >= list.length) break;
     const it = list[i], y = 59 + k * 11, on = u.tSel === i;
+    hitRow(6, y - 2, SW - 12, 11, on, 0);
     const dim = open && !transferCheck(s, tab, it).ok;
     const tx = (tint) => (dim ? (on ? C.PALE : C.SLATE) : tint);
     if (on) { bar(r, 6, y, SW - 12, undefined, 11); label(r, '>', 8, y, C.YELLOW, 1); }
@@ -1252,16 +1335,20 @@ function drawReview(r, u) {
       if (rv.transfersOut !== undefined) L.push(['PLAYERS BOUGHT', (rv.transfersOut > 0 ? '-' : '') + money(rv.transfersOut), rv.transfersOut > 0 ? C.SALMON : C.PALE]);
       R.push(['PRIZE MONEY', '+' + money(rv.prize), C.G5]);
       R.push(['BOARD BONUS', '+' + money(bonus), bonus > 0 ? C.G5 : C.PALE]);
+      // Phase 4: contract renewals and academy upgrades paid this season (the ledger)
+      const fees = s.ledger.fees | 0, acad = s.ledger.academy | 0;
+      R.push(['RENEWALS', (fees > 0 ? '-' : '') + money(fees), fees > 0 ? C.SALMON : C.PALE]);
+      R.push(['ACADEMY', (acad > 0 ? '-' : '') + money(acad), acad > 0 ? C.SALMON : C.PALE]);
       R.push(['BUDGET NOW', money(s.clubs[h.club].budget), C.WHITE]);
       for (let i = 0; i < L.length; i++) {
-        label(r, L[i][0], 12, 143 + i * 13, C.STEEL, 1);
-        labelR(r, L[i][1], 188, 143 + i * 13, L[i][2]);
+        label(r, L[i][0], 12, 141 + i * 12, C.STEEL, 1);
+        labelR(r, L[i][1], 188, 141 + i * 12, L[i][2]);
       }
       for (let i = 0; i < R.length; i++) {
-        label(r, R[i][0], 212, 143 + i * 13, C.STEEL, 1);
-        labelR(r, R[i][1], MR, 143 + i * 13, R[i][2]);
+        label(r, R[i][0], 212, 141 + i * 12, C.STEEL, 1);
+        labelR(r, R[i][1], MR, 141 + i * 12, R[i][2]);
       }
-      rect(r, CX, 140, 1, 52, C.NAVY, 1);
+      rect(r, CX, 138, 1, 64, C.NAVY, 1);
     } else {
       const pr = h.pro;
       label(r, 'YOUR SEASON', 12, 84, C.PALE, 1);
@@ -1316,6 +1403,10 @@ function drawReview(r, u) {
     }
     if (list.length > 13) label(r, '+' + (list.length - 12) + ' MORE', 12, 42 + 12 * 11, C.PALE, 1);
     labelC(r, 'EACH IS REPLACED BY A YOUNGSTER FROM THE ACADEMY', CX, 190, C.PALE, 1);
+  } else if (pg === 'renewals') {
+    prompt = drawRenewals(r, u);
+  } else if (pg === 'academy') {
+    prompt = drawIntake(r, u);
   } else if (pg === 'offers') {
     const job = s.mode === 'manager';
     if (!u.offerStr) u.offerStr = F.offerStrengths(s);         // once per review (cleared in toReview)
@@ -1352,6 +1443,111 @@ function drawReview(r, u) {
     prompt = 'ENTER - CAREER SUMMARY   ESC - BACK';
   }
   footer(r, u, prompt);
+}
+
+// RENEWALS (manager review, page 1): the expiring players with RENEW $fee / RELEASE, then
+// the decisions taken (this visit) and CONTINUE. Returns the footer prompt.
+function drawRenewals(r, u) {
+  const s = u.state, list = s.review.renewals, P = s.players, n = list.length;
+  label(r, 'CONTRACTS ENDING - ' + CLUBS[s.userClub].code, 12, 25, C.PALE, 1);
+  labelR(r, 'BUDGET ' + money(s.clubs[s.userClub].budget), MR, 25, C.G5);
+  label(r, 'POS', 12, 38, C.STEEL, 1); label(r, 'NAME', 40, 38, C.STEEL, 1);
+  labelR(r, 'AGE', 142, 38, C.STEEL); labelR(r, 'OVR', 170, 38, C.STEEL);
+  label(r, 'RENEW (2-3 SEASONS)', 196, 38, C.STEEL, 1); label(r, 'OR', 330, 38, C.STEEL, 1);
+  hline(r, 6, 48, SW - 12, C.NAVY);
+  let y = 54;
+  if (!n && !u.renDone.length) labelC(r, 'NO CONTRACTS END THIS SUMMER', CX, 80, C.PALE, 1);
+  for (let i = 0; i < n; i++, y += 12) {
+    const x = list[i], p = P[x.pid], on = u.sel.ren === i;
+    hitRow(6, y - 3, SW - 12, 12, on, 0);
+    if (on) { hitRow(190, y - 3, 78, 12, u.renCol === 0, 1); hitRow(320, y - 3, 56, 12, u.renCol === 1, 1); }
+    if (on) { bar(r, 6, y, SW - 12, undefined, 12); label(r, '>', 8, y, C.YELLOW, 1); }
+    label(r, POS3[p.pos], 18, y, C.STEEL, 1);
+    labelFit(r, F.dispName(p), 40, y, 72, on ? C.WHITE : C.CHALK, 0);
+    labelR(r, String(p.age), 142, y, C.CHALK);
+    labelR(r, String(overall(p)), 170, y, attrTint(overall(p)));
+    const can = x.fee <= s.clubs[s.userClub].budget;
+    const rc = on && u.renCol === 0, lc = on && u.renCol === 1;
+    if (rc) rect(r, 192, y - 2, 74, 11, C.SLATE, 1);
+    label(r, 'RENEW ' + money(x.fee), 196, y, rc ? C.WHITE : can ? C.G5 : C.SALMON, 1);
+    if (lc) rect(r, 322, y - 2, 52, 11, C.SLATE, 1);
+    label(r, 'RELEASE', 326, y, lc ? C.WHITE : C.ORANGE, 1);
+  }
+  for (let i = 0; i < u.renDone.length && i < 10 - n; i++, y += 12) {
+    const d = u.renDone[i], p = P[d.pid];
+    label(r, POS3[p.pos], 18, y, C.SLATE, 1);
+    labelFit(r, F.dispName(p), 40, y, 72, C.PALE, 0);
+    label(r, d.t, 196, y, d.tint, 1);
+  }
+  const cy = Math.max(y + 8, 100);
+  crow(r, n ? 'CONTINUE (' + n + ' UNDECIDED)' : 'CONTINUE', CX, cy, u.sel.ren >= n, C.CHALK, 200);
+  labelC(r, 'UNDECIDED PLAYERS LEAVE AS FREE AGENTS', CX, 190, C.PALE, 1);
+  if (u.sel.ren < n) return 'LEFT/RIGHT - RENEW OR RELEASE   ENTER - CHOOSE';
+  return 'ENTER - CONTINUE' + (u.page > 0 ? '   ESC - BACK' : '');
+}
+
+// ACADEMY intake (manager review, page 2): three prospects with potential stars; PROMOTE one.
+function drawIntake(r, u) {
+  const s = u.state, pr = s.academy.prospects, P = s.players, lv = s.academy.level, n = pr.length;
+  const band = ACADEMY_POT[lv] || ACADEMY_POT[1];
+  label(r, 'ACADEMY INTAKE - LEVEL ' + lv, 12, 25, C.PALE, 1);
+  labelR(r, 'SQUAD ' + s.clubs[s.userClub].squad.length + '/10', MR, 25, C.PALE);
+  if (!n) {
+    if (u.promoted >= 0) {
+      const p = P[u.promoted];
+      labelC(r, F.dispName(p) + ' (' + POS3[p.pos] + ', ' + p.age + ') JOINS THE SQUAD', CX, 64, C.G5, 1);
+      labelC(r, 'ON A ' + EXTRAS.youthCon + '-SEASON CONTRACT', CX, 78, C.PALE, 1);
+    } else labelC(r, 'NO PROSPECTS THIS SUMMER', CX, 64, C.PALE, 1);
+  }
+  for (let i = 0; i < n; i++) {
+    const p = P[pr[i]], y = 40 + i * 40, on = u.sel.acad === i;
+    card(r, 30, y, 340, 35, on);
+    if (on) label(r, '>', 37, y + 13, C.YELLOW, 1);
+    label(r, F.dispName(p), 50, y + 6, on ? C.WHITE : C.CHALK, 1);
+    label(r, POS_WORD[p.pos] + ' - AGE ' + p.age, 50, y + 20, C.PALE, 1);
+    label(r, 'OVR', 180, y + 6, C.STEEL, 1);
+    label(r, String(overall(p)), 204, y + 6, attrTint(overall(p)), 1);
+    label(r, 'POTENTIAL', 180, y + 20, C.STEEL, 1);
+    stars(r, potStars(p.pot), 240, y + 20);
+    const k = p.pos === 0 ? [['GK', p.gk], ['PAS', p.pas]] : [['PAC', p.pac], ['SHO', p.sho], ['PAS', p.pas], ['DEF', p.def]];
+    for (let j = 0; j < k.length; j++) {
+      const xx = 284 + (j & 1) * 42, yy = y + 6 + (j >> 1) * 14;
+      label(r, k[j][0], xx, yy, C.STEEL, 1);
+      labelR(r, String(k[j][1]), xx + 34, yy, attrTint(k[j][1]));
+    }
+  }
+  const cy = n ? 40 + n * 40 + 8 : 104;
+  crow(r, n ? 'PROMOTE NOBODY - CONTINUE' : 'CONTINUE', CX, cy, u.sel.acad >= n, C.CHALK, 220);
+  labelC(r, 'LEVEL ' + lv + ': POTENTIAL ABOUT ' + band[0] + '-' + band[1] + '. UPGRADE IT IN THE HUB.', CX, 190, C.PALE, 1);
+  if (u.sel.acad < n) return 'ENTER - PROMOTE   RIGHT - CARD' + (u.page > 0 ? '   ESC - BACK' : '');
+  return 'ENTER - CONTINUE' + (u.page > 0 ? '   ESC - BACK' : '');
+}
+
+// ---- academy (hub) --------------------------------------------------------------------------
+function drawAcademy(r, u, t) {
+  const s = u.state, uc = s.userClub, lv = s.academy.level, max = EXTRAS.academyMax;
+  frame(r, 'ACADEMY - ' + CLUBS[uc].name, 'LEVEL ' + lv + '/' + max);
+  labelC(r, 'EVERY SUMMER ' + EXTRAS.prospects + ' PROSPECTS AGED ' + EXTRAS.prospectAgeLo + '-' + EXTRAS.prospectAgeHi + ' ARRIVE.', CX, 26, C.CREAM, 1);
+  labelC(r, 'PROMOTE ONE IN THE SEASON REVIEW ON A ' + EXTRAS.youthCon + '-SEASON CONTRACT.', CX, 38, C.PALE, 1);
+  // the three levels: potential range and stars (lo..hi)
+  for (let l = 1; l <= max; l++) {
+    const y = 56 + (l - 1) * 26, on = l === lv, b = ACADEMY_POT[l];
+    if (on) bar(r, 30, y + 4, 340, undefined, 22);
+    label(r, 'LEVEL ' + l, 44, y, on ? C.YELLOW : l < lv ? C.PALE : C.STEEL, 1);
+    label(r, 'POTENTIAL ' + b[0] + '-' + b[1], 104, y, on ? C.WHITE : C.PALE, 1);
+    stars(r, potStars(b[1]), 220, y);
+    label(r, l === 1 ? 'FREE' : money(academyCost(l - 1)), 262, y, l <= lv ? C.STEEL : C.CHALK, 1);
+    label(r, l < lv ? 'DONE' : on ? 'NOW' : '', 320, y, on ? C.G5 : C.STEEL, 1);
+    label(r, l === 1 ? 'MOSTLY SQUAD PLAYERS' : l === 2 ? 'NOW AND THEN A STARTER' : 'FUTURE STARS', 104, y + 10, on ? C.CHALK : C.STEEL, 1);
+  }
+  hline(r, 8, 136, SW - 16, C.NAVY);
+  label(r, 'BUDGET', 44, 144, C.STEEL, 1);
+  labelR(r, money(s.clubs[uc].budget), 356, 144, C.G5);
+  const chk = F.checkUpgrade(s);
+  const txt = lv >= max ? 'TOP LEVEL REACHED' : 'UPGRADE TO LEVEL ' + (lv + 1) + ' - ' + money(academyCost(lv));
+  crow(r, txt, CX, 166, true, lv >= max ? C.STEEL : C.CHALK, 240);
+  if (lv < max) labelC(r, chk.ok ? 'SHOWS FROM THE NEXT INTAKE' : chk.why, CX, 184, chk.ok ? C.PALE : C.SALMON, 1);
+  footer(r, u, (lv < max ? 'ENTER - UPGRADE   ' : '') + 'ESC - BACK');
 }
 
 // ---- career summary -------------------------------------------------------------------------
@@ -1407,7 +1603,7 @@ export const DRAW = {
   'wiz-look': drawWizLook, 'wiz-name': drawWizName, 'wiz-proclub': drawWizClub, 'wiz-confirm': drawWizConfirm,
   hub: drawHub, prematch: drawPrematch, report: drawReport, squad: drawSquad, card: drawCard, pro: drawPro,
   table: drawTable, fixtures: drawFixtures, cup: drawCup, stats: drawStats, transfers: drawTransfers,
-  review: drawReview, summary: drawSummary, match: drawBlank,
+  review: drawReview, summary: drawSummary, match: drawBlank, academy: drawAcademy,
 };
 
 export function drawScreen(r, u, t) {
