@@ -1,8 +1,8 @@
 # Floodlight Fives
 
 Five-a-side arcade football under the floodlights. Pixel art at 320×180, raw WebGL2, no
-build step and no runtime dependencies. Two 90-second halves, one player against the CPU
-or two players on one keyboard.
+build step and no runtime dependencies. Two 90-second halves, one player against the CPU,
+or two players on one keyboard: against each other, or together on one team against the CPU.
 
 ## Play
 
@@ -12,29 +12,68 @@ python3 -m http.server 8080
 ```
 
 Any static file server works. Opening `index.html` straight from disk does not, because
-browsers block ES modules on `file://`.
+browsers block ES modules on `file://`. To play a friend on another computer, start it with
+`npm run server` instead (see Online).
 
 ## Controls
 
-| | Player 1 | Player 2 (2-player mode) | Gamepad |
+| | Player 1 | Player 2 (2 players: versus or together) | Gamepad |
 |---|---|---|---|
 | Move | `W` `A` `S` `D` (arrows too in 1-player) | Arrow keys | Left stick or d-pad |
 | Pass / switch player | `Space` or `C` | `,` | A |
 | Shoot (hold to charge) | `J` or `V` | `.` | X or B |
-| Sprint / slide tackle | `K` or `B` | `/` or right `Shift` | Y, bumpers or right trigger |
+| Sprint / slide tackle | `K` or `B` | `/` or right `Shift` | Bumpers or right trigger |
+| Skill (see Skill moves) | `L` | `;` | Y |
 
-- With the ball, **pass** plays it to the team-mate you are pointing at. Without it, the
-  same button switches you to the player nearest the ball.
+- With the ball, **pass** plays it to the team-mate you are pointing at, preferring one
+  whose lane is not blocked by an opponent. Your passes are quick (about 170 px/s over a
+  short pass, up to 225), and control moves to the receiver: **he runs onto the ball by
+  himself** until he has it, wherever your stick is pointing (the marker is already on him).
+  Press **pass** again before it arrives to switch to someone else instead. Without the ball,
+  **pass** switches you to the player nearest the ball.
+- **Defenders jockey**: the CPU player closing you down holds off a few strides on the goal
+  side and mirrors your run, then now and then steps in to tackle. Higher levels stand
+  closer and step in more often (and more often near their goal, or if you stand still).
 - **Auto-switch** (on by default, **SETTINGS → AUTO-SWITCH**): when your side loses the
   ball, when the CPU passes, or when a loose ball is clearly nearer a team-mate, control
   moves to the best-placed outfield player. It never picks the keeper, never takes over
-  while you are sliding, and waits 0.35 s after any switch, yours included. Not in a
-  career Pro match, where you are always your one player.
+  while you are sliding or while your own pass is on its way, and waits 0.6 s after any
+  switch, yours included. Not in a career Pro match, where you are always your one player.
 - **Shoot**: the longer you hold, the harder and higher the shot. Shots charged past about
   a third start wide and curl in toward the goal.
 - **Sprint / tackle**: hold to sprint. Press it close to a ball you do not have to slide
   in. Miss and you are on the floor for half a second.
 - With two players and one gamepad, the pad belongs to player 2.
+- **Together (co-op)**: player 1 and player 2 each control one player of the same team at
+  the same time, player 1 under a **white** marker with a small 1, player 2 under a
+  **yellow** one with a 2. Your keys are the same as in a 2-player match. A pass from one of
+  you moves only your own control to the receiver; pass to the player your partner controls
+  and you both keep your players. When a loose ball is won, the team-mate who gets it goes to
+  whichever of you is further from the ball. Auto-switch, switching and the skill moves work
+  for each of you on your own and never take your partner's player. The camera follows
+  whichever of you has the ball, else the point between you. In a shoot-out you take the
+  kicks and keep goal in turn: player 1 first, then player 2.
+- **Gamepad Y is now SKILL.** It used to be a sprint button; sprint is on the bumpers and
+  the right trigger.
+- **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
+  - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
+    shot). A slow, high lob that drops just past where you aim: it floats over a keeper who
+    has come off his line, but a keeper standing on his line catches it easily. The
+    further out you are, the longer you charge it.
+  - **Through-ball**: hold **skill** and press **pass**. The ball goes into the space ahead of
+    the team-mate you point at, harder than a normal pass, and you take control of him to
+    run onto it.
+  - **One-two**: tap **skill** on its own. You play a short pass to your nearest team-mate
+    and keep control of the passer: run forward and he plays it straight back into your
+    path. It is off if anyone else gets the ball, at any stoppage, after 2.5 s, or when you
+    switch player yourself.
+- **Penalty shoot-outs** (a level career cup tie, or a drawn friendly with **SETTINGS →
+  SHOOT-OUTS: ON**): five kicks each, alternating, then sudden death, all at one goal.
+  Taking a kick: `↑` `↓` aim (the yellow mark on the goal line), hold **shoot** to charge
+  and let go to strike. Full power into a corner is hard to stop but can go wide. Keeping
+  goal: `↑` `↓` move along the line, **pass** or **shoot** with `↑` or `↓` held dives that
+  way (once the taker has started; once per kick). In a career Pro match you take only your
+  own kick and never keep goal.
 
 | Key | |
 |---|---|
@@ -48,6 +87,32 @@ browsers block ES modules on `file://`.
 | `` ` `` | frame-time overlay |
 
 Sound starts on your first key press (browsers do not allow it sooner).
+
+### Touch controls (phones and tablets)
+
+The touch controls appear the first time you touch the screen, and hide again as soon as you
+use a key or a gamepad button (the next touch brings them back). Hold the phone sideways.
+Touch is player 1 only: in a 2-player or co-op match, player 2 uses the keyboard or a pad.
+
+- **In a match:** put your left thumb down anywhere on the left half of the screen and a stick
+  appears under it; slide to run (a small slide does nothing, a full one is full speed). The
+  **PASS**, **SHOOT**, **SPRINT** and **SKILL** buttons are on the right. They work like the
+  keys: hold **SHOOT** to charge, **SKILL** + **SHOOT** chips, **SKILL** + **PASS** plays a
+  through-ball, a tap on **SKILL** is a one-two. The button with two bars beside the scoreboard
+  pauses. On a wide phone the stick and the buttons sit in the black bars beside the pitch;
+  on a 16:9 screen they go over the pitch's bottom corners (and the commentary strip is left
+  out there, so it never sits under your thumbs).
+- **On the half-time, result and pause panels** tap the panel or a line on it
+  (`ENTER - CONTINUE`, `ESC - TITLE`, `LEFT/RIGHT - STATS` ...): each line is a button.
+- **In the menus:** tap a row to move the cursor to it, and tap it again to choose it. Swipe
+  up or down to move through a list, left or right to change a value or a page. The tabs, the
+  `<` `>` arrows beside a selected setting and the prompts along the bottom (`ENTER - KICK OFF`,
+  `ESC - BACK` ...) can be tapped too, and every menu has a **< BACK** button top right. On a
+  screen with nothing to choose (records, achievements, a match report) a tap anywhere goes on.
+- **Names** (a career player's surname, a club's name): tap the name box and the phone's
+  keyboard opens; type, then tap the `ENTER` prompt at the bottom.
+- **Training** gives its tips for the touch controls while you are using them (*LEFT THUMB ON
+  THE STICK - MOVE*).
 
 ## Rules
 
@@ -76,6 +141,42 @@ club matches and career. `Enter` and `Esc` do what they always do on either page
 
 Shots on target are goals scored (own goals aside) plus the other keeper's saves from a shot.
 
+## Goal replays
+
+After a goal in a 1 PLAYER, 2 PLAYERS or career match, the celebration runs for a moment and
+then the goal is shown again: the last four seconds before it at real speed, then the final
+second and a half again in slow motion, with a blinking **REPLAY** tag and a progress bar in
+the top-left corner. Any key or pad button skips it (that press does nothing else), as does
+hiding the tab. The match then carries on exactly where it stopped. A replay is only a
+recording of the last six seconds: the match plays out the same with replays on or off.
+Shoot-out kicks are not replayed. **SETTINGS → REPLAYS: OFF** turns them off.
+
+## Weather and time of day
+
+Friendlies and career matches you play have weather and a time of day:
+
+| Weather | Pitch | Feel |
+|---|---|---|
+| CLEAR | the usual pitch | as always |
+| RAIN | mud in the goalmouths and the centre, puddles, rain falling | the ball skids on (rolls about 30% further), players a little slower |
+| SNOW | snow-covered (the lines brushed clear), snowflakes, an orange ball | the ball dies quickly (rolls about 30% shorter), players slower |
+| WINDY | leaves and gusts blowing | a steady wind pushes the ball while it is in the air |
+
+| Time | Light |
+|---|---|
+| NIGHT | under the floodlights (the classic look) |
+| DUSK | a warm sunset, floodlights on |
+| DAY | daylight, floodlights off, stronger mowing stripes |
+
+- **1 PLAYER / 2 PLAYERS**: the match-up screen has WEATHER and TIME rows: `↑` `↓` move
+  between KICK OFF, WEATHER and TIME, `←` `→` change the value. RANDOM (the default) is
+  picked at kick-off. The choice is kept for the session and by the rematch (RANDOM picks
+  again). **SETTINGS → WEATHER** sets the weather the match-up screen starts on.
+- **Career**: each match you play has its own weather and time, fixed by the fixture. The
+  other fixtures, quick sims and simulated results are always played clear, at night, so the
+  career balance does not change.
+- The title screen's attract match is always clear, at night.
+
 ## Commentary
 
 A one-line ticker at the bottom of the screen calls the match for about two and a half
@@ -92,20 +193,25 @@ Every match that reaches full time goes into the records, once: a match quit fro
 menu before full time does not count; a career match simulated to full time from the pause
 menu does. **EXTRAS → RECORDS** shows:
 
-- played, won, drawn and lost, goals for and against, and win % for **1 PLAYER** and
-  **CAREER** (your side against the CPU); for **2 PLAYERS**, player 1 wins, player 2 wins,
-  draws and goals;
+- played, won, drawn and lost, goals for and against, and win % for **1 PLAYER**,
+  **CO-OP** (two players together) and **CAREER** (your side against the CPU); for
+  **2 PLAYERS**, player 1 wins, player 2 wins, draws and goals;
 - the biggest win, the most goals in one match, the winning run against the CPU (now and
-  best), clean sheets and goals scored;
+  best), clean sheets, goals scored and shoot-outs won against the CPU (played ones only:
+  a shoot-out simulated after SIM SHOOT-OUT does not count; a shoot-out does not change a
+  draw into a win);
 - the top ten scorers of all time for the human sides (both sides in 2 players).
 
-**EXTRAS → ACHIEVEMENTS** lists 16 achievements, unlocked ones lit, locked ones dimmed with
+**EXTRAS → ACHIEVEMENTS** lists 21 achievements, unlocked ones lit, locked ones dimmed with
 what they ask: FIRST WIN, HAT-TRICK, CLEAN SHEET, THRASHING (win by 5), GIANT KILLER
 (beat a club with 2+ more stars), COMEBACK (win from 2 down), HARD WIN (on HARD or
 EXPERT, or a career on HARD), TEN WINS,
 FIFTY GOALS, PLAYMAKER (3 assists), DERBY DAY (a 2-player match), MIRROR MATCH (a club
 against itself), TOP OF THE CLUB (win with a 5-star club), CAREER DEBUT, LEAGUE CHAMPIONS
-and CUP WINNERS (a career season won). Wins count against the CPU only. A new one shows as
+and CUP WINNERS (a career season won), SHOOT-OUT WIN (win a played shoot-out against
+the CPU), SCORE A CHIP (a goal from a chip shot), TEAM PLAYERS (win a co-op match), TOURNAMENT
+WINNERS (win the SUMMER CUP), GRADUATE (finish the tutorial, every step done). Wins count
+against the CPU only. A new one shows as
 **ACHIEVEMENT!** under the result panel.
 
 Records are kept in the browser (localStorage, `floodlight-fives.records.v1`). They only read
@@ -122,6 +228,9 @@ until the page is closed, and the screen says COULD NOT SAVE (STORAGE BLOCKED).
 | COMMENTARY | the match ticker | ON |
 | STATS PAGE | the result screen's second page (AUTO) or not (OFF) | AUTO |
 | AUTO-SWITCH | switch to the player nearest the ball (see Controls) | ON |
+| SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls) | OFF |
+| REPLAYS | a replay after every goal (see Goal replays) | ON |
+| WEATHER | the weather a friendly's match-up screen starts on (see Weather) | RANDOM |
 
 The title screen's DIFFICULTY is kept in the same entry.
 
@@ -150,15 +259,20 @@ development.
 leagues of eight, the County League (the eight career clubs) and the Coast League, rated
 from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
 
-- **1 PLAYER**: pick your team, then the opponent. **2 PLAYERS**: player 1 picks, then
-  player 2. `←` `→` switch league, `↑` `↓` choose, `Enter` picks, `Esc` goes back a step.
+- **2 PLAYERS** first asks how you want to play: **VERSUS** (player 1 against player 2) or
+  **TOGETHER VS CPU** (both of you on one club against the CPU). The choice is remembered
+  until you close the game; `Esc` on the first pick comes back to it.
+- **1 PLAYER**: pick your team, then the opponent. **VERSUS**: player 1 picks, then
+  player 2. **TOGETHER**: pick your team, then the CPU's (the title screen's difficulty sets
+  the CPU's level, as in 1-player). `←` `→` switch league, `↑` `↓` choose, `Enter` picks, `Esc` goes back a step.
   Picking the same club twice is allowed: the away side wears its second kit.
 - **Match-up**: both line-ups as they will play, with strength and tactic (and the
-  difficulty from the title screen in 1-player). `Enter` kicks off. `←` opens the squad
-  of your team (player 1's), `→` player 2's in 2-player mode.
+  difficulty from the title screen in 1-player and together), and the WEATHER and TIME rows (see Weather
+  and time of day). `Enter` kicks off. On the KICK OFF row `←` opens the squad of your team
+  (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER and TIME rows.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
-**EXTRAS** on the title screen opens RECORDS, ACHIEVEMENTS and SETTINGS (see above).
+**EXTRAS** on the title screen opens TRAINING, RECORDS, ACHIEVEMENTS and SETTINGS (see above and below).
 
 **TEAMS** on the title screen opens the same picker; `Enter` on a club opens its squad:
 
@@ -191,13 +305,31 @@ automatically after every change; CONTINUE picks it up, NEW CAREER replaces it.
 - **The world.** Eight original clubs from 1 to 5 stars: Brackwater Utd, Castlemere City,
   Fenwick Athletic, Hollowmead Town, Marshby Rovers, Starling Vale, Oakhurst Rangers and
   Dunmore FC. Each season has a 14-round league (home and away) and an 8-club knockout
-  cup (quarter-final, semi-final, final; a draw goes to a simulated shoot-out). Every
+  cup (quarter-final, semi-final, final; a draw goes to a shoot-out: played by you in
+  your own ties, simulated in the others and when you sim or leave a match). Every
   other fixture is played by the real match engine, headless. Players age, develop,
   decline and retire. The academy replaces retirees, and the free-agent pool is
   topped up.
 - **Fitness.** Starters tire, and the bench recovers. With **AUTO-ROTATE** on (the
   default) a starter below 70 fitness rests when a fitter bench player would do the
   job. Switch it off on the squad screen to pick every five yourself.
+- **Injuries and bans.** After every round each player who played (every club, not your
+  Pro) may pick up an injury: about 1.5% a match when fresh, up to four times that when he
+  kicked off tired. He misses 1 to 4 rounds and heals over the summer. Bookings come from
+  tackles: three yellows mean a one-match ban, a rare straight red two matches. Bans are
+  served in matches and carry into the next season. The squad screen tags them `INJ n` and
+  `BAN n`; they cannot be put in the five. If one is in your five at kick-off, the best
+  available bench player covers for that match, and the report says so.
+- **Contracts (manager).** Every player has 1 to 4 seasons left (`CON` on the squad
+  screen). At the end of a season those whose contract runs out ask for a renewal fee
+  (15% of their value): RENEW (2 to 3 more seasons) or RELEASE (he becomes a free agent;
+  not below 7 players or without a keeper). Anyone left undecided leaves when the next
+  season starts. CPU clubs renew their players themselves.
+- **Youth academy (manager).** Each summer three 16- or 17-year-old prospects arrive,
+  their potential shown as stars. Promote one onto a 3-season contract, or none. **ACADEMY**
+  in the hub upgrades it (level 2 for $150K, level 3 for $300K) for better prospects from
+  the next intake. The season review shows renewals and academy spending with the rest of
+  the season's money.
 - **Five seasons.** The career ends after season 5 with a summary and a legacy grade
   (S, A, B, C, D). The grade weighs finishes against expectations and trophies by how
   small the club was: a title with a 1-star club is worth far more than one with a
@@ -208,6 +340,109 @@ automatically after every change; CONTINUE picks it up, NEW CAREER replaces it.
 
 Menus: arrow keys or WASD to move, `Enter` to choose, `Esc` or `Backspace` to go back. On
 the transfer list, `→` opens a player's card and `←` returns to the tabs.
+
+## Training
+
+**EXTRAS → TRAINING** has the tutorial and four drills, each played on the real pitch, with
+its best score beside it. `Esc` pauses (RESUME, SKIP STEP in the tutorial or RESTART in a
+drill, QUIT back to the menu). At the end a panel shows the score and your best (NEW BEST!
+when you beat it): `Enter` plays again, `Esc` goes back. Bests are kept with the records
+(`drills`); training never counts as a match.
+
+- **TUTORIAL.** Nine steps, each with a prompt showing the keys (a pad's buttons once you
+  use a pad) and a tick when it is done: MOVE to the marked spot, SPRINT (hold `K`), PASS
+  to a team-mate (`Space`), SHOOT past a keeper who stands still (`J`), CHARGE AND CURL (hold
+  `J` past a third of the bar, from an angle: a charged shot bends), TACKLE a CPU dribbler (`K` near
+  him), CHIP an advanced keeper (`L` and `J` held together), THROUGH-BALL into a running mate
+  (`L` held, `Space`) and a ONE-TWO (tap `L` and keep running). Finishing every step without
+  skipping one unlocks GRADUATE.
+- **SHOOTING GALLERY.** 60 seconds against the CPU keeper (NORMAL); after every shot the
+  ball comes back at a new spot in front of goal. Score: goals.
+- **PASSING GATES.** 60 seconds: a pair of cones appears between you and your team-mate,
+  off the line between you. Move to line it up and pass through it to him. Score: gates.
+- **DRIBBLE SLALOM.** Six cones and back: pass each on the side its dots show (the first
+  above, then alternating; the other side coming back). The clock starts at the yellow
+  cones; each cone missed adds 2 seconds. Score: your time, lower is better.
+- **PENALTY PRACTICE.** Ten kicks to take and ten to save, in turn, against the CPU. Score:
+  goals plus saves.
+
+## SUMMER CUP
+
+Pick **TOURNAMENT** on the title screen (between CAREER and TEAMS). The SUMMER CUP is the
+16 clubs of 1 player / 2 players (with your TEAMS edits) in four groups of four, then
+quarter-finals, semi-finals and a final. One cup is saved in the browser (localStorage,
+`floodlight-fives.tournament.v1`) after every match and every round; CONTINUE picks it up,
+NEW CUP asks before replacing it.
+
+- **Who plays.** **1 PLAYER**: your club against 15 CPU clubs. **2 PLAYERS - VERSUS**: a
+  club each (player 1 picks, then player 2; not the same club), drawn into different
+  groups, so you can only meet in the knockouts. **2 PLAYERS - TOGETHER**: one club, both
+  of you on it, as in co-op. The CPU plays at the title screen's DIFFICULTY.
+- **Groups.** Three matchdays, everyone plays everyone in the group once. Three points for
+  a win, one for a draw. Level clubs are split by goal difference, then goals scored, then
+  the matches between them, then a coin tossed at the draw. The top two go through: A1 v
+  B2, B1 v A2, C1 v D2, D1 v C2.
+- **Knockouts.** One match; level at full time goes straight to a penalty shoot-out, which
+  you take yourself in your own ties (simulated in the others).
+- **Each round.** Play your match (in VERSUS player 1's match first, then player 2's on
+  player 2's keys; player 1 against player 2 is a 2-player match), then the rest of the
+  round is simulated by the real match engine. Out of the cup, SIMULATE ROUND watches the
+  rest round by round. Every match is at a neutral ground, with random weather and time.
+- **Pages.** `←` `→` switch between GROUPS (the four tables), FIXTURES (`↑` `↓` choose the
+  round; your matches are highlighted) and BRACKET. `Enter` does what the footer says:
+  PLAY, SIMULATE ROUND, NEXT ROUND or CHAMPIONS. `Esc` goes back to the cup menu.
+- **Leaving a match.** Pause offers RESUME or SIM TO FULL TIME (the rest simulated from
+  the current score). Closing the tab mid-match does the same, so a result cannot be
+  re-rolled; such a score shows in orange. Cup matches count in the records like any
+  other (1 PLAYER, CO-OP or 2 PLAYERS).
+
+## Online (two players on the same Wi-Fi)
+
+Two computers (or a computer and a tablet or phone) on the same Wi-Fi can play each other.
+One of you hosts: that computer runs the game's own small server, which needs Node 18 or
+later and nothing else (no `npm install`; it is `server/server.mjs`, Node's built-ins only).
+
+```sh
+npm run server
+```
+
+It prints the addresses to open, for example:
+
+```
+Floodlight Fives server listening on 0.0.0.0:8090
+  On this computer:    http://localhost:8090
+  Friend on your Wi-Fi: http://192.168.1.23:8090
+```
+
+1. The host opens the first address, picks **EXTRAS → ONLINE → HOST A MATCH** and gets a
+   four-letter code.
+2. The friend opens the second address on their own device, picks **EXTRAS → ONLINE → JOIN A
+   MATCH** and types the code.
+3. The host picks a club, then the friend picks one. Both see the match-up; the host chooses
+   the weather and time of day and kicks off.
+
+- **Playing.** The host's computer runs the match. The friend's screen shows it about a tenth
+  of a second behind and sends the friend's keys back, so each of you plays with player 1's
+  controls on your own device: the keyboard (WASD or the arrows), a pad, or touch. The host's
+  goal replays play on both screens.
+- **Pause and leaving.** Only the host can pause; the friend sees HOST PAUSED. `Esc` on the
+  friend's side opens a small menu with `Q` to leave. After full time the host chooses a
+  rematch. If either of you leaves, or the connection drops, the other sees OPPONENT LEFT and
+  goes back to the title.
+- **Online matches are friendlies.** They are not recorded and give no achievements, and
+  there is no stats page and no shoot-out (a draw is a draw).
+- **The server is needed.** Served any other way (`python3 -m http.server`, GitHub Pages),
+  ONLINE says START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE.
+- **macOS** may ask, the first time, whether Node may accept incoming network connections.
+  Your friend can only connect if you allow it. That is your choice; you can change the
+  answer later in the macOS firewall settings.
+- **The server** runs only while its terminal window is open; `Ctrl+C` stops it. It serves
+  only the game's own files, logs nothing about the players and stores nothing.
+  `npm run server -- --port 9000` picks another port; `npm run server -- --host 127.0.0.1`
+  keeps it to this computer only.
+- **A friend somewhere else** (not on your Wi-Fi) cannot reach it as it is. That needs port
+  forwarding on your router, or the server hosted somewhere public. Both open a computer to
+  the internet, so it is your call; nothing in the project does either for you.
 
 ## Deploy to GitHub Pages
 
@@ -236,13 +471,21 @@ src/
   scene.js       camera, draw order, lights
   ui.js          HUD, menus, bitmap text
   input.js       keyboard and gamepad
+  touch.js       touch controls: the stick and buttons (a pad for player 1), menu taps and
+                 swipes, the hidden text field for names
   audio.js       WebAudio synthesis: kick, whistle, crowd, goal jingle
   stats.js       match stats for the result screen (possession, passes, player of the match)
   commentary.js  the commentary ticker: every line built at kick-off, picked per event
   records.js     records and achievements: what counts, saving with a strict validator
   settings.js    the settings and their saving
+  replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
+  weather.js     weather and time of day: physics multipliers, pitch look, particles, light
+  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server,
+                 snap.js the host's snapshots (the replay frame layout + HUD + events, 30 a
+                 second, binary) and the guest's input, ui.js / screens.js the lobby
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
     match.js     rules, players, ball physics
+    pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting)
     ai.js        formations, steering, pass/shoot/tackle scoring, keepers
     defs.js      shared constants and helpers
     rng.js       seeded random numbers
@@ -251,7 +494,8 @@ src/
     model.js     ratings, overall, player values, attributes -> engine numbers, development
     schedule.js  league and cup fixtures, table, shoot-outs
     flow.js      every career action: new career, line-up, transfers, rounds, season end
-    save.js      localStorage save with a strict validator
+    extras.js    injuries, bans, contracts and academy constants
+    save.js      localStorage save (format v2; v1 saves are upgraded) with a strict validator
     ui.js        career screens' input and navigation
     screens.js   career screens' drawing
   teams/         club teams for 1 player / 2 players
@@ -262,6 +506,17 @@ src/
   extras/        EXTRAS: records, achievements and settings screens
     ui.js        input and navigation
     screens.js   drawing
+  tournament/    the SUMMER CUP
+    logic.js     the draw, fixtures, tables, knockouts, results and the save (pure, runs under Node)
+    ui.js        input and navigation
+    screens.js   drawing
+  training/      EXTRAS -> TRAINING: the tutorial and the drills
+    logic.js     the steps and drills, run on the match each tick (pure, runs under Node)
+    ui.js        the menu, pause, result and records
+    screens.js   drawing: the menu and the drill HUD
+server/          online play's server (npm run server; not part of the cached app)
+  server.mjs     serves the game's files and pairs two players in rooms of 2 (4-letter codes)
+  ws.mjs         a minimal WebSocket (RFC 6455): handshake, frames, masking, ping, close
 assets/
   atlas.json     art override: where the generated players sit in atlas.png
   atlas.png      the generated players, eight kits
@@ -271,16 +526,25 @@ tools/
   sim_matches.mjs      difficulty and balance test
   sim_fingerprint.mjs  bit-exact regression of 1-player, 2-player and demo matches
   difficulty_calibrate.mjs  plays the 5 club-match levels against the old 3 and checks the bands
-  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch
+  pens_calibrate.mjs   shoot-out conversion and save rates against their bands
+  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills
+  feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
+  ws_test.mjs          the online server's WebSocket framing (npm run test:ws)
+  online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
   teams_test.mjs       club teams logic: data rules, kits, edits, saves, match setup
   playtest_teams.mjs   headless browser run through the team screens and club matches
   records_test.mjs     records, achievements and settings logic, decoder fuzz
+  replay_test.mjs      goal replays: frame layout, ring, interpolation, a real goal replayed
   playtest_extras.mjs  headless browser run: EXTRAS screens, stats page, commentary, records
   playtest_pwa.mjs     manifest, icons, service worker, offline start, precache list
+  tournament_test.mjs  SUMMER CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
+  playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
+  training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
+  playtest_training.mjs headless browser run through TRAINING: the tutorial, every drill, results
   make_icons.mjs       renders icons/ from the code-drawn art (Playwright)
   build_atlas.py       raw images -> palette-snapped atlas
   atlas_manifest.json  which raw images make which sprites, and the kit recolours
@@ -294,7 +558,7 @@ not crawl when the camera scrolls. The HUD is drawn on top in palette colours. T
 is scaled to the window by the largest whole number that fits, with nearest filtering and
 letterboxing. The camera only ever sits on whole pixels.
 
-The menu screens (career, teams, EXTRAS) use a larger 400×225 view with the same pixel font,
+The menu screens (career, teams, EXTRAS, TRAINING's menu, the SUMMER CUP) use a larger 400×225 view with the same pixel font,
 so they show at 80% of the match's size and have room for wider columns. They are drawn
 unlit in palette colours, and have their own whole-number scale and letterbox. The title,
 matches and in-match panels stay at 320×180. The CRT effect (T) works in both views.
@@ -316,24 +580,36 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (40 cases)
-npm run test:engine              # engine career hooks and auto-switch, about 15 seconds
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (49 cases)
+npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
+npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
 npm run calibrate                # career model bands, about 30 seconds on 10 cores
 npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seconds on 10 cores
+npm run calibrate:pens           # shoot-out conversion and save rates, a few seconds
 npm run test:career-ui           # every career screen in headless Chromium, a few minutes
 npm run test:teams               # club teams logic
 npm run test:teams-ui            # the team screens and club matches in headless Chromium
 npm run test:records             # records, achievements and settings logic, under a second
+npm run test:replay              # goal replay recording and playback, under a second
 npm run test:extras              # EXTRAS, stats page, commentary, records in headless Chromium
 npm run test:pwa                 # installable app: manifest, icons, service worker, offline
+npm run test:tournament          # SUMMER CUP logic, whole cups on the real engine, save fuzz, a few seconds
+npm run test:tournament-ui       # the SUMMER CUP screens and cup matches in headless Chromium
+npm run test:training            # training logic: tutorial steps, drill scoring, under a second
+npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
+npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
+npm run test:ws                  # the online server's WebSocket framing, under a second
+npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
 ```
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
-8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`) and stops the
-server when it is done. Screenshots of the new suites go to `.playtest/extras/` and
-`.playtest/pwa/`.
+8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`; `test:online` runs the game
+server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
+Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
+`.playtest/tournament/` and `.playtest/training/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.
@@ -369,8 +645,8 @@ prompts, costs and the log of every generation.
 ## Limits
 
 - Needs WebGL2. Without it the page shows a message instead of the game.
-- Keyboard and gamepad only; no touch controls.
 - No fouls or offside, and restarts are simple resets, by design.
-- No online play.
-- Career mode leaves out injuries, cards, contracts, loans, substitutions during a match
-  and interactive shoot-outs. One save slot.
+- Online play is for two players, and needs the host's computer running `npm run server`; a
+  friend outside your Wi-Fi needs port forwarding or hosting (see Online).
+- Career mode leaves out injuries, cards, contracts, loans and substitutions during a
+  match. One save slot.
