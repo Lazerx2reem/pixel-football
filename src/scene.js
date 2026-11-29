@@ -7,6 +7,8 @@ import {
 } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { ST, EV } from './sim/defs.js';
+import { P_NONE, P_RAIN, P_SNOW, P_LEAF, MAX_PARTICLES } from './weather.js';
+import { C } from './palette.js';
 
 const MAX_ENT = 16;
 const MAX_SPARK = 24;
@@ -16,6 +18,11 @@ const STAND_TOP = 6;                         // first crowd row (world y)
 const BOARD_TOP = FIELD.y0 - WALL_PAD - 10;  // top edge of the advertising boards
 const N_POOLS = LIGHTING.pools.length, N_STATIC = N_POOLS + TOWERS.length;
 const KEEP_SIDE = 40, KEEP_TOP = 60, KEEP_BOTTOM = 12;   // keepFocus margins (feet, view px)
+// Weather particles wrap around a span a little bigger than the view, anchored to the world.
+const PART_W = VIEW_W + 32, PART_H = VIEW_H + 32;
+const WHITE_SX = SPR.WHITE[0], WHITE_SY = SPR.WHITE[1];
+// Training ground-mark kinds (Scene.marks.k)
+export const MARK = { CONE: 1, CONE_ON: 2, CONE_OFF: 3, SPOT: 4, DOT: 5, SIDE: 6 };
 
 export class Scene {
   constructor(renderer, atlasTex, pitchTex) {
@@ -47,6 +54,33 @@ export class Scene {
     this.sparkT = new Float32Array(MAX_SPARK);
     this.sparkI = 0;
 
+    // Per-match conditions (setConditions, at every kick-off; the defaults are CLEAR NIGHT).
+    // Draw reads them, so a goal replay (drawn from a replay view) shows the same weather.
+    this.amb = new Float64Array(LIGHTING.ambient);   // ambient light
+    // Floodlight pool / tower lamp factors. Baked into the light records' intensities (the
+    // static lights' copy and the ball glow) at kick-off, so draw passes whole-number gains to
+    // addLight as before: a fractional gain there is boxed on every call (per-frame garbage).
+    this.poolGain = 0.5; this.lampGain = 0.5;
+    this.poolGain = 1; this.lampGain = 1;
+    this.pKind = P_NONE; this.pCount = 0;             // weather particles: kind, how many
+    this.driftX = 0.5; this.fallY = 0.5;              // their velocity (view px / s)
+    this.driftX = 0; this.fallY = 0;
+    this.ballTint = -1;                               // palette tint of the ball sprite, or -1
+    // Training (src/training/): the drill's ground marks (cones, the target spot, a gate's line),
+    // or null. { n, x: Float32Array, y, k: Uint8Array } in world px, kinds MARK (export), drawn
+    // on the grass under the players; the drill logic keeps it up to date.
+    this.marks = null;
+    // The particle pool: fixed random start, speed and phase per particle (made once).
+    this.partX = new Float32Array(MAX_PARTICLES);
+    this.partY = new Float32Array(MAX_PARTICLES);
+    this.partS = new Float32Array(MAX_PARTICLES);
+    this.partP = new Float32Array(MAX_PARTICLES);
+    let ps = 0x2545f491;
+    const pr = () => ((ps = (Math.imul(ps, 1103515245) + 12345) | 0) >>> 8) / 16777216;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.partX[i] = pr(); this.partY[i] = pr(); this.partS[i] = 0.7 + pr() * 0.6; this.partP[i] = pr() * 6.283;
+    }
+
     // Lights as flat [x, y, radius, intensity, r, g, b] records (world space).
     const L = LIGHTING;
     const sl = this.staticLights = new Float32Array(N_STATIC * 7);
@@ -63,6 +97,25 @@ export class Scene {
       0, 0, L.ballRadius, L.ballIntensity, L.ballColor[0], L.ballColor[1], L.ballColor[2],
       0, 0, L.goalFlashRadius, 0, L.goalFlashColor[0], L.goalFlashColor[1], L.goalFlashColor[2],
     ]);
+    // The static lights as drawn: staticLights with the pool / lamp factors applied.
+    this.litLights = new Float32Array(sl);
+  }
+
+  // The weather and time of day for this match (src/weather.js conditions(), or null for
+  // CLEAR NIGHT). Once per kick-off; allocates nothing.
+  setConditions(c) {
+    const a = c ? c.ambient : LIGHTING.ambient;
+    this.amb[0] = a[0]; this.amb[1] = a[1]; this.amb[2] = a[2];
+    this.poolGain = c ? c.pool : 1; this.lampGain = c ? c.lamp : 1;
+    const SL = this.staticLights, LL = this.litLights;
+    for (let i = 0; i < N_STATIC; i++) {
+      LL[i * 7 + 3] = SL[i * 7 + 3] * (i < N_POOLS ? this.poolGain : this.lampGain);
+    }
+    this.dynLights[3] = LIGHTING.ballIntensity * this.poolGain;
+    this.pKind = c ? c.particles : P_NONE;
+    this.pCount = c ? Math.min(c.count, MAX_PARTICLES) : 0;
+    this.driftX = c ? c.driftX : 0; this.fallY = c ? c.fallY : 0;
+    this.ballTint = c ? c.ballTint : -1;
   }
 
   _target(m, focus) {
@@ -122,7 +175,7 @@ export class Scene {
     this.time += DT;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - DT);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - DT * 0.7);
-    const want = m.state === ST.GOAL ? 1 : (m.state === ST.FULLTIME || m.state === ST.HALFTIME) ? 0.45 : this._danger(m);
+    const want = m.state === ST.GOAL ? 1 : (m.state === ST.FULLTIME || m.state === ST.HALFTIME || m.state === ST.PENS) ? 0.45 : this._danger(m);
     this.excite += (want - this.excite) * (want > this.excite ? 0.12 : 0.02);
     for (let i = 0; i < MAX_SPARK; i++) if (this.sparkT[i] > 0) this.sparkT[i] -= DT;
     // Cameras pop in the stands while the crowd is up.
@@ -152,6 +205,9 @@ export class Scene {
   onEvent(type, a, x, y) {
     if (type === EV.GOAL) {
       this.shake = CAMERA.shakeGoal; this.flash = 1; this.flashX = x; this.flashY = y;
+    } else if (type === EV.PEN) {
+      // a shoot-out goal: flash at the goal mouth (every kick is at the right-hand goal), no shake
+      if (a === 1) { this.flash = 1; this.flashX = FIELD.x1; this.flashY = FIELD.cy; }
     } else if (type === EV.POST) {
       this.shake = Math.max(this.shake, CAMERA.shakePost);
     }
@@ -178,15 +234,16 @@ export class Scene {
     this._crowd(camX, camY);
     this._towers(camX, camY);
     this._entities(m, camX, camY);
+    if (this.pCount > 0) this._particles(camX, camY);
     r.flush(this.atlas);
 
-    // ---- lights ----
-    const L = LIGHTING, lit = 1 - dim * 0.62;
-    r.ambient[0] = L.ambient[0] * (1 - dim * 0.45);
-    r.ambient[1] = L.ambient[1] * (1 - dim * 0.45);
-    r.ambient[2] = L.ambient[2] * (1 - dim * 0.3);
+    // ---- lights (the match's ambient and floodlight factors: setConditions) ----
+    const A = this.amb, lit = 1 - dim * 0.62;
+    r.ambient[0] = A[0] * (1 - dim * 0.45);
+    r.ambient[1] = A[1] * (1 - dim * 0.45);
+    r.ambient[2] = A[2] * (1 - dim * 0.3);
     r.clearLights();
-    const SL = this.staticLights;
+    const SL = this.litLights;
     for (let i = 0; i < N_POOLS; i++) r.addLight(SL, i * 7, camX, camY, lit);
     for (let i = N_POOLS; i < N_STATIC; i++) r.addLight(SL, i * 7, camX, camY, 1);
     const b = m.ball, D = this.dynLights;
@@ -198,6 +255,44 @@ export class Scene {
       r.addLight(D, 7, camX, camY, 1);
     }
     r.post();
+  }
+
+  // Rain streaks, snowflakes or blown leaves, from the fixed pool: each particle's place is a
+  // function of the clock (no per-frame state), wrapped around the view and anchored to the
+  // world (they slide past as the camera moves). Palette tints only; lit like the rest.
+  _particles(camX, camY) {
+    const r = this.r, n = this.pCount, kind = this.pKind, t = this.clock;
+    const PX = this.partX, PY = this.partY, PS = this.partS, PP = this.partP;
+    const dx = this.driftX, fy = this.fallY;
+    for (let i = 0; i < n; i++) {
+      const gust = kind === P_LEAF && (i & 3) === 0;      // WINDY: every 4th one a gust line
+      const s = gust ? PS[i] * 1.9 : PS[i];
+      let x = PX[i] * PART_W + dx * s * t - camX;
+      let y = PY[i] * PART_H + fy * s * t - camY;
+      if (kind !== P_RAIN) {
+        // flakes and leaves sway
+        x += Math.sin(t * (kind === P_SNOW ? 1.1 : 3.2) * s + PP[i]) * (kind === P_SNOW ? 5 : 3);
+        y += kind === P_SNOW ? 0 : Math.sin(t * 2.3 + PP[i]) * 6;
+      }
+      x -= Math.floor(x / PART_W) * PART_W; y -= Math.floor(y / PART_H) * PART_H;
+      const ix = Math.round(x) - 16, iy = Math.round(y) - 16;
+      if (kind === P_RAIN) {
+        // a 1 x 4 streak, the lower half one pixel downwind
+        const tint = (i & 1) === 0 ? C.PALE : C.STEEL;
+        r.add(WHITE_SX, WHITE_SY, 1, 1, ix, iy, 1, 2, tint, 1);
+        r.add(WHITE_SX, WHITE_SY, 1, 1, ix + ((i & 3) === 0 ? 1 : 0), iy + 2, 1, 2, tint, 1);
+      } else if (kind === P_SNOW) {
+        const big = i % 3 === 0;
+        r.add(WHITE_SX, WHITE_SY, 1, 1, ix, iy, big ? 2 : 1, big ? 2 : 1, (i & 1) === 0 ? C.WHITE : C.CHALK, 1);
+      } else if (gust) {
+        r.add(WHITE_SX, WHITE_SY, 1, 1, ix, iy, 6 + (i % 3) * 2, 1, C.PALE, 1);
+      } else {
+        // a leaf, fluttering between flat and upright
+        const k = i % 3, flat = Math.sin(t * 7 * s + PP[i]) > 0;
+        r.add(WHITE_SX, WHITE_SY, 1, 1, ix, iy, flat ? 2 : 1, flat ? 1 : 2, k === 0 ? C.ORANGE : k === 1 ? C.RUST : C.YELLOW, 1);
+        r.add(WHITE_SX, WHITE_SY, 1, 1, ix + 1, iy + 1, 1, 1, k === 0 ? C.RUST : C.BROWN1, 1);
+      }
+    }
   }
 
   _crowd(camX, camY) {
@@ -252,6 +347,39 @@ export class Scene {
     }
   }
 
+  // The drill's ground marks (this.marks): a cone (5 px tall, white band), a done / lit cone, the
+  // target spot (a ring that pulses), a dot of a gate's line. Palette tints; lit like the rest.
+  _marks(camX, camY) {
+    const r = this.r, mk = this.marks, n = mk.n, pulse = (Math.floor(this.time * 3) & 1) === 0;
+    for (let i = 0; i < n; i++) {
+      const x = Math.round(mk.x[i]) - camX, y = Math.round(mk.y[i]) - camY, k = mk.k[i];
+      if (x < -8 || x > VIEW_W + 8 || y < -8 || y > VIEW_H + 8) continue;
+      if (k === MARK.DOT) { r.add(WHITE_SX, WHITE_SY, 1, 1, x, y, 1, 1, C.PALE, 1); continue; }
+      if (k === MARK.SIDE) {      // a 2x2 yellow dot (the side to pass a slalom cone on)
+        r.add(WHITE_SX, WHITE_SY, 1, 1, x, y + 1, 2, 2, C.INK, 0.5);
+        r.add(WHITE_SX, WHITE_SY, 1, 1, x, y, 2, 2, pulse ? C.YELLOW : C.CREAM, 1);
+        continue;
+      }
+      if (k === MARK.SPOT) {
+        const t = pulse ? C.YELLOW : C.CREAM;
+        r.add(WHITE_SX, WHITE_SY, 1, 1, x - 3, y - 3, 7, 1, t, 1);
+        r.add(WHITE_SX, WHITE_SY, 1, 1, x - 3, y + 3, 7, 1, t, 1);
+        r.add(WHITE_SX, WHITE_SY, 1, 1, x - 5, y - 2, 2, 5, t, 1);
+        r.add(WHITE_SX, WHITE_SY, 1, 1, x + 4, y - 2, 2, 5, t, 1);
+        r.add(WHITE_SX, WHITE_SY, 1, 1, x, y, 1, 1, t, 1);
+        continue;
+      }
+      // a cone: CONE orange, CONE_ON (the next one / passed) yellow, CONE_OFF (missed) red
+      const body = k === MARK.CONE_ON ? C.YELLOW : k === MARK.CONE_OFF ? C.RED : C.ORANGE;
+      r.add(WHITE_SX, WHITE_SY, 1, 1, x - 3, y, 7, 1, C.INK, 0.5);
+      r.add(WHITE_SX, WHITE_SY, 1, 1, x - 3, y - 1, 7, 1, C.RUST, 1);
+      r.add(WHITE_SX, WHITE_SY, 1, 1, x - 2, y - 2, 5, 1, body, 1);
+      r.add(WHITE_SX, WHITE_SY, 1, 1, x - 1, y - 3, 3, 1, C.WHITE, 1);
+      r.add(WHITE_SX, WHITE_SY, 1, 1, x - 1, y - 4, 3, 1, body, 1);
+      r.add(WHITE_SX, WHITE_SY, 1, 1, x, y - 5, 1, 1, body, 1);
+    }
+  }
+
   _entities(m, camX, camY) {
     const r = this.r, ps = m.players, b = m.ball, alpha = this.alpha;
     const keys = this.keys, order = this.order;
@@ -275,9 +403,11 @@ export class Scene {
     const SP = SPR.SHADOW_P;
     for (let i = 0; i < 10; i++) {
       const p = ps[i];
+      if (p.off) continue;                     // out of the drill (training)
       const x = Math.round(p.px + (p.x - p.px) * alpha), y = Math.round(keys[i]);
       r.add(SP[0], SP[1], 12, 5, x - 6 - camX, y - 3 - camY, 12, 5, -1, 0.42);
     }
+    if (this.marks !== null) this._marks(camX, camY);
     if (bz < 10) {
       const SB = SPR.SHADOW_B;
       r.add(SB[0], SB[1], 6, 3, bx - 3 - camX, by - 1 - camY, 6, 3, -1, 0.5);
@@ -291,6 +421,7 @@ export class Scene {
       const id = order[n];
       if (id < 10) {
         const p = ps[id];
+        if (p.off) continue;
         const c = KIT.cell[p.sheet];             // feet anchor: bottom-centre of the cell
         const x = Math.round(p.px + (p.x - p.px) * alpha) - (c >> 1) - camX;
         const y = Math.round(keys[id]) - (c - 1) - p.jump - camY;
@@ -299,13 +430,13 @@ export class Scene {
         if (p.flip) r.add(sx + c, sy, -c, c, x, y, c, c, -1, 1);
         else r.add(sx, sy, c, c, x, y, c, c, -1, 1);
       } else if (id === 10) {
-        const f = Math.floor(b.roll / 3) & 3;
+        const f = Math.floor(b.roll / 3) & 3, bt = this.ballTint;
         if (bz > 16) {
           const S = SPR.BALL_BIG;
-          r.add(S[0] + f * 8, S[1], 8, 8, bx - 4 - camX, by - 6 - bz - camY, 8, 8, -1, 1);
+          r.add(S[0] + f * 8, S[1], 8, 8, bx - 4 - camX, by - 6 - bz - camY, 8, 8, bt, 1);
         } else {
           const S = SPR.BALL;
-          r.add(S[0] + f * 8, S[1], 6, 6, bx - 3 - camX, by - 4 - bz - camY, 6, 6, -1, 1);
+          r.add(S[0] + f * 8, S[1], 6, 6, bx - 3 - camX, by - 4 - bz - camY, 6, 6, bt, 1);
         }
       } else if (id === 11) {
         r.add(G[0], G[1], 16, 80, FIELD.x0 - 14 - camX, FIELD.cy - GOAL.half - GOAL.height - camY, 16, 80, -1, 1);

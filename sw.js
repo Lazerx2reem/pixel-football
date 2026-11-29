@@ -4,9 +4,10 @@
 //
 // Releasing a change: bump VERSION. The new worker caches the files again and, once it
 // takes over, deletes every older floodlight-fives cache. tools/playtest_pwa.mjs checks that
-// FILES is exactly the game's files (index.html, src/**/*.js, the atlas, manifest, icons).
+// FILES is exactly the game's files (index.html, src/**/*.js, the atlas, manifest, icons). The
+// online server (server/) is not a game file and is not cached.
 
-const VERSION = 'v1';
+const VERSION = 'v14';
 const CACHE = 'floodlight-fives-' + VERSION;
 
 const FILES = [
@@ -19,6 +20,7 @@ const FILES = [
   'assets/atlas.png',
   'src/audio.js',
   'src/career/data.js',
+  'src/career/extras.js',
   'src/career/flow.js',
   'src/career/model.js',
   'src/career/save.js',
@@ -32,22 +34,36 @@ const FILES = [
   'src/gl.js',
   'src/input.js',
   'src/main.js',
+  'src/online/net.js',
+  'src/online/screens.js',
+  'src/online/snap.js',
+  'src/online/ui.js',
   'src/palette.js',
   'src/procgen.js',
   'src/records.js',
   'src/renderer.js',
+  'src/replay.js',
   'src/scene.js',
   'src/settings.js',
   'src/sim/ai.js',
   'src/sim/defs.js',
   'src/sim/match.js',
+  'src/sim/pens.js',
   'src/sim/rng.js',
   'src/stats.js',
   'src/teams/data.js',
   'src/teams/screens.js',
   'src/teams/teams.js',
   'src/teams/ui.js',
+  'src/touch.js',
+  'src/tournament/logic.js',
+  'src/tournament/screens.js',
+  'src/tournament/ui.js',
+  'src/training/logic.js',
+  'src/training/screens.js',
+  'src/training/ui.js',
   'src/ui.js',
+  'src/weather.js',
 ];
 
 self.addEventListener('install', (e) => {

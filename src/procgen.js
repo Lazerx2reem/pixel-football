@@ -51,6 +51,12 @@ export const SPR = {
   GOAL: [200, 96, 16, 80],
   TOWER: [224, 96, 12, 56],
   EMBLEM: [240, 96, 24, 24],
+  // Touch controls (src/touch.js): the stick's base (a 50% dithered disc and its rim, radius
+  // 20) and knob (a solid disc and its rim, radius 8). White masks, tinted at draw time.
+  TOUCH_BASE: [400, 0, 41, 41],
+  TOUCH_RIM: [444, 0, 41, 41],
+  TOUCH_KNOB: [488, 0, 17, 17],
+  TOUCH_KNOB_RIM: [488, 20, 17, 17],
 };
 
 // Regions that external art may override, by name.
@@ -449,6 +455,23 @@ function drawUiBits(A) {
   A.set(fx + 2, fy + 1, C.WHITE); A.set(fx + 1, fy + 2, C.WHITE);
 }
 
+// The touch stick's discs: inside the rim (midpoint circle) a checker (base) or solid (knob).
+function drawTouchBits(A) {
+  const disc = (spr, rim, R, dither) => {
+    const [x0, y0] = spr, [rx, ry] = rim, S = 2 * R + 1;
+    const ring = new Pix(S, S);
+    ring.ring(R, R, R, C.WHITE);
+    ring.blit(A, rx, ry);
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const dx = i - R, dy = j - R;
+      if (dx * dx + dy * dy >= (R - 0.5) * (R - 0.5) || ring.get(i, j) !== C.NONE) continue;
+      if (!dither || ((i + j) & 1) === 0) A.set(x0 + i, y0 + j, C.WHITE);
+    }
+  };
+  disc(SPR.TOUCH_BASE, SPR.TOUCH_RIM, 20, true);
+  disc(SPR.TOUCH_KNOB, SPR.TOUCH_KNOB_RIM, 8, false);
+}
+
 function drawCrowd(A, rnd) {
   const shirtSets = [
     [C.SKY, C.BLUE, C.SKY, C.CHALK, C.STEEL, C.SKY],
@@ -573,6 +596,7 @@ export function buildAtlas() {
   drawGoal(A);
   drawTower(A);
   drawEmblem(A);
+  drawTouchBits(A);
   return A.toCanvas();
 }
 
@@ -662,6 +686,130 @@ export function buildPitch() {
     P.set(x, gy1 + 6, C.INK);
   }
   return P.toCanvas();
+}
+
+// ---- weather pitch (phase 2.4) ---------------------------------------------------
+// weatherPitch(src, dst, look): the pitch layer for a weather / time of day, as a transform of
+// the plain pitch's RGBA pixels (src, WORLD_W x WORLD_H) into dst. It works on whatever the
+// plain pitch is - the code-drawn one or external art (applyExternalArt) - by reading each
+// pixel's palette index (the nearest colour for art that is not palette-exact), and writes
+// palette colours only; pixels it does not change are copied as they are. look (from
+// src/weather.js conditions): { mud, snow, stripes }, 0 / 1 each.
+//   stripes  (DAY) the light mowing bands one green lighter: stronger stripes
+//   mud      (RAIN) brown, churned patches in the goalmouths, the centre circle and a few
+//            other spots, worn grass around them, the lines smudged there, and puddles
+//   snow     (SNOW) the grass snow-grey (SILVER and PALE, CHALK flecks: the lit frame stays
+//            short of white, so the WHITE snowflakes show), trampled PALE / STEEL in
+//            the goalmouths and the centre; the lines are brushed clear: dark green on the
+//            snow, so they stay visible; snow on the terrace steps
+// Pure (no DOM); deterministic (its own Rng).
+const G_LO = C.G1, G_HI = C.G5;                    // the grass greens the transform recolours
+
+function nearestIndex(r, g, b) {
+  let best = 0, bd = 1e9;
+  for (let i = 0; i < 32; i++) {
+    const dr = r - PAL_U8[i * 3], dg = g - PAL_U8[i * 3 + 1], db = b - PAL_U8[i * 3 + 2];
+    const d = dr * dr * 0.3 + dg * dg * 0.5 + db * db * 0.2;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
+export function weatherPitch(src, dst, look) {
+  dst.set(src);
+  if (!look || (!look.mud && !look.snow && !look.stripes)) return dst;
+  const W = WORLD_W, H = WORLD_H, N = W * H;
+  const { x0, y0, x1, y1, cx, cy } = FIELD;
+  const gx0 = x0 - WALL_PAD, gx1 = x1 + WALL_PAD, gy0 = y0 - WALL_PAD, gy1 = y1 + WALL_PAD;
+  // palette index of every pixel (255: transparent)
+  const idx = new Uint8Array(N), cache = new Map();
+  for (let i = 0; i < N; i++) {
+    const o = i * 4;
+    if (src[o + 3] < 128) { idx[i] = 255; continue; }
+    const key = (src[o] << 16) | (src[o + 1] << 8) | src[o + 2];
+    let v = cache.get(key);
+    if (v === undefined) { v = nearestIndex(src[o], src[o + 1], src[o + 2]); cache.set(key, v); }
+    idx[i] = v;
+  }
+  const out = new Uint8Array(N);
+  out.fill(255);                                    // 255: unchanged
+  const set = (i, c) => { out[i] = c; };
+  const rnd = new Rng(4321);
+  const isGreen = (v) => v >= G_LO && v <= G_HI;
+  const isLine = (v) => v === C.CHALK || v === C.WHITE;
+
+  // Worn / churned areas: soft blobs (goalmouths, centre, a few random spots).
+  const blobs = [[x0 + 18, cy, 34, 44], [x1 - 18, cy, 34, 44], [cx, cy, 30, 26]];
+  for (let k = 0; k < 6; k++) {
+    blobs.push([x0 + 60 + rnd.next() * (x1 - x0 - 120), y0 + 30 + rnd.next() * (y1 - y0 - 60), 10 + rnd.next() * 14, 8 + rnd.next() * 10]);
+  }
+  const wear = (x, y) => {
+    let f = 0;
+    for (let k = 0; k < blobs.length; k++) {
+      const b = blobs[k], dx = (x - b[0]) / b[2], dy = (y - b[1]) / b[3];
+      const v = 1 - (dx * dx + dy * dy);
+      if (v > f) f = v;
+    }
+    return f;
+  };
+
+  // (the grass and the goal recesses under the nets; anything not green or a line is left)
+  for (let y = gy0; y < gy1; y++) {
+    for (let x = x0 - GOAL.depth; x <= x1 + GOAL.depth; x++) {
+      const i = y * W + x, v = idx[i];
+      if (v === 255) continue;
+      let c = v;
+      if (look.stripes && !look.snow && isGreen(c) && c < G_HI) {
+        const light = (Math.floor((x - x0 + 320) / 32) & 1) === 0;
+        if (light) c = c + 1;
+      }
+      const r = rnd.next();
+      const f = (look.mud || look.snow) ? wear(x, y) + (r - 0.5) * 0.35 : 0;
+      if (look.mud) {
+        if (isGreen(c)) {
+          if (f > 0.62) c = r < 0.18 ? C.BROWN1 : C.BROWN0;
+          else if (f > 0.42) c = r < 0.55 ? C.G1 : c;
+        } else if (isLine(c) && f > 0.62 && r < 0.45) c = C.BROWN1;
+      }
+      if (look.snow) {
+        if (isGreen(c)) {
+          if (f > 0.7) c = f > 0.9 && r < 0.12 ? C.G2 : r < 0.6 ? C.PALE : C.SILVER;   // trampled
+          else c = r < 0.3 ? C.PALE : r > 0.93 ? C.CHALK : C.SILVER;
+        } else if (isLine(c)) c = f > 0.7 && r < 0.3 ? C.G3 : C.G2;   // brushed clear
+      }
+      if (c !== v) set(i, c);
+    }
+  }
+  if (look.mud) {
+    // puddles: small SLATE ellipses with a STEEL glint, on the grass away from the lines
+    for (let k = 0; k < 7; k++) {
+      const px = Math.round(x0 + 30 + rnd.next() * (x1 - x0 - 60)), py = Math.round(y0 + 16 + rnd.next() * (y1 - y0 - 32));
+      const rw = 3 + Math.floor(rnd.next() * 4), rh = 1 + Math.floor(rnd.next() * 2);
+      for (let dy = -rh; dy <= rh; dy++) for (let dx = -rw; dx <= rw; dx++) {
+        if ((dx * dx) / (rw * rw) + (dy * dy) / (rh * rh) > 1) continue;
+        const i = (py + dy) * W + px + dx, v = out[i] === 255 ? idx[i] : out[i];
+        if (isLine(v)) continue;
+        set(i, dy === -rh || (dx === -rw + 1 && dy <= 0) ? C.STEEL : C.SLATE);
+      }
+    }
+  }
+  if (look.snow) {
+    // snow on the terraces (outside the pitch, the boards and the goals)
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (x >= gx0 - 4 && x < gx1 + 4 && y >= gy0 - 11 && y < gy1 + 8) continue;
+      const i = y * W + x, v = idx[i];
+      if (v === C.NAVY && y % 16 === 15) { if (rnd.next() < 0.7) set(i, C.SILVER); }
+      else if (v === C.NIGHT && y % 16 === 14) { if (rnd.next() < 0.35) set(i, C.PALE); }
+      else if ((v === C.NIGHT || v === C.INK) && rnd.next() < 0.025) set(i, C.STEEL);
+    }
+  }
+  for (let i = 0; i < N; i++) {
+    const c = out[i];
+    if (c === 255) continue;
+    const o = i * 4;
+    dst[o] = PAL_U8[c * 3]; dst[o + 1] = PAL_U8[c * 3 + 1]; dst[o + 2] = PAL_U8[c * 3 + 2]; dst[o + 3] = 255;
+  }
+  return dst;
 }
 
 // Paint externally generated art over the procedural atlas / pitch.

@@ -115,6 +115,7 @@ try {
   // ---- ?debug=1 alone registers nothing ------------------------------------------------------------
   {
     const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+    await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });   // no goal replays (phase 2.3) in this suite
     const page = await ctx.newPage();
     await page.goto(BASE + 'index.html?debug=1');
     await page.waitForFunction(() => window.__pf && __pf.app.frames > 2, null, { timeout: 15000 });
@@ -127,6 +128,7 @@ try {
   // ---- register, precache, offline ---------------------------------------------------------------
   {
     const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+    await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });   // no goal replays (phase 2.3) in this suite
     const page = await ctx.newPage();
     const errors = [];
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -168,7 +170,7 @@ try {
     // a menu screen offline: the 400x225 menu view, palette-exact, nothing overlapping
     let menu = null;
     if (booted) {
-      await page.evaluate(() => { __pf.app.menu = 5; });
+      await page.evaluate(() => { __pf.app.menu = 6; });
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => __pf.app.screen === 4, null, { timeout: 5000 }).catch(() => {});
       menu = await frameRecord(page, 'offline-extras');

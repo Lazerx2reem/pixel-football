@@ -23,11 +23,11 @@ function check(id, okv, msg) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
-// A summary: mode, score, humans by mode; goals as [t, name, og] triples; extra fields merged.
+// A summary: mode, score, humans by mode; goals as [t, name, og, chip]; extra fields merged.
 function sum(mode, hg, ag, extra) {
   const humans = mode === '2p' ? [true, true] : mode === 'career' && extra && extra.side === 1 ? [false, true] : [true, false];
   const goals = [];
-  if (extra && extra.goals) for (const [t, name, og] of extra.goals) goals.push({ t, name, og: !!og });
+  if (extra && extra.goals) for (const [t, name, og, chip] of extra.goals) goals.push({ t, name, og: !!og, chip: !!chip });
   else {
     for (let i = 0; i < hg; i++) goals.push({ t: 0, name: 'A. HOME', og: false });
     for (let i = 0; i < ag; i++) goals.push({ t: 1, name: 'B. AWAY', og: false });
@@ -37,7 +37,8 @@ function sum(mode, hg, ag, extra) {
   if (extra && extra.players) for (const [gi, g, a] of extra.players) { players[gi].goals = g; players[gi].assists = a; }
   return {
     mode, humans, codes: ['HOM', 'AWY'], score: [hg, ag], difficulty: extra && extra.difficulty !== undefined ? extra.difficulty : mode === '2p' ? -1 : 1,
-    goals, players, clubs: extra && extra.clubs || null, stars: extra && extra.stars || null, pens: null,
+    goals, players, clubs: extra && extra.clubs || null, stars: extra && extra.stars || null,
+    pens: extra && extra.pens || null, shootout: extra && extra.shootout || null,
   };
 }
 function fresh() { return R.defaultRecords(); }
@@ -48,7 +49,7 @@ function got(rec, s) { return R.recordMatch(rec, s).newAchievements; }
   const A = R.ACHIEVEMENTS, ids = new Set(A.map((a) => a.id));
   const bad = A.filter((a) => !/^[a-z0-9-]+$/.test(a.id) || typeof a.name !== 'string' || a.name.length < 1 || a.name.length > 18 ||
     typeof a.desc !== 'string' || a.desc.length < 1 || a.desc.length > 36 || !/^[A-Z0-9 .,'!+%/-]+$/.test(a.name + a.desc));
-  check('ach-list', A.length === 16 && ids.size === A.length && bad.length === 0,
+  check('ach-list', A.length === 21 && ids.size === A.length && bad.length === 0,
     `${A.length} achievements, unique ids, names <= 18 and descriptions <= 36 characters in the font${bad.length ? ': bad ' + bad.map((a) => a.id).join(',') : ''}`);
 }
 
@@ -75,6 +76,16 @@ function got(rec, s) { return R.recordMatch(rec, s).newAchievements; }
     ['top-of-the-club', () => [sum('1p', 2, 1, { clubs: [0, 1], stars: [5, 5] })],
       () => [sum('1p', 2, 1, { clubs: [2, 0], stars: [4, 5] }), sum('1p', 1, 1, { clubs: [0, 1], stars: [5, 5] }), sum('2p', 2, 1, { clubs: [0, 1], stars: [5, 5] })]],
     ['career-debut', () => [sum('career', 0, 3)], () => [sum('1p', 0, 3), sum('2p', 1, 3)]],
+    // a PLAYED shoot-out won against the CPU; not a lost one, a simulated one (pens only), 2 PLAYERS
+    ['shoot-out-win', () => [sum('career', 1, 1, { side: 1, shootout: [3, 5] })],
+      () => [sum('1p', 1, 1, { shootout: [2, 4] }), sum('career', 2, 2, { pens: [4, 3] }), sum('2p', 0, 0, { shootout: [5, 4] }), sum('1p', 2, 1, { shootout: [4, 3] })]],
+    // a chip goal by a human side (any mode, either side in 2 PLAYERS, a lost match too); not the
+    // CPU's chip, not an own goal flagged as a chip, not an ordinary goal
+    ['score-a-chip', () => [sum('1p', 1, 2, { goals: [[1, 'X'], [0, 'Y', false, true], [1, 'X']] })],
+      () => [sum('1p', 1, 1, { goals: [[0, 'Y'], [1, 'X', false, true]] }), sum('1p', 1, 0, { goals: [[0, '', true, true]] }),
+        sum('career', 2, 0, { side: 1, goals: [[0, 'Y', false, true], [0, 'Y']] }), sum('2p', 1, 1)]],
+    // a co-op win; not a co-op draw or loss, not a 1 PLAYER or 2 PLAYERS win
+    ['team-players', () => [sum('coop', 2, 1)], () => [sum('coop', 1, 1), sum('coop', 0, 3), sum('1p', 2, 1), sum('2p', 3, 0), sum('career', 1, 0)]],
   ];
   for (const [id, yes, no] of cases) {
     const r1 = fresh();
@@ -86,6 +97,13 @@ function got(rec, s) { return R.recordMatch(rec, s).newAchievements; }
     const again = got(r1, yes()[0]);
     check(`ach-${id}`, all.includes(id) && r1.ach.includes(id) && !none.includes(id) && !r2.ach.includes(id) && !again.includes(id),
       `unlocks on its trigger (${all.includes(id)}), not on the near misses (${!none.includes(id)}), and only once`);
+  }
+  {
+    const p2 = got(fresh(), sum('2p', 0, 1, { goals: [[1, 'X', false, true]] }));
+    const away = got(fresh(), sum('career', 0, 1, { side: 1, goals: [[1, 'X', false, true]] }));
+    const bad = got(fresh(), { ...sum('1p', 1, 0), goals: [{ t: 0, name: 'Y', og: false, chip: 1 }] });
+    check('ach-score-a-chip-sides', p2.includes('score-a-chip') && away.includes('score-a-chip') && !bad.includes('score-a-chip'),
+      `SCORE A CHIP for 2 PLAYERS' player 2 (${p2.includes('score-a-chip')}) and a career side away (${away.includes('score-a-chip')}); chip must be true, not 1 (${!bad.includes('score-a-chip')})`);
   }
   {
     const ex = got(fresh(), sum('1p', 2, 1, { difficulty: 4 })), ca = got(fresh(), sum('career', 2, 1, { difficulty: 2 }));
@@ -101,9 +119,115 @@ function got(rec, s) { return R.recordMatch(rec, s).newAchievements; }
   const d = R.recordSeason(n, { wonLeague: 0, wonCup: 0 }).newAchievements.concat(R.recordSeason(n, null).newAchievements, R.recordSeason(n, { wonLeague: 2 }).newAchievements);
   check('ach-career-trophies', same(a, ['league-champions']) && same(b, ['cup-winners']) && c.length === 0 && d.length === 0,
     'LEAGUE CHAMPIONS / CUP WINNERS from a season history entry, once each; no trophy, nothing');
+  {
+    const t = fresh();
+    const w1 = R.recordTournament(t, { won: true }).newAchievements, w2 = R.recordTournament(t, { won: true }).newAchievements;
+    const z = fresh();
+    const l = R.recordTournament(z, { won: false }).newAchievements.concat(R.recordTournament(z, null).newAchievements, R.recordTournament(z, { won: 2 }).newAchievements);
+    check('ach-tournament-winners', same(w1, ['tournament-winners']) && w2.length === 0 && l.length === 0 && t.ach.includes('tournament-winners') && R.decodeRecords(R.encodeRecords(t)) !== null,
+      'TOURNAMENT WINNERS from a SUMMER CUP won, once; not lost, null or junk; the save still decodes');
+  }
   const all = fresh();
   for (const x of R.ACHIEVEMENTS) all.ach.push(x.id);
   check('ach-all-reachable', R.decodeRecords(R.encodeRecords(all)) !== null, 'a records object with every achievement unlocked decodes');
+}
+
+// ---- shoot-outs ----------------------------------------------------------------------------------
+{
+  const r = fresh();
+  R.recordMatch(r, sum('1p', 1, 1, { shootout: [4, 3] }));              // won
+  R.recordMatch(r, sum('1p', 0, 0, { shootout: [2, 4] }));              // lost
+  R.recordMatch(r, sum('career', 2, 2, { side: 1, shootout: [5, 4] })); // lost (away side)
+  R.recordMatch(r, sum('career', 2, 2, { pens: [3, 4] }));              // simulated (abandoned): not counted
+  R.recordMatch(r, sum('2p', 1, 1, { shootout: [4, 3] }));              // 2 PLAYERS: not counted
+  R.recordMatch(r, sum('1p', 2, 1, { shootout: [4, 3] }));              // not level: not a shoot-out
+  R.recordMatch(r, sum('1p', 1, 1, { shootout: [3, 3] }));              // undecided: ignored
+  const so = r.shootouts, M = r.modes;
+  check('shootout-counts', so.p === 3 && so.w === 1 && M['1p'].d === 3 && M['1p'].w === 1 && M.career.d === 2 && M.career.w === 0 &&
+    r.ach.includes('shoot-out-win') && R.decodeRecords(R.encodeRecords(r)) !== null,
+    `played shoot-outs v the CPU ${so.p}, won ${so.w} (simulated, 2 PLAYERS, unequal score and level pens not counted); W/D/L unchanged: 1P ${M['1p'].w}/${M['1p'].d}/${M['1p'].l}, career ${M.career.w}/${M.career.d}/${M.career.l}`);
+  // an old save (no shootouts field) still loads, with { p: 0, w: 0 }
+  const old = JSON.parse(R.encodeRecords(r));
+  delete old.shootouts;
+  const dec = R.decodeRecords(JSON.stringify(old));
+  const bad = [{ p: 1, w: 2 }, { p: -1, w: 0 }, { p: 1.5, w: 0 }, { p: 1 }, { p: 1, w: 0, x: 1 }, null, [1, 0], '1-0'].map((v) => {
+    const e = JSON.parse(R.encodeRecords(r)); e.shootouts = v; return R.decodeRecords(JSON.stringify(e));
+  });
+  check('shootout-decode', dec !== null && same(dec.shootouts, { p: 0, w: 0 }) && same(dec.ach, r.ach) && bad.every((x) => x === null),
+    `a save without shootouts loads as { p: 0, w: 0 }; ${bad.filter((x) => x === null).length}/${bad.length} bad shootouts values refused`);
+}
+
+// ---- co-op (TOGETHER VS CPU): its own mode row; vs the CPU like 1 PLAYER -------------------------
+{
+  const r = fresh();
+  const seq = [sum('coop', 2, 0, { goals: [[0, 'A. ONE'], [0, 'A. TWO']] }), sum('coop', 1, 1), sum('coop', 0, 2), sum('coop', 5, 0), sum('1p', 1, 0)];
+  const runs = [];
+  for (const s of seq) { R.recordMatch(r, s); runs.push(r.run.cur); }
+  const M = r.modes;
+  check('mode-coop', same(M.coop, { p: 4, w: 2, d: 1, l: 1, gf: 8, ga: 3 }) && same(M['1p'], { p: 1, w: 1, d: 0, l: 0, gf: 1, ga: 0 }) &&
+    same(runs, [1, 0, 0, 1, 2]) && r.cleanSheets === 3 && same(r.biggest, { gf: 5, ga: 0, opp: 'AWY', mode: 'coop' }) &&
+    r.ach.includes('first-win') && r.ach.includes('team-players') && r.ach.includes('thrashing') &&
+    same(r.scorers.map((x) => x.name).sort(), ['A. HOME', 'A. ONE', 'A. TWO']) && R.decodeRecords(R.encodeRecords(r)) !== null,
+    `co-op ${JSON.stringify(M.coop)} (1P apart: ${JSON.stringify(M['1p'])}); the run ${runs.join(',')}, clean sheets ${r.cleanSheets}, biggest ${JSON.stringify(r.biggest)}; FIRST WIN, TEAM PLAYERS, THRASHING; scorers ${r.scorers.map((x) => x.name).join(', ')}`);
+  // co-op wins count toward TEN WINS, its goals toward FIFTY GOALS
+  const t = fresh();
+  for (let i = 0; i < 9; i++) R.recordMatch(t, sum('1p', 1, 0));
+  const ten = got(t, sum('coop', 1, 0));
+  const f = fresh();
+  R.recordMatch(f, sum('1p', 25, 30));
+  const fifty = got(f, sum('coop', 25, 0));
+  check('coop-counts', ten.includes('ten-wins') && fifty.includes('fifty-goals') && R.winsVsCpu(t) === 10 && R.goalsFor(f) === 50,
+    `9 1P wins + 1 co-op win -> TEN WINS (${ten.includes('ten-wins')}); 25 + 25 co-op goals -> FIFTY GOALS (${fifty.includes('fifty-goals')})`);
+  // a save from before co-op (no modes.coop; and one without shootouts too) loads, coop all zeros
+  const old = JSON.parse(R.encodeRecords(r));
+  delete old.modes.coop;
+  const dec = R.decodeRecords(JSON.stringify(old));
+  delete old.shootouts;
+  const older = R.decodeRecords(JSON.stringify(old));
+  const bad = [{ p: 1, w: 2, d: 0, l: 0, gf: 0, ga: 0 }, { p: 1, w: 1, d: 0, l: 0, gf: 0 }, null, { p: 1, w: 1, d: 0, l: 0, gf: 0, ga: 0, x: 1 }, [0, 0]].map((v) => {
+    const e = JSON.parse(R.encodeRecords(r)); e.modes.coop = v; return R.decodeRecords(JSON.stringify(e));
+  });
+  check('coop-decode', dec !== null && same(dec.modes.coop, { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 }) && same(dec.modes['1p'], M['1p']) && dec.v === 1 &&
+    older !== null && same(older.modes.coop, dec.modes.coop) && bad.every((x) => x === null) && R.MODES.includes('coop'),
+    `a save without modes.coop loads with zeros (v 1 kept; also without shootouts); ${bad.filter((x) => x === null).length}/${bad.length} bad coop rows refused`);
+}
+
+// ---- training: drill bests, old saves, GRADUATE ---------------------------------------------------
+{
+  const r = fresh();
+  const d0 = same(r.drills, { gallery: 0, gates: 0, slalom: 0, pens: 0 });
+  const a = R.recordDrill(r, 'gallery', 7).best, b = R.recordDrill(r, 'gallery', 5).best, c = R.recordDrill(r, 'gallery', 9).best;
+  const z = R.recordDrill(r, 'gates', 0).best;
+  const s1 = R.recordDrill(r, 'slalom', 254).best, s2 = R.recordDrill(r, 'slalom', 300).best, s3 = R.recordDrill(r, 'slalom', 201).best;
+  const s0 = R.recordDrill(r, 'slalom', 0).best;
+  const p1 = R.recordDrill(r, 'pens', 12).best;
+  const junk = [R.recordDrill(r, 'nope', 5), R.recordDrill(r, 'gates', -1), R.recordDrill(r, 'gates', 1.5), R.recordDrill(r, 'pens', '3'), R.recordDrill(r, 'pens', 5000)].every((x) => x.best === false);
+  check('drill-bests', d0 && a && !b && c && !z && s1 && !s2 && s3 && !s0 && p1 && junk &&
+    same(r.drills, { gallery: 9, gates: 0, slalom: 201, pens: 12 }) && R.drillBest(r, 'slalom') === 201 && R.drillBest(r, 'x') === 0,
+    `defaults all 0; higher is better (gallery 7 -> 5 no -> 9 yes), slalom lower is better (25.4 -> 30.0 no -> 20.1 yes, 0 never), junk refused: ${JSON.stringify(r.drills)}`);
+  // training counts in nothing else
+  const m0 = JSON.stringify(r.modes), ach0 = r.ach.length;
+  check('drill-no-match-records', JSON.stringify(fresh().modes) === m0 && ach0 === 0 && r.scorers.length === 0 && r.run.best === 0,
+    'drill scores change no match record and unlock nothing');
+  // an old save (no drills) loads with zeros; bad drills are refused
+  const old = JSON.parse(R.encodeRecords(r));
+  delete old.drills;
+  const dec = R.decodeRecords(JSON.stringify(old));
+  const bad = [{ gallery: 1, gates: 0, slalom: 0 }, { gallery: -1, gates: 0, slalom: 0, pens: 0 }, { gallery: 1.5, gates: 0, slalom: 0, pens: 0 },
+    { gallery: 0, gates: 0, slalom: 0, pens: 0, x: 1 }, null, [0, 0, 0, 0], { gallery: '1', gates: 0, slalom: 0, pens: 0 }].map((v) => {
+    const e = JSON.parse(R.encodeRecords(r)); e.drills = v; return R.decodeRecords(JSON.stringify(e));
+  });
+  const rt = R.decodeRecords(R.encodeRecords(r));
+  check('drill-decode', dec !== null && same(dec.drills, { gallery: 0, gates: 0, slalom: 0, pens: 0 }) && bad.every((x) => x === null) && rt !== null && same(rt.drills, r.drills),
+    `a save without drills loads with zeros; ${bad.filter((x) => x === null).length}/${bad.length} bad drills refused; round trip keeps them`);
+  // GRADUATE: the whole tutorial, nothing skipped
+  const g = fresh();
+  const n1 = R.recordTutorial(g, { complete: false }).newAchievements, n2 = R.recordTutorial(g, null).newAchievements;
+  const n3 = R.recordTutorial(g, { complete: true }).newAchievements, n4 = R.recordTutorial(g, { complete: true }).newAchievements;
+  const ga = R.achievement('graduate');
+  check('graduate', n1.length === 0 && n2.length === 0 && same(n3, ['graduate']) && n4.length === 0 && same(g.ach, ['graduate']) &&
+    ga !== null && ga.name === 'GRADUATE' && ga.desc === 'FINISH THE TUTORIAL' && R.ACHIEVEMENTS[R.ACHIEVEMENTS.length - 1] === ga,
+    'GRADUATE (the last achievement) unlocks once, on a tutorial finished with every step done');
 }
 
 // ---- per-mode counts, the run, bests -----------------------------------------------------------
@@ -184,9 +308,19 @@ function validRecords(x) {
   const keysAre = (o, k) => obj(o) && same(Object.keys(o).sort(), k.slice().sort());
   const n = (v, lo = 0, hi = 1e9) => Number.isInteger(v) && v >= lo && v <= hi;
   const code = (s) => typeof s === 'string' && /^[A-Z0-9 .&-]{1,16}$/.test(s);
-  if (!keysAre(x, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach']) || x.v !== 1) return false;
-  if (!keysAre(x.modes, ['1p', '2p', 'career'])) return false;
-  for (const m of ['1p', 'career']) {
+  // shootouts: may be missing (an old save: { p: 0, w: 0 }); otherwise { p, w }, 0 <= w <= p
+  if (obj(x) && !Object.prototype.hasOwnProperty.call(x, 'shootouts')) x = { ...x, shootouts: { p: 0, w: 0 } };
+  // modes.coop: may be missing (a save from before co-op: all zeros)
+  if (obj(x) && obj(x.modes) && !Object.prototype.hasOwnProperty.call(x.modes, 'coop')) x = { ...x, modes: { ...x.modes, coop: { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 } } };
+  // drills: may be missing (a save from before training: all zeros); otherwise
+  // { gallery, gates, slalom, pens }, whole numbers >= 0 (slalom in tenths, 0 = none)
+  if (obj(x) && !Object.prototype.hasOwnProperty.call(x, 'drills')) x = { ...x, drills: { gallery: 0, gates: 0, slalom: 0, pens: 0 } };
+  if (!keysAre(x, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach', 'shootouts', 'drills']) || x.v !== 1) return false;
+  const dr = x.drills;
+  if (!keysAre(dr, ['gallery', 'gates', 'slalom', 'pens']) || !n(dr.gallery, 0, 9999) || !n(dr.gates, 0, 9999) || !n(dr.slalom, 0, 99999) || !n(dr.pens, 0, 999)) return false;
+  if (!keysAre(x.shootouts, ['p', 'w']) || !n(x.shootouts.p) || !n(x.shootouts.w) || x.shootouts.w > x.shootouts.p) return false;
+  if (!keysAre(x.modes, ['1p', '2p', 'career', 'coop'])) return false;
+  for (const m of ['1p', 'career', 'coop']) {
     const s = x.modes[m];
     if (!keysAre(s, ['p', 'w', 'd', 'l', 'gf', 'ga']) || !Object.values(s).every((v) => n(v)) || s.w + s.d + s.l !== s.p) return false;
   }
@@ -194,7 +328,7 @@ function validRecords(x) {
   if (!keysAre(t, ['p', 'p1', 'p2', 'd', 'g']) || !Object.values(t).every((v) => n(v)) || t.p1 + t.p2 + t.d !== t.p) return false;
   if (!keysAre(x.run, ['cur', 'best']) || !n(x.run.cur) || !n(x.run.best) || x.run.cur > x.run.best) return false;
   if (!n(x.cleanSheets)) return false;
-  const modes = ['1p', '2p', 'career'];
+  const modes = ['1p', '2p', 'career', 'coop'];
   if (x.biggest !== null) {
     const b = x.biggest;
     if (!keysAre(b, ['gf', 'ga', 'opp', 'mode']) || !n(b.gf, 1, 999) || !n(b.ga, 0, 999) || b.gf <= b.ga || !code(b.opp) || !modes.includes(b.mode)) return false;
@@ -220,7 +354,7 @@ function validRecords(x) {
   const rng = new Rng(9090);
   const ri = (n) => Math.floor(rng.next() * n);
   const base = fresh();
-  for (const s of [sum('1p', 3, 1, { players: [[3, 3, 0]] }), sum('2p', 2, 5), sum('career', 1, 1), sum('1p', 0, 2)]) R.recordMatch(base, s);
+  for (const s of [sum('1p', 3, 1, { players: [[3, 3, 0]] }), sum('2p', 2, 5), sum('career', 1, 1), sum('1p', 0, 2), sum('coop', 2, 1)]) R.recordMatch(base, s);
   base.scorers.push({ name: "O'NEIL-ROSS", g: 1 });
   const text = R.encodeRecords(base);
   check('decode-base', R.decodeRecords(text) !== null && validRecords(JSON.parse(text)), 'the fuzz base decodes and passes the independent validator');
@@ -286,22 +420,27 @@ function validRecords(x) {
     'store -> load round trip; corrupt, missing, throwing or no storage -> the defaults; a failed store returns false');
   // settings
   const s0 = S.defaultSettings();
-  const s1 = clone(s0); S.cycleSetting(s1, 'commentary', 1); S.cycleSetting(s1, 'statsPage', -1); S.cycleSetting(s1, 'autoSwitch', 1);
+  const s1 = clone(s0); S.cycleSetting(s1, 'commentary', 1); S.cycleSetting(s1, 'statsPage', -1); S.cycleSetting(s1, 'autoSwitch', 1); S.cycleSetting(s1, 'drawPens', 1); S.cycleSetting(s1, 'replays', 1);
+  S.cycleSetting(s1, 'weather', -1);
   s1.difficulty = 4;
   const ok2 = S.storeSettings(st, s1);
   const sb = S.loadSettings(st);
   const decs = ['{"v":1}', '{"v":1,"commentary":false}', '{"v":2,"commentary":true}', '{"v":1,"commentary":"no"}', '{"v":1,"x":1}', '[]', 'null', '{"v":1,"statsPage":"off","commentary":true}', '{',
-    '{"v":1,"autoSwitch":false,"difficulty":0}', '{"v":1,"difficulty":5}', '{"v":1,"difficulty":"2"}', '{"v":1,"autoSwitch":1}'];
+    '{"v":1,"autoSwitch":false,"difficulty":0}', '{"v":1,"difficulty":5}', '{"v":1,"difficulty":"2"}', '{"v":1,"autoSwitch":1}',
+    '{"v":1,"drawPens":true}', '{"v":1,"drawPens":"on"}', '{"v":1,"replays":false}', '{"v":1,"replays":0}',
+    '{"v":1,"weather":"snow"}', '{"v":1,"weather":"SNOW"}', '{"v":1,"weather":"fog"}'];
   const dres = decs.map((d) => S.decodeSettings(d));
-  const D = (o) => JSON.stringify(Object.assign({ v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, difficulty: 2 }, o));
-  check('settings', same(s0, { v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, difficulty: 2 }) &&
-    same(s1, { v: 1, commentary: false, statsPage: 'off', autoSwitch: false, difficulty: 4 }) && ok2 && same(sb, s1) &&
+  const D = (o) => JSON.stringify(Object.assign({ v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, drawPens: false, replays: true, weather: 'random', difficulty: 2 }, o));
+  check('settings', same(s0, { v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, drawPens: false, replays: true, weather: 'random', difficulty: 2 }) &&
+    same(s1, { v: 1, commentary: false, statsPage: 'off', autoSwitch: false, drawPens: true, replays: false, weather: 'windy', difficulty: 4 }) && ok2 && same(sb, s1) &&
     same(dres.map((x) => (x ? JSON.stringify(x) : null)), [JSON.stringify(s0), D({ commentary: false }), null, null, null, null, null,
-      D({ statsPage: 'off' }), null, D({ autoSwitch: false, difficulty: 0 }), null, null, null]) &&
-    S.SETTING_ROWS.map((r) => r.key).join() === 'commentary,statsPage,autoSwitch' &&
+      D({ statsPage: 'off' }), null, D({ autoSwitch: false, difficulty: 0 }), null, null, null, D({ drawPens: true }), null, D({ replays: false }), null,
+      D({ weather: 'snow' }), null, null]) &&
+    S.SETTING_ROWS.map((r) => r.key).join() === 'commentary,statsPage,autoSwitch,drawPens,replays,weather' &&
     same(S.loadSettings(thrower), s0) && S.storeSettings(thrower, s1) === false && S.SETTINGS_KEY === 'floodlight-fives.settings.v1',
-    'defaults ON / AUTO / AUTO-SWITCH ON / difficulty NORMAL (2); LEFT/RIGHT cycle; strict decode (a missing known key takes its default, ' +
-    'so saves from before AUTO-SWITCH and the difficulty load); difficulty 0..4 only; blocked storage -> defaults, store false');
+    'defaults ON / AUTO / AUTO-SWITCH ON / SHOOT-OUTS OFF / REPLAYS ON / WEATHER RANDOM / difficulty NORMAL (2); LEFT/RIGHT cycle (WEATHER LEFT wraps to WINDY); ' +
+    'strict decode (a missing known key takes its default, so saves from before AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER and the difficulty load; ' +
+    'weather random/clear/rain/snow/windy only); difficulty 0..4 only; blocked storage -> defaults, store false');
   // settings fuzz: never throws
   const rng = new Rng(77); let threw = 0;
   for (let k = 0; k < 2000; k++) {
@@ -310,7 +449,7 @@ function validRecords(x) {
     a[p] = String.fromCharCode(32 + Math.floor(rng.next() * 95));
     try {
       const x = S.decodeSettings(a.join(''));
-      if (x && !(x.v === 1 && [true, false].includes(x.commentary) && ['auto', 'off'].includes(x.statsPage) && [true, false].includes(x.autoSwitch) &&
+      if (x && !(x.v === 1 && [true, false].includes(x.commentary) && ['auto', 'off'].includes(x.statsPage) && [true, false].includes(x.autoSwitch) && [true, false].includes(x.drawPens) && [true, false].includes(x.replays) &&
         [0, 1, 2, 3, 4].includes(x.difficulty))) threw++;
     } catch (e) { threw++; }
   }

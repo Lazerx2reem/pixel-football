@@ -5,18 +5,30 @@
 // string concatenation, template strings, arrays or closures. Team names come from
 // m.info (set once at match start) and scorer names from m.pname (pre-built strings).
 
-import { VIEW_W, VIEW_H, TEAM_INFO } from './config.js';
+import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { C } from './palette.js';
 import { ST } from './sim/defs.js';
+import { PK, PK_HIST } from './sim/pens.js';
+import { UI } from './input.js';
+
+const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_QUIT = UI.QUIT, UI_MUTE = UI.MUTE, UI_FX = UI.FX;
 
 const FONT = SPR.FONT, WHITE = SPR.WHITE;
 export const DIFFS = ['easy', 'normal', 'hard'];       // the engine's difficulty strings
 // The title's DIFFICULTY row: the club-match levels (src/teams/teams.js LEVELS), 0..4.
 export const LEVEL_LABEL = ['ROOKIE', 'EASY', 'NORMAL', 'HARD', 'EXPERT'];
 export const LEVEL_TINT = [C.SKY, C.G5, C.YELLOW, C.ORANGE, C.RED];
-const MENU = ['1 PLAYER', '2 PLAYERS', 'DIFFICULTY', 'CAREER', 'TEAMS', 'EXTRAS'];
+const MENU = ['1 PLAYER', '2 PLAYERS', 'DIFFICULTY', 'CAREER', 'TOURNAMENT', 'TEAMS', 'EXTRAS'];
 const NUM_MAX = 9999999;
+// Shoot-out HUD strings, built once: 'KICK 1'.. (a taker without a name), the hints.
+const KICK_STR = [];
+for (let i = 0; i < PK_HIST; i++) KICK_STR.push('KICK ' + (i + 1));
+const HINT_TAKER = 'UP/DOWN AIM - HOLD SHOOT, RELEASE';
+const HINT_KEEPER = 'UP/DOWN MOVE - PASS+UP/DOWN DIVES';
+// co-op (a side with two humans): the hint says whose turn it is (m.pk.whoT / whoK)
+const HINT_TAKER_P = ['P1: ' + HINT_TAKER, 'P2: ' + HINT_TAKER];
+const HINT_KEEPER_P = ['P1: ' + HINT_KEEPER, 'P2: ' + HINT_KEEPER];
 
 // ---- layout log (debug / tests only) -------------------------------------------------------
 // setTextLog(array) makes every label / labelFit / num / numSigned / rating call push its
@@ -27,7 +39,7 @@ const NUM_MAX = 9999999;
 let LOG = null;
 export function setTextLog(a) { LOG = a || null; }
 export function logGfx(x, y, w, h, s) { if (LOG !== null) LOG.push({ k: 'g', s, x, y, w, h }); }
-export function logCover(x, y, w, h) { if (LOG !== null) LOG.push({ k: 'c', x, y, w, h }); }
+export function logCover(x, y, w, h) { HIT.n = 0; if (LOG !== null) LOG.push({ k: 'c', x, y, w, h }); }
 function logText(s, n, x, y, scale, cut) {
   let a = 0, b = n;
   while (a < b && s.charCodeAt(a) === 32) a++;
@@ -35,6 +47,50 @@ function logText(s, n, x, y, scale, cut) {
   if (a >= b) return;
   LOG.push({ k: 't', s: s.slice(a, b), x: x + a * 6 * scale, y, w: (b - a) * 6 * scale, h: 8 * scale, cut });
 }
+
+// ---- touch hit regions (src/touch.js) --------------------------------------------------------
+// While a frame is drawn, the selectable rows and the tappable prompts register their view
+// rectangles here (the view being drawn: 400x225 menu or 320x180 title / match), in drawing
+// order. src/touch.js reads them on the next frame to turn a tap into cursor moves or a key:
+//   hitRow(x, y, w, h, sel, axis)    a cursor row: sel = it is the selected one; axis 0 a list
+//                                    moved by UP/DOWN, 1 a row of choices moved by LEFT/RIGHT
+//                                    (one list of each per screen). A tap moves the cursor
+//                                    there (one step a frame); a tap on the selected row is OK.
+//   hitPick(x, y, w, h, sel, axis)   the same, but a tap on the selected one does nothing (tabs)
+//   hitText(x, y, w, h, sel, axis)   a text entry field (a pick that also opens the phone's
+//                                    keyboard through a hidden <input>)
+//   hitKey(x, y, w, h, action)       a prompt that sends a key: a UI action, or HIT_ESC (BACK and
+//                                    PAUSE, as the Escape key)
+// An opaque dialog (logCover) forgets what was registered before it. Fixed typed arrays: no
+// allocation, so the match HUD may register too. hitClear() starts each frame.
+export const HIT_MAX = 96;
+export const HIT_ROW = 0, HIT_PICK = 1, HIT_TEXT = 2, HIT_KEY = 3;
+export const HIT_ESC = 100;
+export const HIT = {
+  n: 0,
+  x: new Int16Array(HIT_MAX), y: new Int16Array(HIT_MAX), w: new Int16Array(HIT_MAX), h: new Int16Array(HIT_MAX),
+  kind: new Uint8Array(HIT_MAX), a: new Uint8Array(HIT_MAX), sel: new Uint8Array(HIT_MAX),
+};
+export function hitClear() { HIT.n = 0; }
+function hitAdd(x, y, w, h, kind, a, sel) {
+  const i = HIT.n;
+  if (i >= HIT_MAX) return;
+  HIT.x[i] = x; HIT.y[i] = y; HIT.w[i] = w; HIT.h[i] = h;
+  HIT.kind[i] = kind; HIT.a[i] = a; HIT.sel[i] = sel ? 1 : 0;
+  HIT.n = i + 1;
+}
+export function hitRow(x, y, w, h, sel, axis) { hitAdd(x, y, w, h, HIT_ROW, axis === 1 ? 1 : 0, sel); }
+export function hitPick(x, y, w, h, sel, axis) { hitAdd(x, y, w, h, HIT_PICK, axis === 1 ? 1 : 0, sel); }
+export function hitText(x, y, w, h, sel, axis) { hitAdd(x, y, w, h, HIT_TEXT, axis === 1 ? 1 : 0, sel); }
+export function hitKey(x, y, w, h, action) { hitAdd(x, y, w, h, HIT_KEY, action, false); }
+// A centred prompt drawn by labelC (scale 1) as a key.
+function hitKeyC(s, cx, y, action) { const w = s.length * 6; hitAdd(Math.round(cx - w / 2) - 3, y - 3, w + 6, 14, HIT_KEY, action, false); }
+
+// Touch controls are showing (src/touch.js, set by main.js each frame): the menus' header gets
+// a BACK button (career/screens.js frame()). Off until the first touch, off again after a key.
+let TOUCH = false;
+export function setTouchUi(on) { TOUCH = on === true; }
+export function touchUi() { return TOUCH; }
 
 export function rect(r, x, y, w, h, tint, alpha) {
   r.add(WHITE[0], WHITE[1], 1, 1, x, y, w, h, tint, alpha);
@@ -180,12 +236,14 @@ export function panel(r, x, y, w, h) {
 // List row, left-aligned at x: WHITE with a YELLOW '>' at x - 8 when selected,
 // otherwise `tint` (default STEEL).
 export function cursorRow(r, s, x, y, sel, tint) {
+  hitRow(x - 10, y - 2, s.length * 6 + 14, 12, sel, 0);
   label(r, s, x, y, sel ? C.WHITE : tint === undefined ? C.STEEL : tint, 1);
   if (sel) label(r, '>', x - 8, y, C.YELLOW, 1);
 }
 
 // Centred menu row: WHITE between YELLOW '>' and '<' when selected, STEEL otherwise.
 export function menuRow(r, s, cx, y, sel) {
+  hitRow(Math.round(cx - s.length * 3) - 14, y - 2, s.length * 6 + 28, 11, sel, 0);
   labelC(r, s, cx, y, sel ? C.WHITE : C.STEEL, 1);
   if (sel && s) {
     const x = Math.round(cx - s.length * 3);
@@ -278,32 +336,42 @@ function edgeArrow(r, m, scene) {
 
 // ---- in-match HUD -----------------------------------------------------------
 // humanSide (career): the team index the human plays for; his marker is WHITE on
-// either team. Omitted or -1: team 0 WHITE, team 1 YELLOW, as in 1P/2P.
+// either team. Omitted or -1: team 0 WHITE, team 1 YELLOW, as in 1P/2P. Co-op (team.h2.ctrl,
+// a second human on the side): P1's marker WHITE, P2's YELLOW, each with a small 1 / 2 beside
+// it and its own charge bar; in a shoot-out only the human on duty (m.pk.whoT / whoK).
 export function drawHud(r, m, scene, showMarkers, humanSide) {
   const camX = scene.camX, camY = scene.camY, alpha = scene.alpha, time = scene.clock;
   const info = m.info || TEAM_INFO;
   const hs = humanSide >= 0 ? humanSide : -1;
 
-  // Selected-player markers and charge bars (world-anchored).
+  const pensOn = m.state === ST.PENS, pk = m.pk;
+  // Selected-player markers and charge bars (world-anchored). In a shoot-out only over a
+  // human taker or a human keeper.
   if (showMarkers && m.state !== ST.FULLTIME) {
     let arrow = false;
     for (let t = 0; t < 2; t++) {
       const team = m.teams[t];
       if (!team.ctrl) continue;
-      if (team.lock >= 0) arrow = true;
-      const p = team.players[team.selected];
-      const x = Math.round(p.px + (p.x - p.px) * alpha) - camX;
-      const y = Math.round(p.py + (p.y - p.py) * alpha) - camY;
-      const bob = (Math.floor(time * 4) & 1);
-      const M = SPR.MARKER;
-      const top = y - KIT.cell[p.sheet] - 6 - bob - p.jump;      // just above the head
-      const white = hs >= 0 ? t === hs : t === 0;
-      r.add(M[0], M[1], 7, 5, x - 3, top, 7, 5, C.INK, 1);
-      r.add(M[0], M[1], 7, 5, x - 3, top - 1, 7, 5, white ? C.WHITE : C.YELLOW, 1);
-      if (p.charging) {
-        const w = Math.round(12 * p.charge);
-        rect(r, x - 7, y + 3, 14, 4, C.INK, 1);
-        rect(r, x - 6, y + 4, w, 2, p.charge > 0.8 ? C.RED : p.charge > 0.45 ? C.ORANGE : C.YELLOW, 1);
+      const coop = team.h2.ctrl !== null, nh = coop ? 2 : 1;
+      for (let n = 0; n < nh; n++) {
+        if (pensOn && !(t === pk.kt ? pk.humanT && pk.whoT === n : pk.humanK && pk.whoK === n)) continue;
+        if (team.lock >= 0 && !pensOn) arrow = true;
+        const p = team.players[n === 0 ? team.selected : team.h2.selected];
+        const x = Math.round(p.px + (p.x - p.px) * alpha) - camX;
+        const y = Math.round(p.py + (p.y - p.py) * alpha) - camY;
+        const bob = (Math.floor(time * 4) & 1);
+        const M = SPR.MARKER;
+        const top = y - KIT.cell[p.sheet] - 6 - bob - p.jump;      // just above the head
+        const white = coop ? n === 0 : hs >= 0 ? t === hs : t === 0;
+        const tint = white ? C.WHITE : C.YELLOW;
+        r.add(M[0], M[1], 7, 5, x - 3, top, 7, 5, C.INK, 1);
+        r.add(M[0], M[1], 7, 5, x - 3, top - 1, 7, 5, tint, 1);
+        if (coop) glyph(r, 49 + n, x + 5, top - 3, tint, 1);        // '1' / '2' beside it
+        if (p.charging) {
+          const w = Math.round(12 * p.charge);
+          rect(r, x - 7, y + 3, 14, 4, C.INK, 1);
+          rect(r, x - 6, y + 4, w, 2, p.charge > 0.8 ? C.RED : p.charge > 0.45 ? C.ORANGE : C.YELLOW, 1);
+        }
       }
     }
     if (arrow) edgeArrow(r, m, scene);
@@ -312,6 +380,12 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
   // Scoreboard: a small plate, top centre.
   panel(r, 103, 1, 114, 24);
   scoreLine(r, m, 4, 1);
+  const shootout = pensOn || (m.state === ST.FULLTIME && m.pensDue);
+  if (shootout) {
+    labelC(r, 'PENALTIES', VIEW_W / 2, 14, C.YELLOW, 1);
+    drawPensHud(r, m, scene, info);
+    return;
+  }
   const low = m.time <= 10 && m.state === ST.PLAY && (Math.floor(time * 4) & 1) === 0;
   clock(r, m, VIEW_W / 2, 14, low ? C.RED : C.CHALK);
   label(r, m.half === 1 ? '1ST' : '2ND', VIEW_W / 2 - 40, 14, C.STEEL, 1);
@@ -328,50 +402,148 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
     }
   } else if (m.state === ST.HALFTIME) {
     panel(r, 80, 54, 160, 46);
+    hitKey(80, 54, 160, 46, UI_OK);           // a tap on the panel goes on, as ENTER
     labelC(r, 'HALF TIME', VIEW_W / 2, 60, C.WHITE, 2);
     scoreLine(r, m, 82, 1);
   }
 }
 
+// ---- goal replay HUD ----------------------------------------------------------
+// While a goal replay plays (src/replay.js, src/main.js): the scoreboard plate with the match's
+// score and clock as they are now, and top left a plate with the REPLAY tag (its red dot blinks;
+// SLOW beside it in the slow-motion part) over a slim progress bar. No markers, no ticker, no
+// centre calls. rp: the replay (progress 0..1, part 0 real speed / 1 slow motion).
+const RP_X = 4, RP_Y = 3, RP_W = 84, RP_H = 22, RP_BAR = RP_W - 10;
+export function drawReplayHud(r, m, scene, rp) {
+  panel(r, 103, 1, 114, 24);
+  scoreLine(r, m, 4, 1);
+  clock(r, m, VIEW_W / 2, 14, C.CHALK);
+  label(r, m.half === 1 ? '1ST' : '2ND', VIEW_W / 2 - 40, 14, C.STEEL, 1);
+  panel(r, RP_X, RP_Y, RP_W, RP_H);
+  logGfx(RP_X + 5, RP_Y + 5, 5, 5, 'dot');
+  if ((Math.floor(scene.clock * 2.5) & 1) === 0) {
+    rect(r, RP_X + 6, RP_Y + 5, 3, 1, C.RED, 1); rect(r, RP_X + 5, RP_Y + 6, 5, 3, C.RED, 1); rect(r, RP_X + 6, RP_Y + 9, 3, 1, C.RED, 1);
+  }
+  label(r, 'REPLAY', RP_X + 14, RP_Y + 4, C.WHITE, 1);
+  if (rp.part === 1) label(r, 'SLOW', RP_X + 56, RP_Y + 4, C.SKY, 1);
+  const bx = RP_X + 5, by = RP_Y + 15;
+  logGfx(bx, by, RP_BAR, 3, 'bar');
+  rect(r, bx, by, RP_BAR, 3, C.SLATE, 1);
+  const w = Math.round(RP_BAR * rp.progress);
+  if (w > 0) rect(r, bx, by, w < RP_BAR ? w : RP_BAR, 3, rp.part === 1 ? C.SKY : C.YELLOW, 1);
+}
+
+// One shoot-out dot, 5 x 5: v 1 scored (G5), 0 missed (RED), -1 still to take (hollow).
+function penDot(r, x, y, v) {
+  logGfx(x, y, 5, 5, 'dot');
+  const t = v > 0 ? C.G5 : v === 0 ? C.RED : C.STEEL;
+  rect(r, x + 1, y, 3, 1, t, 1); rect(r, x, y + 1, 5, 3, t, 1); rect(r, x + 1, y + 4, 3, 1, t, 1);
+  if (v < 0) rect(r, x + 1, y + 1, 3, 3, C.INK, 1);
+}
+
+// The shoot-out HUD (ST.PENS, and FULLTIME with the shoot-out due): the tally under the plate,
+// the big calls, the taker line and the hints, the human taker's aim mark. Allocation-free:
+// names come from m.info / m.pname, 'KICK n' and the hints are prebuilt. (The clock is read
+// here, not passed in: a fractional argument to a call that is not inlined is boxed.)
+function drawPensHud(r, m, scene, info) {
+  const pk = m.pk, pensOn = m.state === ST.PENS, cx = VIEW_W / 2;
+  // tally: a row per team, a dot per kick (the five regulation kicks, or the latest five)
+  panel(r, 103, 26, 114, 22);
+  if (pk !== null) {
+    const rounds = pk.taken[0] > pk.taken[1] ? pk.taken[0] : pk.taken[1];
+    const k0 = rounds > 5 ? rounds - 5 : 0;
+    for (let t = 0; t < 2; t++) {
+      const y = 29 + t * 9;
+      labelFit(r, info[t].name, 107, y, 36, info[t].chip, 0);
+      for (let i = 0; i < 5; i++) penDot(r, 147 + i * 8, y + 1, penAt(pk, t, k0 + i));
+      num(r, m.pensScore[t], 213, y, C.WHITE, 1, 1);
+    }
+  }
+  // big calls
+  if (!pensOn || (pk.n === 0 && pk.phase === PK.SETUP)) {
+    labelC(r, 'PENALTIES', cx, 58, C.WHITE, 2);
+  } else if (pk.phase === PK.RESULT) {
+    if (pk.scored) labelC(r, 'GOAL!', cx, 52, (Math.floor(scene.clock * 8) & 1) ? C.YELLOW : C.WHITE, 3);
+    else labelC(r, pk.saved ? 'SAVED!' : 'MISSED!', cx, 56, pk.saved ? C.SKY : C.SALMON, 2);
+  }
+  if (!pensOn) return;
+  // the human taker's aim on the goal line
+  if (pk.humanT && pk.phase === PK.AIM) {
+    const ax = FIELD.x1 - scene.camX;
+    const ay = Math.round(FIELD.cy + pk.aimY * (GOAL.half - KICK.cornerInset)) - scene.camY;
+    logGfx(ax - 2, ay - 2, 5, 5, 'aim');
+    rect(r, ax - 2, ay - 2, 5, 5, C.INK, 1);
+    rect(r, ax - 1, ay - 1, 3, 3, C.YELLOW, 1);
+  }
+  // the taker, and the hints for the humans
+  if (pk.phase === PK.SETUP || pk.phase === PK.AIM) {
+    const tk = pk.taker, t = pk.kt, pn = m.pname, tn = info[t].name;
+    const k = pk.taken[t];
+    let nm = pn && typeof pn[tk.gi] === 'string' && pn[tk.gi].length ? pn[tk.gi] : KICK_STR[k < PK_HIST ? k : PK_HIST - 1];
+    let n = nm.length;
+    if (n > 24) n = 24;
+    const x = Math.round(cx - (tn.length + 2 + n) * 3);
+    // a dark plate behind the taker line and the hints (they can sit over the stand)
+    // co-op: the hint names the human on duty
+    const ht = m.teams[t].h2.ctrl !== null ? HINT_TAKER_P[pk.whoT] : HINT_TAKER;
+    const hk = m.teams[1 - t].h2.ctrl !== null ? HINT_KEEPER_P[pk.whoK] : HINT_KEEPER;
+    let w = (tn.length + 2 + n) * 6, h = 13;
+    if (pk.humanT) { h += 10; if (w < ht.length * 6) w = ht.length * 6; }
+    if (pk.humanK) { h += 10; if (w < hk.length * 6) w = hk.length * 6; }
+    panel(r, cx - (w >> 1) - 6, 145, w + 12, h);
+    label(r, tn, x, 148, info[t].chip, 1);
+    labelFit(r, nm, x + (tn.length + 2) * 6, 148, n * 6, C.WHITE, 0);
+    let y = 159;
+    if (pk.humanT) { labelC(r, ht, cx, y, C.PALE, 1); y += 10; }
+    if (pk.humanK) labelC(r, hk, cx, y, C.PALE, 1);
+  }
+}
+function penAt(pk, t, k) { return k < PK_HIST ? pk.hist[t * PK_HIST + k] : -1; }
+
 // ---- result screen ----------------------------------------------------------
-// Career (mode 'career'): the verdict is from `side`'s view (0 or 1); when the score
-// is level and pens0 / pens1 are a decided shoot-out (both >= 0, not equal) the panel
-// shows PENALTIES and YOU WIN 4-3 / YOU LOSE 3-4 instead of DRAW. One prompt.
+// Career (mode 'career'): the verdict is from `side`'s view (0 or 1). In every mode, when the
+// score is level and pens0 / pens1 are a decided shoot-out (both >= 0, not equal) the panel
+// shows PENALTIES and the shoot-out instead of DRAW: career / 1P YOU WIN 4-3 / YOU LOSE 3-4
+// (1P's human is side 0; co-op ('coop') reads as 1P); 2P <NAME> WIN 4-3 (mirror match P1 WINS / P2 WINS), the score from
+// the winner's side, at scale 1 when scale 2 would not fit the panel. Career: one prompt.
 // page 0 is the result, page 1 the match stats (st: src/stats.js after finish(), or null
-// when the STATS PAGE setting is OFF: no page 1 and no hint).
-export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st) {
+// when the STATS PAGE setting is OFF: no page 1 and no hint). cont (a SUMMER CUP match): the
+// verdict as its mode, the one career prompt ENTER - CONTINUE (no rematch).
+export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont) {
   const time = scene.clock;
   const info = m.info || TEAM_INFO;
   const cx = VIEW_W / 2;
   const stats = st && st.ready ? st : null;
   panel(r, 62, 28, 196, stats ? 134 : 124);     // 10 px more for the LEFT/RIGHT hint
   if (stats && page === 1) {
-    drawStatsPage(r, m, mode, stats, time);
+    drawStatsPage(r, m, mode, stats, time, cont === true);
     return;
   }
   labelC(r, 'FULL TIME', cx, 36, C.WHITE, 2);
   scoreLine(r, m, 60, 1);
   const a = m.score[0], b = m.score[1];
-  if (mode === 'career') {
+  const shot = a === b && pens0 >= 0 && pens1 >= 0 && pens0 !== pens1;
+  if (shot) {
+    labelC(r, 'PENALTIES', cx, 71, C.CHALK, 1);
+    if (mode === '2p') {
+      const w = pens0 > pens1 ? 0 : 1, tint = info[w].chip;
+      const mirror = info[0].name === info[1].name;
+      pensVerdict(r, mirror ? (w ? 'P2' : 'P1') : info[w].name, mirror ? 'WINS' : 'WIN',
+        w ? pens1 : pens0, w ? pens0 : pens1, tint);
+    } else {
+      const s = mode === 'career' && side === 1 ? 1 : 0;
+      const pm = s === 0 ? pens0 : pens1, pt = s === 0 ? pens1 : pens0;
+      const win = pm > pt;
+      pensVerdict(r, '', win ? 'YOU WIN' : 'YOU LOSE', pm, pt, win ? C.YELLOW : C.SALMON);
+    }
+  } else if (mode === 'career') {
     const s = side === 1 ? 1 : 0;
     const mine = m.score[s], theirs = m.score[1 - s];
-    if (mine === theirs && pens0 >= 0 && pens1 >= 0 && pens0 !== pens1) {
-      const pm = s === 0 ? pens0 : pens1, pt = s === 0 ? pens1 : pens0;
-      const win = pm > pt, tint = win ? C.YELLOW : C.SALMON;
-      const word = win ? 'YOU WIN' : 'YOU LOSE';
-      const dm = numDigits(pm), dt = numDigits(pt);
-      labelC(r, 'PENALTIES', cx, 71, C.CHALK, 1);
-      const x = Math.round(cx - (word.length + 1 + dm + 1 + dt) * 6);
-      label(r, word, x, 82, tint, 2);
-      const xe = x + (word.length + 1 + dm) * 12;
-      num(r, pm, xe, 82, tint, 2, 1);
-      glyph(r, 45, xe, 82, tint, 2);
-      num(r, pt, xe + 12 + dt * 12, 82, tint, 2, 1);
-    } else if (mine === theirs) labelC(r, 'DRAW', cx, 76, C.CHALK, 2);
+    if (mine === theirs) labelC(r, 'DRAW', cx, 76, C.CHALK, 2);
     else if (mine > theirs) labelC(r, 'YOU WIN!', cx, 76, C.YELLOW, 2);
     else labelC(r, 'YOU LOSE', cx, 76, C.SALMON, 2);
   } else if (a === b) labelC(r, 'DRAW', cx, 76, C.CHALK, 2);
-  else if (mode === '1p') labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
+  else if (mode === '1p' || mode === 'coop') labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
   else {
     // "<NAME> WIN!" drawn in two parts, laid out exactly as labelC would the joined string.
     // Mirror match (same club both sides): the code can't tell them apart, so say P1 / P2.
@@ -389,13 +561,41 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st) {
   labelC(r, 'SAVES', cx, 112, C.STEEL, 1);
   num(r, m.saves[0], cx - 30, 112, C.CHALK, 1, 1);
   num(r, m.saves[1], cx + 30 + (m.saves[1] > 9 ? 12 : 6), 112, C.CHALK, 1, 1);
-  if (mode === 'career') {
+  if (mode === 'career' || cont === true) {
     if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - CONTINUE', cx, 132, C.WHITE, 1);
+    hitKeyC('ENTER - CONTINUE', cx, 132, UI_OK);
+  } else if (mode === 'guest') {
+    // ONLINE, the guest: the host chooses the rematch (src/online/)
+    labelC(r, 'THE HOST CHOOSES A REMATCH', cx, 128, C.CHALK, 1);
+    labelC(r, 'ESC - LEAVE', cx, 139, C.STEEL, 1);
+    hitKeyC('ESC - LEAVE', cx, 139, HIT_ESC);
+  } else if (mode === 'online') {
+    if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - REMATCH', cx, 128, C.WHITE, 1);
+    labelC(r, 'ESC - LEAVE', cx, 139, C.STEEL, 1);
+    hitKeyC('ENTER - REMATCH', cx, 128, UI_OK);
+    hitKeyC('ESC - LEAVE', cx, 139, HIT_ESC);
   } else {
     if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - REMATCH', cx, 128, C.WHITE, 1);
     labelC(r, 'ESC - TITLE', cx, 139, C.STEEL, 1);
+    hitKeyC('ENTER - REMATCH', cx, 128, UI_OK);
+    hitKeyC('ESC - TITLE', cx, 139, HIT_ESC);
   }
-  if (stats) labelC(r, 'LEFT/RIGHT - STATS', cx, 151, C.SLATE, 1);
+  if (stats) { labelC(r, 'LEFT/RIGHT - STATS', cx, 151, C.SLATE, 1); hitKeyC('LEFT/RIGHT - STATS', cx, 151, UI_RIGHT); }
+}
+
+// "[NAME ]WORD pm-pt" centred under PENALTIES: scale 2 at y 82, or scale 1 at y 86 when it
+// would not fit the 196 px result panel.
+function pensVerdict(r, nm, word, pm, pt, tint) {
+  const dm = numDigits(pm), dt = numDigits(pt);
+  const n = (nm ? nm.length + 1 : 0) + word.length + 1 + dm + 1 + dt;
+  const sc = n * 12 <= 188 ? 2 : 1, cw = 6 * sc, y = sc === 2 ? 82 : 86;
+  let x = Math.round(VIEW_W / 2 - n * cw / 2);
+  if (nm) { label(r, nm, x, y, tint, sc); x += (nm.length + 1) * cw; }
+  label(r, word, x, y, tint, sc);
+  const xe = x + (word.length + 1 + dm) * cw;
+  num(r, pm, xe, y, tint, sc, 1);
+  glyph(r, 45, xe, y, tint, sc);
+  num(r, pt, xe + cw + dt * cw, y, tint, sc, 1);
 }
 
 // Left-aligned integer starting at x. Returns the right edge.
@@ -424,7 +624,7 @@ const NO_NAME = ['NO. 1', 'NO. 2', 'NO. 3', 'NO. 4', 'NO. 5'];
 
 // Page 1 of the result panel: both teams' numbers either side of the row names, then the
 // player of the match. Allocation-free (prebuilt strings and digit drawing only).
-function drawStatsPage(r, m, mode, st, time) {
+function drawStatsPage(r, m, mode, st, time, cont) {
   const info = m.info || TEAM_INFO, cx = VIEW_W / 2;
   const L = 70, R = 250;
   label(r, info[0].name, L, 33, info[0].chip, 1);
@@ -461,7 +661,7 @@ function drawStatsPage(r, m, mode, st, time) {
     label(r, code, x + (n + 2) * 6, 124, info[t].chip, 1);
     rating(r, st.potmRating, x + w, 124, C.YELLOW, 1);
   }
-  if (mode === 'career') {
+  if (mode === 'career' || cont) {
     if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - CONTINUE', cx, 139, C.WHITE, 1);
   } else {
     // "ENTER - REMATCH   ESC - TITLE", the first part blinking
@@ -485,7 +685,9 @@ export function drawToast(r, s) {
 }
 
 // ---- title ------------------------------------------------------------------
-// Rows: 0 1 PLAYER, 1 2 PLAYERS, 2 DIFFICULTY (with the level), 3 CAREER, 4 TEAMS, 5 EXTRAS.
+// Rows: 0 1 PLAYER, 1 2 PLAYERS, 2 DIFFICULTY (with the level), 3 CAREER, 4 TOURNAMENT, 5 TEAMS,
+// 6 EXTRAS, 8 px apart (91..147), then the rule at 148 and the two help lines (150, 159), all
+// inside the panel (88..168), above the SOUND / CRT corners (171).
 export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
   const time = scene.clock;
   const cx = VIEW_W / 2;
@@ -498,8 +700,9 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
 
   panel(r, 46, 88, 228, 81);
   for (let i = 0; i < MENU.length; i++) {
-    const y = 91 + i * 9;
+    const y = 91 + i * 8;
     const sel = i === menuIndex;
+    hitRow(47, y - 1, 226, 8, sel, 0);
     const tint = sel ? C.WHITE : C.STEEL;
     if (i !== 2) {
       labelC(r, MENU[i], cx, y, tint, 1);
@@ -513,26 +716,37 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
       if (sel) { label(r, '<', x - 12, y, C.YELLOW, 1); label(r, '>', x + w + 6, y, C.YELLOW, 1); }
     }
   }
-  rect(r, 54, 146, 212, 1, C.SLATE, 1);
-  labelC(r, 'WASD/ARROWS MOVE - SPACE PASS/SWITCH', cx, 149, C.PALE, 1);
-  labelC(r, 'J SHOOT (HOLD) - K SPRINT/TACKLE', cx, 158, C.PALE, 1);
-  label(r, muted ? 'M SOUND OFF' : 'M SOUND ON', 3, 171, C.STEEL, 1);
-  const f = fx ? 'T CRT ON' : 'T CRT OFF';
+  rect(r, 54, 148, 212, 1, C.SLATE, 1);
+  if (TOUCH) {
+    // the touch controls are on (src/touch.js): the same help, for thumbs
+    labelC(r, 'TAP A ROW TO CHOOSE, AGAIN TO GO', cx, 150, C.PALE, 1);
+    labelC(r, 'PLAY: LEFT STICK - RIGHT BUTTONS', cx, 159, C.PALE, 1);
+  } else {
+    labelC(r, 'WASD/ARROWS MOVE - SPACE PASS/SWITCH', cx, 150, C.PALE, 1);
+    labelC(r, 'J SHOOT - K SPRINT/TACKLE - L SKILL', cx, 159, C.PALE, 1);
+  }
+  label(r, muted ? (TOUCH ? 'SOUND OFF' : 'M SOUND OFF') : (TOUCH ? 'SOUND ON' : 'M SOUND ON'), 3, 171, C.STEEL, 1);
+  const f = fx ? (TOUCH ? 'CRT ON' : 'T CRT ON') : (TOUCH ? 'CRT OFF' : 'T CRT OFF');
   label(r, f, VIEW_W - 3 - f.length * 6, 171, C.STEEL, 1);
+  hitKey(0, 168, 72, 12, UI_MUTE);
+  hitKey(VIEW_W - 60, 168, 60, 12, UI_FX);
 }
 
-// Pause panel. career: a two-row menu RESUME / SIM TO FULL TIME with the cursor on
-// row `index` (0 or 1). Otherwise the 1P/2P panel as before.
-export function drawPause(r, career, index) {
+// Pause panel. career: a two-row menu RESUME / SIM TO FULL TIME (SIM SHOOT-OUT when `pens`:
+// in or before a shoot-out) with the cursor on row `index` (0 or 1). Otherwise the 1P/2P
+// panel as before.
+export function drawPause(r, career, index, pens) {
   panel(r, 92, 58, 136, 62);
   labelC(r, 'PAUSED', VIEW_W / 2, 66, C.WHITE, 2);
   if (career) {
     menuRow(r, 'RESUME', VIEW_W / 2, 90, index !== 1);
-    menuRow(r, 'SIM TO FULL TIME', VIEW_W / 2, 102, index === 1);
+    menuRow(r, pens ? 'SIM SHOOT-OUT' : 'SIM TO FULL TIME', VIEW_W / 2, 102, index === 1);
     return;
   }
   labelC(r, 'ENTER - RESUME', VIEW_W / 2, 92, C.CHALK, 1);
   labelC(r, 'Q - QUIT TO TITLE', VIEW_W / 2, 103, C.STEEL, 1);
+  hitKeyC('ENTER - RESUME', VIEW_W / 2, 92, UI_OK);
+  hitKeyC('Q - QUIT TO TITLE', VIEW_W / 2, 103, UI_QUIT);
 }
 
 // Small frame-time readout (debug overlay), along the bottom of the view drawn into

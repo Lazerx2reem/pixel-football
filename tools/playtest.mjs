@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { layoutIssues, frameRecord } from './frame_check.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] || resolve(ROOT, '.playtest'));
@@ -36,13 +37,20 @@ async function press(key, n = 1, ms = 60) {
     await sleep(ms);
   }
 }
-// Title row `row` (0 1 PLAYER, 1 2 PLAYERS; six rows) -> team pick -> pick -> match-up -> kick-off,
-// with the clubs the pickers start on. Returns the team screens seen on the way.
-async function kickOffVia(row) {
+// Title row `row` (0 1 PLAYER, 1 2 PLAYERS; seven rows) -> team pick -> pick -> match-up -> kick-off,
+// with the clubs the pickers start on. Returns the team screens seen on the way. 2 PLAYERS opens
+// the VERSUS / TOGETHER VS CPU choice first: `mode` is its row (0 VERSUS, 1 TOGETHER; the cursor
+// is kept for the session, so it is moved there explicitly).
+async function kickOffVia(row, mode = 0) {
   const menu = await page.evaluate(() => __pf.app.menu);
-  await press('ArrowDown', (row - menu + 6) % 6);
+  await press('ArrowDown', (row - menu + 7) % 7);
   const seen = [];
   await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
+  if (seen[0] === 'mode') {
+    const cur = await page.evaluate(() => __pf.teams.ui.mode);
+    if (cur !== mode) await press(mode > cur ? 'ArrowDown' : 'ArrowUp', Math.abs(mode - cur));
+    await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
+  }
   await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
   await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
   await press('Enter');
@@ -67,6 +75,7 @@ function stats(arr) {
   };
 }
 const f1 = (v) => v.toFixed(2);
+const inp2ok = (k) => k.ui === 0 && k.p2 && !k.p1 && !k.up;
 
 const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
 let browser;
@@ -77,6 +86,9 @@ try {
       '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling'],
   });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  // Goal replays (phase 2.3) are off for every page of this suite; the replay checks turn them
+  // on for themselves (__pf.replay.off = false).
+  await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });
   page = await ctx.newPage();
   const errors = [], warnings = [], badRequests = [];
   page.on('console', (m) => {
@@ -92,6 +104,7 @@ try {
   await page.waitForFunction(() => window.__pf && window.__pf.app.frames > 2, null, { timeout: 15000 });
   const loadMs = Date.now() - t0;
   check('boots to title', await page.evaluate(() => __pf.app.screen === 0 && __pf.match.mode === 'demo'), `ready in ${loadMs} ms`);
+  const bootFeel = await page.evaluate(() => __pf.match.feel);
   const glInfo = await page.evaluate(() => {
     const gl = __pf.renderer.gl;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -104,9 +117,9 @@ try {
 
   // ---- integer scaling at several window sizes -------------------------------
   // Two views: the title / match view (320x180) and the menu view (400x225, career / teams /
-  // extras), each with its own integer scale and letterbox. Both are checked at every size.
+  // extras, the SUMMER CUP), each with its own integer scale and letterbox. Both are checked at every size.
   const toExtras = async () => {
-    await page.evaluate(() => { __pf.app.menu = 5; });
+    await page.evaluate(() => { __pf.app.menu = 6; });
     await press('Enter');
     await page.waitForFunction(() => __pf.app.screen === 4, null, { timeout: 5000 }).catch(() => {});
   };
@@ -160,6 +173,7 @@ try {
   // HiDPI: backing store must follow device pixels, not CSS pixels (both views).
   {
     const ctx2 = await browser.newContext({ viewport: { width: 800, height: 500 }, deviceScaleFactor: 2 });
+    await ctx2.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });
     const p2 = await ctx2.newPage();
     await p2.goto(URL);
     await p2.waitForFunction(() => window.__pf && window.__pf.app.frames > 2);
@@ -217,7 +231,7 @@ try {
     window.__viewLogOn = false;
     let wrong = 0, menus = 0, others = 0, switches = 0, prev = -1;
     for (const [sc, w, h] of window.__viewLog) {
-      const menu = sc === 2 || sc === 3 || sc === 4;
+      const menu = sc === 2 || sc === 3 || sc === 4 || sc === 5;
       if (menu) menus++; else others++;
       if (menu ? !(w === 400 && h === 225) : !(w === 320 && h === 180)) wrong++;
       if (prev >= 0 && w !== prev) switches++;
@@ -295,7 +309,8 @@ try {
     await press('ArrowDown', 4); rows.push(await page.evaluate(() => __pf.app.menu));
     await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
     await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
-    check('menu: six rows (1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TEAMS, EXTRAS), wrapping', rows.join() === '5,0,4,5,0', `rows ${rows.join()}`);
+    await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
+    check('menu: seven rows (1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TOURNAMENT, TEAMS, EXTRAS), wrapping', rows.join() === '6,0,4,5,6,0', `rows ${rows.join()}`);
   }
   await press('ArrowDown', 2);
   {
@@ -319,10 +334,11 @@ try {
       v1.pick && wrong === 0 && v1.menus > 0 && v2.menus > 0 && v1.others > 0 && v2.others > 0 && v1.switches >= 4 && v2.switches >= 2,
       `${n} frames (${v1.menus + v2.menus} menu, ${v1.others + v2.others} title / match), ${v1.switches} + ${v2.switches} size switches, wrong-size ${wrong}`);
     const r = await page.evaluate(() => ({ s: __pf.app.screen, mode: __pf.match.mode, d: __pf.match.difficulty,
-      c0: !!__pf.match.teams[0].ctrl, c1: !!__pf.match.teams[1].ctrl, info: __pf.match.info.map((x) => x.name).join('-') }));
+      c0: !!__pf.match.teams[0].ctrl, c1: !!__pf.match.teams[1].ctrl, info: __pf.match.info.map((x) => x.name).join('-'), feel: __pf.match.feel }));
     check('title -> pick -> pick -> match-up -> match (1 player, easy, club teams)',
       seen === 'pick,pick,vs' && r.s === 1 && r.mode === '1p' && r.d === 'easy' && r.c0 && !r.c1 && r.info === 'BRK-CAS',
       `screens ${seen}; ${JSON.stringify(r)}`);
+    check('feel option: on in the 1-player club match, off in the attract match', r.feel === true && bootFeel === false, `club ${r.feel}, attract ${bootFeel}`);
   }
   check('audio resumed on first input', await page.evaluate(() => !!__pf.sfx.ctx && __pf.sfx.ctx.state === 'running'));
   await sleep(700);
@@ -359,6 +375,52 @@ try {
     check('J charges and shoots', mid.has && mid.charge > 0.2 && end.shots === before + 1,
       `charge ${f1(mid.charge)} while held, shots ${before} -> ${end.shots}, ball speed after release ${f1(end.sp)} px/s`);
   }
+  // SKILL (phase 2.2): L reaches player 1's input slot (held, and pressed on its first tick)
+  // and is no UI key; then a chip played through the real keyboard (L + J, D held) lifts the
+  // ball high and slow.
+  {
+    const k = await page.evaluate(() => {
+      const inp = __pf.input, s0 = inp.slots[0], s1 = inp.slots[1];
+      inp.ui.fill(0);
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyL', key: 'l' }));
+      const ui = Array.from(inp.ui).reduce((a, v) => a + v, 0);
+      inp.tick();
+      const down = { skill: s0.skill, pressed: s0.skillPressed, other: s1.skill || s1.skillPressed };
+      inp.tick();
+      const held = { skill: s0.skill, pressed: s0.skillPressed };
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyL', key: 'l' }));
+      inp.tick();
+      return { ui, down, held, up: s0.skill || s0.skillPressed };
+    });
+    check('L is SKILL for player 1 (held + pressed on the first tick, then held only, cleared on release); no UI action',
+      k.ui === 0 && k.down.skill && k.down.pressed && !k.down.other && k.held.skill && !k.held.pressed && !k.up, JSON.stringify(k));
+    await page.evaluate(() => {
+      const m = __pf.match, t = m.teams[0], p = t.players[t.selected], b = m.ball;
+      for (let i = 1; i < 5; i++) { const o = m.teams[1].players[i]; o.x = o.px = 500; o.y = o.py = 100 + i * 36; o.vx = o.vy = 0; }
+      p.x = p.px = 380; p.y = p.py = 192; p.vx = p.vy = 0; p.kickCd = 0; p.state = 0;
+      b.x = b.px = 384; b.y = b.py = 192; b.z = 0; b.vx = b.vy = b.vz = 0; b.owner = p; b.lastTouch = p; b.out = false; b.inGoal = 0;
+      window.__chipTrack = { on: true, z: 0, vh: 0, chip: false, kicked: false };
+      const tr = window.__chipTrack;
+      const f = () => {
+        const bb = __pf.match.ball;
+        if (bb.owner === null && !tr.kicked) { tr.kicked = true; tr.vh = Math.hypot(bb.vx, bb.vy); tr.chip = bb.chip; }
+        if (tr.kicked && bb.z > tr.z) tr.z = bb.z;
+        if (tr.on) requestAnimationFrame(f);
+      };
+      requestAnimationFrame(f);
+    });
+    const shots0 = await page.evaluate(() => __pf.match.shots[0]);
+    await page.keyboard.down('KeyD');
+    await page.keyboard.down('KeyL'); await page.keyboard.down('KeyJ'); await sleep(250);
+    await page.keyboard.up('KeyJ'); await page.keyboard.up('KeyL');
+    await sleep(500);
+    await page.keyboard.up('KeyD');
+    await page.screenshot({ path: resolve(OUT, '04b-chip.png') });
+    await sleep(400);
+    const c = await page.evaluate(() => { const t = window.__chipTrack; t.on = false; return { z: t.z, vh: t.vh, chip: t.chip, kicked: t.kicked, shots: __pf.match.shots[0] }; });
+    check('L + J in a live match plays a chip: the ball goes up high and slow', c.kicked && c.chip && c.z > 20 && c.vh < 185 && c.shots === shots0 + 1,
+      `peak ${f1(c.z)} px (keeper reach 20), horizontal ${f1(c.vh)} px/s (driven shots start at 185), shots ${shots0} -> ${c.shots}`);
+  }
   // Pause / resume.
   {
     await page.keyboard.press('Escape'); await sleep(200);
@@ -384,22 +446,26 @@ try {
   {
     const cdp = await ctx.newCDPSession(page);
     await cdp.send('HeapProfiler.enable');
-    // Warm the JIT first, off the clock: two matches of sim ticks with random pad-mashing
+    // Warm the JIT first, off the clock: five matches of sim ticks with random pad-mashing
     // on the human side and a few thousand draws, then 12 s of the same scripted play that
-    // is measured afterwards. (Why: see the note above the allocation check below.)
+    // is measured afterwards. (Why: see the note above the allocation check below. Five, not
+    // two: a function V8 deoptimises near the end of the warm-up - a branch seen for the first
+    // time - stays unoptimised, boxing its numbers, for ~30 s or more of real-time play.)
     await page.evaluate(() => {
       const mode = __pf.app.mode, dn = __pf.input.down, la = __pf.input.latch;
       let seed = 12345;
       const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
       const club = __pf.app.teams;
-      for (let k = 0; k < 2; k++) {
+      for (let k = 0; k < 5; k++) {
         __pf.startTeams(club); let g = 0;
         while (__pf.match.state !== __pf.ST.FULLTIME && g++ < 30000) {
-          if (g % 20 === 0) {                 // keys: W A S D = 0..3, Space 8, J 9, K 10
+          if (g % 20 === 0) {                 // keys: W A S D = 0..3, Space 8, J 9, K 10, L 28 (SKILL)
             dn[0] = dn[1] = dn[2] = dn[3] = 0;
             if (rnd() < 0.85) { dn[(rnd() * 4) | 0] = 1; if (rnd() < 0.4) dn[(rnd() * 4) | 0] = 1; }
             dn[9] = rnd() < 0.2 ? 1 : 0; if (dn[9]) la[9] = 1;
             dn[10] = rnd() < 0.3 ? 1 : 0; if (rnd() < 0.3) la[10] = 1;
+            const sk = dn[28];
+            dn[28] = rnd() < 0.25 ? 1 : 0; if (dn[28] && !sk) la[28] = 1;
             if (rnd() < 0.25) la[8] = 1;
           }
           __pf.match.skip = true; __pf.step(1);
@@ -410,13 +476,21 @@ try {
       __pf.startTeams(club);
     });
     const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
-    // run around, pass, tackle, shoot: 0.5 s per step
+    // run around, pass, tackle, shoot, and the skill moves (L: through-balls, chips, one-twos):
+    // 0.5 s per step
     const play = async (n) => {
       for (let i = 0; i < n; i++) {
         const k = keys[i % 4];
         await page.keyboard.down(k);
-        if (i % 3 === 0) await page.keyboard.press('Space');
-        if (i % 4 === 1) { await page.keyboard.down('KeyJ'); await sleep(250); await page.keyboard.up('KeyJ'); }
+        if (i % 6 === 0) { await page.keyboard.down('KeyL'); await page.keyboard.press('Space'); await page.keyboard.up('KeyL'); }
+        else if (i % 3 === 0) await page.keyboard.press('Space');
+        if (i % 4 === 1) {
+          const chip = i % 8 === 1;
+          if (chip) await page.keyboard.down('KeyL');
+          await page.keyboard.down('KeyJ'); await sleep(250); await page.keyboard.up('KeyJ');
+          if (chip) await page.keyboard.up('KeyL');
+        }
+        if (i % 4 === 2) await page.keyboard.press('KeyL');
         if (i % 4 === 3) await page.keyboard.press('KeyK');
         await sleep(i % 4 === 1 ? 250 : 500);
         await page.keyboard.up(k);
@@ -479,7 +553,7 @@ try {
     // No JavaScript source can prevent that. So the check is on the best window: an
     // allocation written into the frame loop would show up in every window.
     const rates = windows.map((x) => x.perFrame).sort((x, y) => x - y);
-    check('no per-frame allocations in the hot path (optimised steady state, club match)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names,
+    check('no per-frame allocations in the hot path (optimised steady state, club match, SKILL moves used)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names,
       `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}`);
     await cdp.detach();
   }
@@ -549,16 +623,1032 @@ try {
   // ---- 2 players --------------------------------------------------------------
   {
     await sleep(200);
-    const seen = await kickOffVia(1); await sleep(1800);
-    const ok = seen === 'pick,pick,vs' && await page.evaluate(() => __pf.match.mode === '2p' && !!__pf.match.teams[0].ctrl && !!__pf.match.teams[1].ctrl && __pf.input.twoPlayer);
+    const seen = await kickOffVia(1, 0); await sleep(1800);
+    const ok = seen === 'mode,pick,pick,vs' &&await page.evaluate(() => __pf.match.mode === '2p' && !!__pf.match.teams[0].ctrl && !!__pf.match.teams[1].ctrl && __pf.input.twoPlayer);
+    const feel2 = await page.evaluate(() => __pf.match.feel);
     const x0 = await page.evaluate(() => { const t = __pf.match.teams[1]; return t.players[t.selected].x; });
     await page.keyboard.down('ArrowLeft'); await sleep(600); await page.keyboard.up('ArrowLeft');
     const x1 = await page.evaluate(() => { const t = __pf.match.teams[1]; return t.players[t.selected].x; });
     await page.screenshot({ path: resolve(OUT, '10-two-player.png') });
     check('2 players: arrows drive player two', ok && x1 < x0 - 15, `p2 x ${f1(x0)} -> ${f1(x1)}`);
+    check('2 players: the feel option is on', feel2 === true, `m.feel ${feel2}`);
+    const k2 = await page.evaluate(() => {
+      const inp = __pf.input, s0 = inp.slots[0], s1 = inp.slots[1];
+      inp.ui.fill(0);
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Semicolon', key: ';' }));
+      const ui = Array.from(inp.ui).reduce((a, v) => a + v, 0);
+      inp.tick();
+      const r = { ui, p2: s1.skill && s1.skillPressed, p1: s0.skill || s0.skillPressed };
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Semicolon', key: ';' }));
+      inp.tick();
+      r.up = s1.skill || s1.skillPressed;
+      return r;
+    });
+    check('2 players: ; is SKILL for player two only; no UI action', inp2ok(k2), JSON.stringify(k2));
     await page.keyboard.press('Escape'); await sleep(150);
     await page.keyboard.press('KeyQ'); await sleep(250);
     check('pause -> quit to title', await page.evaluate(() => __pf.app.screen === 0));
+  }
+
+  // ---- co-op (phase 3.2): 2 PLAYERS -> TOGETHER VS CPU ------------------------------------------
+  {
+    await sleep(200);
+    const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    const menu = await page.evaluate(() => __pf.app.menu);
+    await press('ArrowDown', (1 - menu + 7) % 7);
+    await press('Enter');
+    // The choice screen; the cursor is still on VERSUS from the match above (kept this session).
+    const c0 = await page.evaluate(() => ({ screen: __pf.app.screen === 3 && __pf.teams.screen, mode: __pf.teams.ui.mode }));
+    await press('ArrowDown');
+    const c1 = await page.evaluate(() => ({ mode: __pf.teams.ui.mode }));
+    await page.screenshot({ path: resolve(OUT, '15-coop-choice.png') });
+    const choiceFr = await frameRecord(page, 'choice');
+    const choiceText = await texts();
+    check('2 PLAYERS opens the VERSUS / TOGETHER VS CPU choice (cursor kept, palette-exact, no overlaps)',
+      c0.screen === 'mode' && c0.mode === 0 && c1.mode === 1 && /VERSUS/.test(choiceText) && /TOGETHER VS CPU/.test(choiceText) &&
+      choiceFr.off === 0 && choiceFr.sizeOk && choiceFr.issues.length === 0,
+      `screen ${c0.screen}, cursor ${c0.mode} -> ${c1.mode}, ${choiceFr.w}x${choiceFr.h}, ${choiceFr.off} off-palette px, issues ${JSON.stringify(choiceFr.issues.slice(0, 3))}`);
+    await press('Enter');
+    const p0 = await page.evaluate(() => ({ screen: __pf.teams.screen, kind: __pf.teams.ui.kind }));
+    const p0Text = await texts();
+    const p0Fr = await frameRecord(page, 'coop pick 1');
+    await press('Enter');
+    const p1Text = await texts();
+    const p1Fr = await frameRecord(page, 'coop pick 2');
+    await press('Enter');
+    const vsScreen = await page.evaluate(() => __pf.teams.screen);
+    await page.screenshot({ path: resolve(OUT, '16-coop-matchup.png') });
+    const vsText = await texts();
+    const vsFr = await frameRecord(page, 'coop match-up');
+    check('TOGETHER: pick your team -> pick the CPU team -> match-up (P1 + P2 v CPU; palette-exact, no overlaps)',
+      p0.screen === 'pick' && p0.kind === 'coop' && /TOGETHER - PICK YOUR TEAM/.test(p0Text) && /TOGETHER - PICK THE CPU TEAM/.test(p1Text) &&
+      vsScreen === 'vs' && /P1 \+ P2/.test(vsText) && /CPU/.test(vsText) &&
+      [p0Fr, p1Fr, vsFr].every((f) => f.off === 0 && f.sizeOk && f.issues.length === 0),
+      `screens pick(${p0.kind}) / vs ${vsScreen}; issues ${JSON.stringify([p0Fr, p1Fr, vsFr].flatMap((f) => f.issues).slice(0, 3))}`);
+    await press('Enter');
+    await sleep(1800);
+    const st = await page.evaluate(() => {
+      const m = __pf.match, t = m.teams[0];
+      return { app: __pf.app.mode, mode: m.mode, two: __pf.input.twoPlayer, feel: m.feel, c1: t.ctrl === __pf.slot, c2: t.h2.ctrl === __pf.slot2,
+        cpu: m.teams[1].ctrl === null, humans: __pf.app.teams && __pf.app.teams.humans.join(','), s1: t.selected, s2: t.h2.selected };
+    });
+    check('co-op kick-off: one club, P1 on slot 1 and P2 on slot 2, the CPU opposite; feel on',
+      st.app === 'coop' && st.mode === '1p' && st.two && st.feel === true && st.c1 && st.c2 && st.cpu && st.humans === '2,0' && st.s1 !== st.s2,
+      JSON.stringify(st));
+
+    // The two markers: render with and without P2 / both humans; what changes over each player
+    // is his marker (and its 1 / 2), P1's WHITE, P2's YELLOW.
+    await page.screenshot({ path: resolve(OUT, '17-coop-hud.png') });
+    const mk = await page.evaluate(async () => {
+      const { PAL_U8, C } = await import('./src/palette.js');
+      const rgb = (i) => (PAL_U8[i * 3] << 16) | (PAL_U8[i * 3 + 1] << 8) | PAL_U8[i * 3 + 2];
+      const W = rgb(C.WHITE), Y = rgb(C.YELLOW);
+      const m = __pf.match, t = m.teams[0], sc = __pf.scene;
+      const shot = () => { sc.alpha = 1; __pf.render(); return __pf.renderer.readFrame(); };
+      const all = shot();
+      const c2 = t.h2.ctrl; t.h2.ctrl = null;
+      const one = shot();
+      const c1 = t.ctrl; t.ctrl = null;
+      const none = shot();
+      t.ctrl = c1; t.h2.ctrl = c2;
+      __pf.render();
+      const camX = sc.camX, camY = sc.camY, w = all.w, h = all.h;
+      // count changed pixels by colour in a box around a player's head
+      const box = (p, A, B) => {
+        const cx = Math.round(p.x) - camX, cy = Math.round(p.y) - camY;
+        let white = 0, yellow = 0, n = 0;
+        for (let y = cy - 48; y < cy; y++) for (let x = cx - 6; x < cx + 14; x++) {
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          const i = ((h - 1 - y) * w + x) * 4;
+          const a = (A.data[i] << 16) | (A.data[i + 1] << 8) | A.data[i + 2];
+          const b = (B.data[i] << 16) | (B.data[i + 1] << 8) | B.data[i + 2];
+          if (a === b) continue;
+          n++; if (a === W) white++; if (a === Y) yellow++;
+        }
+        return { n, white, yellow };
+      };
+      const p1 = t.players[t.selected], p2 = t.players[t.h2.selected];
+      return { p1: box(p1, one, none), p2: box(p2, all, one), gap: Math.hypot(p1.x - p2.x, p1.y - p2.y) };
+    });
+    check('co-op HUD: a WHITE marker over P1\'s player and a YELLOW one over P2\'s',
+      mk.p1.white >= 6 && mk.p1.yellow === 0 && mk.p2.yellow >= 6 && mk.p2.white === 0,
+      `P1 box ${JSON.stringify(mk.p1)}, P2 box ${JSON.stringify(mk.p2)}, players ${f1(mk.gap)} px apart`);
+    {
+      const r = await palCheck();
+      check('co-op match palette-exact', r.off === 0, `${r.used} palette colours, ${r.off} off-palette px`);
+    }
+
+    // Both keyboards at once: W drives P1's player up, the down arrow P2's down.
+    const pos = () => page.evaluate(() => { const t = __pf.match.teams[0]; return { s1: t.selected, s2: t.h2.selected, y: t.players.map((p) => p.y) }; });
+    const a0 = await pos();
+    await page.keyboard.down('KeyW'); await page.keyboard.down('ArrowDown');
+    await sleep(350);
+    const mid = await page.evaluate(() => {
+      const t = __pf.match.teams[0];
+      return { m1: __pf.slot.my, m2: __pf.slot2.my, v1: t.players[t.selected].vy, v2: t.players[t.h2.selected].vy };
+    });
+    await sleep(350);
+    await page.keyboard.up('KeyW'); await page.keyboard.up('ArrowDown');
+    const a1 = await pos();
+    const d1 = a1.y[a0.s1] - a0.y[a0.s1], d2 = a1.y[a0.s2] - a0.y[a0.s2];
+    check('co-op: both keyboards at once, each moves its own player (W up for P1, down arrow down for P2)',
+      mid.m1 === -1 && mid.m2 === 1 && mid.v1 < -20 && mid.v2 > 20 && d1 < -15 && d2 > 15,
+      `slots my ${mid.m1} / ${mid.m2}, vy ${f1(mid.v1)} / ${f1(mid.v2)}, P1 #${a0.s1} dy ${f1(d1)}, P2 #${a0.s2} dy ${f1(d2)} (now #${a1.s1} / #${a1.s2})`);
+
+    // Camera: the human carrier when either human has the ball, else the midpoint of the two.
+    const cam = await page.evaluate(() => {
+      const m = __pf.match, t = m.teams[0], sc = __pf.scene, dn = __pf.input.down, la = __pf.input.latch;
+      let seed = 777, ticks = 0, bad = 0, carry = 0, midp = 0, notP1 = 0;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      const mid = { x: 0, y: 0 };
+      for (let g = 0; g < 2400; g++) {
+        if (g % 20 === 0) {                 // both humans: WASD/Space/J and arrows/,/.
+          dn.fill(0);
+          dn[(rnd() * 4) | 0] = 1; dn[4 + ((rnd() * 4) | 0)] = 1;
+          if (rnd() < 0.3) la[8] = 1; if (rnd() < 0.3) la[14] = 1;
+          if (rnd() < 0.15) { dn[9] = 1; la[9] = 1; } if (rnd() < 0.15) { dn[15] = 1; la[15] = 1; }
+        }
+        __pf.step(1);
+        if (m.state !== __pf.ST.PLAY) continue;
+        ticks++;
+        const a = t.players[t.selected], b = t.players[t.h2.selected], o = m.ball.owner;
+        const tx = sc._tx, ty = sc._ty;
+        let f;
+        if (o === a || o === b) { f = o; carry++; } else { mid.x = (a.x + b.x) / 2; mid.y = (a.y + b.y) / 2; f = mid; midp++; }
+        sc._target(m, f);
+        if (Math.abs(sc._tx - tx) > 1e-9 || Math.abs(sc._ty - ty) > 1e-9) bad++;
+        sc._target(m, a);
+        if (Math.abs(sc._tx - tx) > 0.5 || Math.abs(sc._ty - ty) > 0.5) notP1++;
+        sc._tx = tx; sc._ty = ty;
+      }
+      dn.fill(0); la.fill(0);
+      return { ticks, bad, carry, midp, notP1 };
+    });
+    check('co-op camera: aims at the human carrier, else at the midpoint of the two humans (not P1 alone)',
+      cam.ticks > 600 && cam.bad === 0 && cam.carry > 0 && cam.midp > 0 && cam.notP1 > 0,
+      `${cam.ticks} PLAY ticks: ${cam.carry} on a human carrier, ${cam.midp} on the midpoint, ${cam.bad} off the rule, ${cam.notP1} differ from P1's own focus`);
+
+    // No per-frame allocation in co-op (same method and threshold as the club match above).
+    // The warm-up is longer than the club match's (five matches, not two): a function that V8
+    // deoptimises near the end of a warm-up (a branch seen for the first time) runs boxed for
+    // the next ~30 s or more of real-time play before it is optimised again, and co-op's two
+    // humans have more first-time branches to get through. Both humans' sprints are latched
+    // too (a sprint press is the tackle branch of humanCmd: never latched, the first real
+    // K / Slash press deoptimised humanCmd during the windows).
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+    await page.evaluate(() => {
+      const dn = __pf.input.down, la = __pf.input.latch, club = __pf.app.teams;
+      let seed = 4242;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      const P1 = [0, 1, 2, 3, 8, 9, 10, 28], P2 = [4, 5, 6, 7, 14, 15, 16, 29];
+      for (let k = 0; k < 5; k++) {
+        __pf.startTeams(club); let g = 0;
+        while (__pf.match.state !== __pf.ST.FULLTIME && g++ < 30000) {
+          if (g % 20 === 0) for (const K of [P1, P2]) {
+            for (let j = 0; j < 4; j++) dn[K[j]] = 0;
+            if (rnd() < 0.85) dn[K[(rnd() * 4) | 0]] = 1;
+            dn[K[5]] = rnd() < 0.2 ? 1 : 0; if (dn[K[5]]) la[K[5]] = 1;
+            dn[K[6]] = rnd() < 0.3 ? 1 : 0; if (rnd() < 0.3) la[K[6]] = 1;
+            const sk = dn[K[7]]; dn[K[7]] = rnd() < 0.25 ? 1 : 0; if (dn[K[7]] && !sk) la[K[7]] = 1;
+            if (rnd() < 0.25) la[K[4]] = 1;
+          }
+          __pf.match.skip = true; __pf.step(1);
+          if ((g & 7) === 0) { __pf.scene.alpha = (g & 63) / 64; __pf.render(); }
+        }
+      }
+      dn.fill(0); la.fill(0);
+      __pf.startTeams(club);
+    });
+    const K1 = ['KeyD', 'KeyS', 'KeyA', 'KeyW'], K2 = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'];
+    // both humans run, pass, shoot, sprint and use SKILL: 0.5 s per step
+    const play2 = async (n) => {
+      for (let i = 0; i < n; i++) {
+        const k1 = K1[i % 4], k2 = K2[i % 4];
+        await page.keyboard.down(k1); await page.keyboard.down(k2);
+        if (i % 3 === 0) { await page.keyboard.press('Space'); await page.keyboard.press('Comma'); }
+        if (i % 4 === 1) {
+          await page.keyboard.down('KeyJ'); await page.keyboard.down('Period'); await sleep(250);
+          await page.keyboard.up('KeyJ'); await page.keyboard.up('Period');
+        }
+        if (i % 4 === 2) { await page.keyboard.press('KeyL'); await page.keyboard.press('Semicolon'); }
+        if (i % 4 === 3) { await page.keyboard.press('KeyK'); await page.keyboard.press('Slash'); }
+        await sleep(i % 4 === 1 ? 250 : 500);
+        await page.keyboard.up(k1); await page.keyboard.up(k2);
+      }
+    };
+    await play2(24);
+    // The per-frame work timer off, as for the club match's windows (its two performance.now()
+    // calls are two heap numbers a frame, ~20 B/frame in runFrame; the club match's check
+    // leaves it on after measuring the work time).
+    const prof0 = await page.evaluate(() => { const p = __pf.app.profile; __pf.startTeams(__pf.app.teams); __pf.app.profile = false; return p; });
+    await sleep(1500);
+    const cm = await page.evaluate(() => ({ app: __pf.app.mode, c2: __pf.match.teams[0].h2.ctrl === __pf.slot2 }));
+    const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)');
+    const windows = [];
+    for (let i = 0; i < 3; i++) {
+      await cdp.send('HeapProfiler.collectGarbage');
+      await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+      const fr0 = await page.evaluate(() => __pf.app.frames);
+      await play2(12);
+      const prof = await cdp.send('HeapProfiler.stopSampling');
+      const fr1 = await page.evaluate(() => __pf.app.frames);
+      const mine = new Map();
+      (function walk(n) {
+        const cf = n.callFrame;
+        if (cf.url.includes('/src/') && n.selfSize > 0) {
+          const key = `${cf.url.split('/src/')[1]}:${cf.functionName || '(anon)'}:${cf.lineNumber + 1}`;
+          mine.set(key, (mine.get(key) || 0) + n.selfSize);
+        }
+        for (const c of n.children || []) walk(c);
+      })(prof.profile.head);
+      const all = [...mine.entries()].sort((x, y) => y[1] - x[1]);
+      const hotBytes = all.filter(([k]) => !isEvent(k)).reduce((t, e) => t + e[1], 0);
+      const frames = Math.max(1, fr1 - fr0);
+      windows.push({ frames, hotBytes, perFrame: hotBytes / frames, top: all.filter(([k]) => !isEvent(k)).slice(0, 4) });
+    }
+    await page.evaluate((p) => { __pf.app.profile = p; }, prof0);
+    for (const [i, win] of windows.entries()) {
+      console.log(`      co-op window ${i + 1}: ${win.frames} frames, game loop ${win.hotBytes} B (${f1(win.perFrame)} B/frame)`);
+      for (const [k, v] of win.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
+    }
+    const rates = windows.map((x) => x.perFrame).sort((x, y) => x - y);
+    check('co-op: no per-frame allocations in the hot path (both keyboards, SKILL moves used)', rates[0] < 32 && cm.app === 'coop' && cm.c2,
+      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32; mode ${cm.app}`);
+    await cdp.detach();
+
+    // Full time: the 1P verdict (YOU WIN!), recorded under CO-OP with TEAM PLAYERS unlocked.
+    const rec0 = await page.evaluate(() => { const r = __pf.records(); return { coop: r.modes.coop, ach: r.ach.slice() }; });
+    const ft = await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      __pf.input.down.fill(0); __pf.input.latch.fill(0);
+      // two idle humans concede a lot: keep the home side 3 up until the whistle
+      while (m.state !== ST.FULLTIME && g++ < 40000) {
+        if (m.score[0] < m.score[1] + 3) m.score[0] = m.score[1] + 3;
+        m.skip = true; __pf.step(1);
+      }
+      __pf.step(120);
+      return { full: m.state === ST.FULLTIME, s: Array.from(m.score) };
+    });
+    await sleep(400);
+    await page.screenshot({ path: resolve(OUT, '18-coop-result.png') });
+    const resText = await texts();
+    const rec1 = await page.evaluate(() => { const r = __pf.records(); return { coop: r.modes.coop, ach: r.ach.slice() }; });
+    const won = ft.s[0] > ft.s[1];
+    check('co-op result: YOU WIN! as in 1P; counted under CO-OP; TEAM PLAYERS unlocked',
+      ft.full && won && /YOU WIN!/.test(resText) && rec1.coop.p === rec0.coop.p + 1 && rec1.coop.w === rec0.coop.w + 1 && rec1.ach.includes('team-players'),
+      `score ${ft.s.join('-')}, co-op ${JSON.stringify(rec0.coop)} -> ${JSON.stringify(rec1.coop)}, team-players ${rec1.ach.includes('team-players')}`);
+    await page.keyboard.press('Escape'); await sleep(300);
+    check('co-op result -> title', await page.evaluate(() => __pf.app.screen === 0));
+  }
+
+  // ---- SKILL keys in text entry (phase 2.2): TEAMS -> squad -> RENAME TEAM -------------------------
+  {
+    await sleep(200);
+    const menu = await page.evaluate(() => __pf.app.menu);
+    await press('ArrowDown', (5 - menu + 7) % 7);
+    await press('Enter');          // TEAMS: the club picker
+    await press('Enter');          // the squad
+    const sel = await page.evaluate(() => __pf.teams.ui.sel);
+    await press('ArrowDown', (10 - sel + 14) % 14);
+    const row = await page.evaluate(() => __pf.teams.ui.squadRows[__pf.teams.ui.sel].kind);
+    await press('Enter');          // RENAME TEAM: the name screen, text mode on
+    const n0 = await page.evaluate(() => ({ screen: __pf.teams.ui.screen, text: __pf.teams.ui.name && __pf.teams.ui.name.text, mode: __pf.input.textMode }));
+    await press('Backspace', 20);
+    await press('KeyL'); await press('Semicolon'); await press('KeyL');
+    const n1 = await page.evaluate(() => ({ text: __pf.teams.ui.name && __pf.teams.ui.name.text, down: __pf.input.down[28] + __pf.input.down[29], s: __pf.input.slots[0].skill }));
+    await press('Escape'); await press('Escape'); await press('Escape');
+    const back = await page.evaluate(() => __pf.app.screen);
+    check('name entry: L types L, ; is swallowed, neither reaches the game',
+      row === 'rename' && n0.screen === 'name' && n0.mode === true && n1.text === 'LL' && n1.down === 0 && !n1.s && back === 0,
+      `row ${row}, ${JSON.stringify(n0)} -> ${JSON.stringify(n1)}; back to screen ${back}`);
+  }
+
+  // ---- penalty shoot-outs (phase 2.1) -----------------------------------------------------------
+  {
+    const club = { home: 0, away: 1, humans: [true, false], diff: 2 };
+    // Runs the match to full time with the score forced level in its last second.
+    const levelFT = () => page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      __pf.input.down.fill(0); __pf.input.latch.fill(0);
+      while (m.state !== ST.FULLTIME && g++ < 40000) {
+        m.skip = true;
+        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+        __pf.step(1);
+      }
+      return { ft: m.state === ST.FULLTIME, due: m.pensDue, pens: m.pens, score: Array.from(m.score) };
+    });
+    const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    // SHOOT-OUTS default OFF: a level friendly ends with the result panel, no PENS
+    {
+      const def = await page.evaluate(() => __pf.settings.drawPens);
+      await page.evaluate((c) => __pf.startTeams(c), club);
+      const ft = await levelFT();
+      const after = await page.evaluate(() => { __pf.step(400); const m = __pf.match; return { st: m.state, due: m.pensDue, pk: m.pk === null }; });
+      await sleep(300);
+      const t = await texts();
+      check('SHOOT-OUTS default OFF: a level friendly ends with the result panel, no shoot-out',
+        def === false && ft.ft && !ft.pens && !ft.due && after.st === 5 && !after.due && after.pk && /DRAW/.test(t) && !/PENALTIES/.test(t),
+        `setting ${def}, score ${ft.score.join('-')}, state after 400 ticks ${after.st}`);
+    }
+    // ON: a 1P club match forced level reaches PENS
+    await page.evaluate(() => { __pf.settings.drawPens = true; });
+    await page.evaluate((c) => __pf.startTeams(c), club);
+    const ft = await levelFT();
+    const toPens = await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      while (m.state !== ST.PENS && g++ < 600) __pf.step(1);
+      return { pens: m.state === ST.PENS, ticks: g };
+    });
+    check('SHOOT-OUTS ON: a level 1P friendly goes FULLTIME (shoot-out due) -> PENS', ft.ft && ft.pens && ft.due && toPens.pens,
+      `score ${ft.score.join('-')}, PENS after ${toPens.ticks} ticks`);
+    {
+      const r = await palCheck();
+      check('shoot-out (pre-kick) palette-exact', r.off === 0, `${r.used} palette colours, ${r.off} off-palette px`);
+    }
+    // A CPU kick with the human keeping goal: screenshot during the run-up.
+    const cpu = await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      while (!(m.state === ST.PENS && m.pk.kt === 1 && m.pk.phase === 1 && m.pk.t > 0.1) && g++ < 6000) __pf.step(1);
+      return { ok: m.state === ST.PENS && m.pk.kt === 1 && m.pk.phase === 1, humanK: m.pk.humanK, humanT: m.pk.humanT, sel: m.teams[0].selected };
+    });
+    await page.screenshot({ path: resolve(OUT, '12-pens-cpu-kick.png') });
+    const cpuText = await texts();
+    const cpuPal = await palCheck();
+    check('shoot-out: CPU kick with the human keeper (marker on our keeper, keeper hint, taker line, palette-exact)',
+      cpu.ok && cpu.humanK && !cpu.humanT && cpu.sel === 0 && /PASS\+UP\/DOWN DIVES/.test(cpuText) && /KICK \d|\. /.test(cpuText) && cpuPal.off === 0,
+      `phase AIM ${cpu.ok}, humanK ${cpu.humanK}, selected ${cpu.sel}, ${cpuPal.off} off-palette px`);
+    // The human's kick through the real input slot: W (aim up) and J held, released to strike.
+    await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      while (!(m.state === ST.PENS && m.pk.kt === 0 && m.pk.phase === 0) && g++ < 6000) __pf.step(1);
+    });
+    await page.waitForFunction(() => __pf.match.pk.kt === 0 && __pf.match.pk.phase === 1, null, { timeout: 5000 }).catch(() => {});
+    const taken0 = await page.evaluate(() => __pf.match.pk.taken[0]);
+    await page.keyboard.down('KeyW');
+    await page.keyboard.down('KeyJ');
+    await sleep(500);
+    await page.screenshot({ path: resolve(OUT, '13-pens-human-kick.png') });
+    const mid = await page.evaluate(() => { const pk = __pf.match.pk; return { aim: pk.aimY, ch: pk.taker.charge, charging: pk.taker.charging, humanT: pk.humanT, phase: pk.phase }; });
+    const humText = await texts();
+    const humPal = await palCheck();
+    await page.keyboard.up('KeyJ');
+    await sleep(150);
+    await page.keyboard.up('KeyW');
+    await page.waitForFunction((n) => __pf.match.pk.taken[0] > n || __pf.match.state !== __pf.ST.PENS, taken0, { timeout: 5000 }).catch(() => {});
+    const kick = await page.evaluate(() => { const pk = __pf.match.pk; return { taken: pk.taken[0], charge: pk.charge, aim: pk.aimY, hist: pk.hist[pk.taken[0] - 1] }; });
+    check('shoot-out: the human kick through the real input slot (W aims up, J charges, release strikes; scored or missed)',
+      mid.humanT && mid.phase === 1 && mid.charging && mid.ch > 0.2 && mid.aim < -0.5 && kick.taken === taken0 + 1 && kick.charge > 0.2 && kick.aim < -0.5 &&
+      (kick.hist === 0 || kick.hist === 1) && /HOLD SHOOT/.test(humText) && humPal.off === 0,
+      `aim ${f1(mid.aim)}, charge ${f1(mid.ch)} while held; strike charge ${f1(kick.charge)}, ${kick.hist === 1 ? 'scored' : 'missed'}; ${humPal.off} off-palette px`);
+    // To the end: the result panel shows PENALTIES and YOU WIN / YOU LOSE n-m.
+    const rec0 = await page.evaluate(() => __pf.records().shootouts);
+    const end = await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      __pf.input.down.fill(0); __pf.input.latch.fill(0);
+      while ((m.state !== ST.FULLTIME || m.pensDue) && g++ < 80000) __pf.step(1);
+      __pf.step(120);
+      return { done: m.pensDone, pens: Array.from(m.pensScore), score: Array.from(m.score), shots: Array.from(m.shots) };
+    });
+    await sleep(400);
+    await page.screenshot({ path: resolve(OUT, '14-pens-result.png') });
+    const resText = await texts();
+    const res = await page.evaluate(() => ({ p0: __pf.app.pens0, p1: __pf.app.pens1, rec: __pf.records().shootouts }));
+    const win = end.pens[0] > end.pens[1];
+    const want = `${win ? 'YOU WIN' : 'YOU LOSE'}`;
+    check('shoot-out result panel: PENALTIES and YOU WIN / YOU LOSE n-m; recorded as a played shoot-out',
+      end.done && res.p0 === end.pens[0] && res.p1 === end.pens[1] && /PENALTIES/.test(resText) && resText.includes(want) &&
+      res.rec.p === rec0.p + 1 && res.rec.w === rec0.w + (win ? 1 : 0),
+      `shoot-out ${end.pens.join('-')} (match ${end.score.join('-')}), panel ${res.p0}-${res.p1}, '${want}', records ${JSON.stringify(rec0)} -> ${JSON.stringify(res.rec)}`);
+
+    // No per-frame allocation during a shoot-out (method and threshold of the live-play check).
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+    await page.evaluate((c) => {
+      // warm the JIT off the clock: shoot-outs stepped with random input and draws
+      const dn = __pf.input.down, la = __pf.input.latch, ST = __pf.ST;
+      let seed = 777;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      for (let k = 0; k < 6; k++) {
+        __pf.startTeams(c);
+        const m = __pf.match; let g = 0;
+        while (m.state !== ST.FULLTIME && g++ < 40000) {
+          m.skip = true;
+          if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+          __pf.step(1);
+        }
+        g = 0;
+        while ((m.state !== ST.FULLTIME || m.pensDue) && g++ < 40000) {
+          if (g % 15 === 0) { dn[0] = rnd() < 0.4 ? 1 : 0; dn[2] = !dn[0] && rnd() < 0.4 ? 1 : 0; dn[9] = rnd() < 0.6 ? 1 : 0; if (rnd() < 0.2) la[8] = 1; }
+          __pf.step(1);
+          if ((g & 1) === 0) { __pf.scene.alpha = (g & 63) / 64; __pf.render(); }
+        }
+      }
+      dn.fill(0); la.fill(0);
+    }, club);
+    // One shoot-out for the whole measurement: a new match between windows would send the
+    // loop back through the JIT. Its tally is reset in place so it cannot be decided mid-window.
+    const intoPens = () => page.evaluate((c) => {
+      const ST = __pf.ST, m0 = __pf.match;
+      if (m0.state === ST.PENS) {
+        const pk = m0.pk;
+        pk.taken[0] = 0; pk.taken[1] = 0; pk.hist.fill(-1); m0.pensScore[0] = 0; m0.pensScore[1] = 0;
+        return;
+      }
+      __pf.startTeams(c);
+      const m = __pf.match; let g = 0;
+      while (m.state !== ST.FULLTIME && g++ < 40000) {
+        m.skip = true;
+        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+        __pf.step(1);
+      }
+      while (m.state !== ST.PENS && g++ < 42000) __pf.step(1);
+    }, club);
+    const kicks = async (n) => {
+      for (let i = 0; i < n; i++) {
+        const k = i % 2 ? 'KeyS' : 'KeyW';
+        await page.keyboard.down(k);
+        await page.keyboard.down('KeyJ'); await sleep(350); await page.keyboard.up('KeyJ');
+        if (i % 3 === 2) await page.keyboard.press('Space');
+        await sleep(250);
+        await page.keyboard.up(k);
+      }
+    };
+    await intoPens();
+    await kicks(12);
+    const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)');
+    const wins = [];
+    let pensFrames = 0, allFrames = 0;
+    for (let i = 0; i < 3; i++) {
+      await intoPens();
+      await cdp.send('HeapProfiler.collectGarbage');
+      await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+      const fr0 = await page.evaluate(() => __pf.app.frames);
+      await page.evaluate(() => { window.__pensF = 0; window.__pensOn = true; const t = () => { if (!window.__pensOn) return; if (__pf.match.state === 6) window.__pensF++; requestAnimationFrame(t); }; requestAnimationFrame(t); });
+      await kicks(9);
+      const prof = await cdp.send('HeapProfiler.stopSampling');
+      const fr1 = await page.evaluate(() => __pf.app.frames);
+      pensFrames += await page.evaluate(() => { window.__pensOn = false; return window.__pensF; });
+      allFrames += fr1 - fr0;
+      const mine = new Map();
+      (function walk(n) {
+        const cf = n.callFrame;
+        if (cf.url.includes('/src/') && n.selfSize > 0) {
+          const key = `${cf.url.split('/src/')[1]}:${cf.functionName || '(anon)'}:${cf.lineNumber + 1}`;
+          mine.set(key, (mine.get(key) || 0) + n.selfSize);
+        }
+        for (const c of n.children || []) walk(c);
+      })(prof.profile.head);
+      const all = [...mine.entries()].sort((x, y) => y[1] - x[1]);
+      const hot = all.filter(([k]) => !isEvent(k)).reduce((t, e) => t + e[1], 0);
+      const frames = Math.max(1, fr1 - fr0);
+      wins.push({ frames, perFrame: hot / frames, top: all.slice(0, 3) });
+    }
+    await cdp.detach();
+    for (const [i, w] of wins.entries()) {
+      console.log(`      shoot-out window ${i + 1}: ${w.frames} frames, ${f1(w.perFrame)} B/frame`);
+      for (const [k, v] of w.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
+    }
+    const rates = wins.map((x) => x.perFrame).sort((x, y) => x - y);
+    check('no per-frame allocations during a shoot-out (optimised steady state)', rates[0] < 32 && pensFrames > allFrames * 0.8,
+      `B/frame over three windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32; ${pensFrames}/${allFrames} frames in PENS`);
+
+    // The RECORDS and SETTINGS screens with the new rows (screenshots).
+    await page.evaluate(() => { __pf.settings.drawPens = false; __pf.title(); });
+    await sleep(300);
+    await toExtras();
+    await press('ArrowDown', 2);        // RECORDS (TRAINING, ONLINE come first)
+    await press('Enter');
+    await sleep(300);
+    await page.screenshot({ path: resolve(OUT, '15-records.png') });
+    const recText = await texts();
+    await press('Escape');
+    await press('ArrowDown', 2);
+    await press('Enter');
+    await press('ArrowDown', 3);
+    await sleep(300);
+    await page.screenshot({ path: resolve(OUT, '16-settings.png') });
+    const setText = await texts();
+    await press('Escape'); await press('Escape');
+    check('RECORDS shows SHOOT-OUTS (WON w OF p); SETTINGS shows the SHOOT-OUTS row and its help',
+      /SHOOT-OUTS/.test(recText) && /WON \d+ OF \d+/.test(recText) && /SHOOT-OUTS/.test(setText) && /A DRAWN FRIENDLY GOES TO PENALTIES/.test(setText));
+  }
+
+  // ---- goal replays (phase 2.3) -----------------------------------------------------------------
+  // Replays are off for the rest of this suite (__pfReplaysOff); here they are turned on. A goal
+  // is forced in a live club match (real ball physics: the ball struck at an empty goal after
+  // 4.3 s of play) and the real frame loop starts the replay; __pf.drive(n, ms) runs frames
+  // one by one in made-up time where exact timings are checked.
+  {
+    const club = { home: 0, away: 1, humans: [true, false], diff: 2 };
+    const MS = 1000 / 60;
+    const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    const hudIssues = () => page.evaluate(() => __pf.layout()).then((L) => layoutIssues(L.items, L.w, L.h));
+    const waitActive = (on, timeout) => page.waitForFunction((v) => __pf.replay.active === v, on, { timeout }).then(() => true).catch(() => false);
+    await page.evaluate(() => {
+      __pf.replay.off = false;
+      // To live play (out of any celebration or restart), 260 ticks of it, then the ball struck
+      // from 42 px at the goal team 0 attacks, with everyone else out of the way.
+      window.__forceGoal = () => {
+        const { ST } = __pf, m = __pf.match, b = m.ball;
+        if (m.half === 2 && m.time < 30 && __pf.app.teams) __pf.startTeams(__pf.app.teams);
+        const mm = __pf.match, bb = mm.ball;
+        let g = 0;
+        const toPlay = () => { while (mm.state !== ST.PLAY && g++ < 4000) { mm.skip = true; __pf.step(1); } };
+        toPlay();
+        for (let k = 0; k < 260 && g < 4000; k++) { __pf.step(1); toPlay(); }
+        const dir = mm.teams[0].side, gx = dir > 0 ? 512 : 64;
+        for (let t = 0; t < 2; t++) for (let i = 1; i < 5; i++) {
+          const o = mm.teams[t].players[i];
+          o.x = o.px = 288 - dir * (t ? 90 : 10); o.y = o.py = 100 + i * 40; o.vx = o.vy = 0;
+        }
+        const k = mm.teams[1].players[0]; k.kickCd = 3; k.y = k.py = 150;
+        bb.owner = null; bb.x = bb.px = gx - dir * 42; bb.y = bb.py = 192; bb.z = bb.pz = 0; bb.vx = 300 * dir; bb.vy = 0; bb.vz = 0; bb.spin = 0;
+        bb.out = false; bb.inGoal = 0; bb.lastTouch = mm.teams[0].players[4]; bb.shotId++;
+        g = 0; while (mm.state !== ST.GOAL && g++ < 240) __pf.step(1);
+        return { goal: mm.state === ST.GOAL, due: __pf.replay.due, tick: mm.tick, score: Array.from(mm.score), half: mm.half };
+      };
+    });
+    const def = await page.evaluate(() => __pf.settings.replays);
+
+    // 1. Through the real frame loop, a goal of the match's own (the human side idle, the sim
+    // stepped until someone scores): starts after the delay, real speed then slow motion (the
+    // REPLAY tag, screenshots), ends by itself.
+    await page.evaluate((c) => { if (!__pf.teams.edits) __pf.teams.open('1p', 2); __pf.startTeams(c); }, club);
+    await sleep(300);
+    const g1 = await page.evaluate((c) => {
+      const { ST } = __pf;
+      __pf.input.down.fill(0); __pf.input.latch.fill(0);
+      for (let k = 0; k < 6; k++) {
+        const m = __pf.match;
+        let g = 0;
+        const n0 = m.score[0] + m.score[1];
+        while (m.score[0] + m.score[1] === n0 && m.state !== ST.FULLTIME && g++ < 20000) { m.skip = true; __pf.step(1); }
+        if (m.state === ST.GOAL) return { goal: true, due: __pf.replay.due, tick: m.tick, score: Array.from(m.score) };
+        __pf.startTeams(c);
+      }
+      return { goal: false };
+    }, club);
+    const started = await waitActive(true, 6000);
+    const t0 = Date.now();
+    const at = await page.evaluate(() => { const m = __pf.match, r = __pf.replay.r; return { st: m.state, stateT: m.stateT, tick: m.tick, score: Array.from(m.score), part: r.part }; });
+    await sleep(3300);                 // about 0.7 s before the goal
+    await page.screenshot({ path: resolve(OUT, '17-replay.png') });
+    const realText = await texts(), realPal = await palCheck(), realIss = await hudIssues();
+    const realPart = await page.evaluate(() => __pf.replay.r.part);
+    const slowOn = await page.waitForFunction(() => __pf.replay.r.part === 1, null, { timeout: 8000 }).then(() => true).catch(() => false);
+    const tSlow = Date.now();
+    await sleep(3500);                 // about 0.3 s before the goal
+    await page.screenshot({ path: resolve(OUT, '18-replay-slow.png') });
+    const slowText = await texts(), slowPal = await palCheck(), slowIss = await hudIssues();
+    const ended = await waitActive(false, 12000);
+    const t1 = Date.now();
+    const after = await page.evaluate(() => ({ score: Array.from(__pf.match.score), screen: __pf.app.screen, paused: __pf.app.paused, count: __pf.replay.count }));
+    check('REPLAYS defaults ON; a goal in a live 1P match makes a replay due, which starts 1.2 s into the celebration (the match stopped there)',
+      def === true && g1.goal && g1.due && started && at.st === 2 && at.stateT >= 1.2 && at.stateT < 1.2 + 1 / 60 + 1e-9 && at.tick - g1.tick >= 71 && at.tick - g1.tick <= 73 && at.part === 0,
+      `goal ${g1.goal} (score ${g1.score && g1.score.join('-')}), due ${g1.due}; replay started at stateT ${at.stateT.toFixed(4)}, ${at.tick - g1.tick} ticks after the goal`);
+    check('replay frames (real speed, then slow motion): REPLAY tag, SLOW in slow motion, scoreboard; no markers / centre calls; palette-exact; no text overlaps',
+      realPart === 0 && /REPLAY/.test(realText) && !/SLOW/.test(realText) && !/GOAL!/.test(realText) && /\|1ST\|/.test('|' + realText + '|') &&
+      slowOn && /REPLAY/.test(slowText) && /SLOW/.test(slowText) && !/GOAL!/.test(slowText) &&
+      realPal.off === 0 && slowPal.off === 0 && realIss.length === 0 && slowIss.length === 0,
+      `texts '${realText}' / '${slowText}'; ${realPal.off} + ${slowPal.off} off-palette px; issues ${realIss.concat(slowIss).slice(0, 3).join('; ')}`);
+    check('the replay ends by itself (real speed ~4.4 s, then slow motion ~4.9 s) and the match carries on (score kept, not paused)',
+      ended && after.score.join() === at.score.join() && after.screen === 1 && !after.paused && t1 - t0 > 8000 && t1 - t0 < 13000,
+      `real-speed part ${((tSlow - t0) / 1000).toFixed(1)} s, slow motion ${((t1 - tSlow) / 1000).toFixed(1)} s (wall clock, polled)`);
+
+    // 2. Frame by frame: the same, exactly; and the match resumes where it stopped.
+    const det = await page.evaluate((ms) => {
+      const r = __pf.replay.r, g = __forceGoal(), m = __pf.match, S = __pf.scene;
+      let f = 0;
+      while (!__pf.replay.active && f++ < 300) __pf.drive(1, ms);
+      const start = { f, tick: m.tick, stateT: m.stateT, state: m.state, score: m.score.join('-') };
+      const parts = [0, 0];
+      let frames = 0, ticked = 0, seq = '';
+      while (__pf.replay.active && frames < 2000) {
+        parts[r.part]++;
+        if (!seq.endsWith(String(r.part))) seq += r.part;
+        __pf.drive(1, ms); frames++;
+        if (m.tick !== start.tick) ticked++;
+      }
+      const end = { tick: m.tick, stateT: m.stateT, state: m.state, score: m.score.join('-'), snapped: S.cx === S.pcx && S.cy === S.pcy && S.shake === 0 && S._lastState === m.state };
+      __pf.drive(3, ms);
+      return { g, start, end, next: m.tick, parts, frames, ticked, seq, seg: Array.from(r.seg), goalAt: r.goalAt };
+    }, MS);
+    const [a0, a1, b0, b1] = det.seg;
+    const wantSlow = (b1 - b0) / 0.35;
+    check('frame by frame at 60 fps: 4.4 s real speed (264 frames) then slow motion at 0.35x (~291 frames), from 4 s before the goal to 0.4 s after, then 1.5 s before to 0.2 s after',
+      det.g.goal && det.seq === '01' && Math.abs(det.parts[0] - (a1 - a0)) <= 2 && Math.abs(det.parts[1] - wantSlow) <= 2 &&
+      a0 === det.goalAt - 240 && a1 === det.goalAt + 24 && b0 === det.goalAt - 90 && b1 === det.goalAt + 12,
+      `${det.parts[0]} + ${det.parts[1]} frames (${(det.frames / 60).toFixed(2)} s); parts ${a0 - det.goalAt}..+${a1 - det.goalAt} and ${b0 - det.goalAt}..+${b1 - det.goalAt} ticks around the goal`);
+    check('afterwards the match resumes exactly where it stopped (same state, stateT, tick, score; not stepped during the replay; camera snapped back)',
+      det.start.state === 2 && det.end.state === det.start.state && det.end.stateT === det.start.stateT && det.end.tick === det.start.tick &&
+      det.end.score === det.start.score && det.ticked === 0 && det.end.snapped && det.next > det.end.tick,
+      `stopped at tick ${det.start.tick} stateT ${det.start.stateT.toFixed(4)} ${det.start.score}; after ${det.frames} replay frames tick ${det.end.tick} stateT ${det.end.stateT.toFixed(4)} ${det.end.score}; 3 frames later tick ${det.next}`);
+
+    // 3. A key press skips it at once; the press does not pause, kick or fire later.
+    const skip = async (key) => {
+      await page.evaluate(() => { __pf.app.tickHook = null; return __forceGoal(); });
+      const on = await waitActive(true, 6000);
+      await sleep(400);
+      await page.evaluate(() => {
+        const inp = __pf.input;
+        window.__latched = 0; window.__shots = __pf.match.shots[0] + __pf.match.shots[1];
+        __pf.app.tickHook = () => { for (let i = 0; i < inp.latch.length; i++) if (inp.latch[i]) { window.__latched++; break; } };
+      });
+      const f0 = await page.evaluate(() => __pf.app.frames);
+      await page.keyboard.press(key);
+      await page.waitForFunction((f) => !__pf.replay.active || __pf.app.frames > f + 30, f0, { timeout: 5000 }).catch(() => {});
+      const r = await page.evaluate((f) => ({ active: __pf.replay.active, frames: __pf.app.frames - f, paused: __pf.app.paused }), f0);
+      await sleep(400);
+      const r2 = await page.evaluate(() => {
+        const o = { paused: __pf.app.paused, screen: __pf.app.screen, latched: window.__latched, shots: __pf.match.shots[0] + __pf.match.shots[1] - window.__shots, ui: Array.from(__pf.input.ui).reduce((a, v) => a + v, 0) };
+        __pf.app.tickHook = null;
+        return o;
+      });
+      return { key, on, ...r, after: r2 };
+    };
+    const sk1 = await skip('Escape');
+    const sk2 = await skip('KeyJ');
+    const skOk = (s) => s.on && !s.active && s.frames <= 3 && !s.paused && !s.after.paused && s.after.screen === 1 && s.after.latched === 0 && s.after.shots === 0;
+    check('a key press skips a replay at once and does nothing else: ESC (pause) does not pause, J (shoot / OK) leaves no latch for the next ticks',
+      skOk(sk1) && skOk(sk2), JSON.stringify([sk1, sk2]));
+    // a hidden tab ends the replay (and pauses the match, as it always has)
+    await page.evaluate(() => __forceGoal());
+    const hidOn = await waitActive(true, 6000);
+    const hid = await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { get: () => true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      const r = { active: __pf.replay.active, paused: __pf.app.paused, tick: __pf.match.tick };
+      delete document.hidden;
+      __pf.app.paused = false;
+      return r;
+    });
+    check('a hidden tab ends the replay at once (the match pauses as usual)', hidOn && !hid.active && hid.paused, JSON.stringify(hid));
+
+    // 4. Never with REPLAYS OFF, never in the attract match, never for shoot-out kicks.
+    const offRes = await page.evaluate(() => { __pf.settings.replays = false; return __forceGoal(); });
+    await sleep(1700);
+    const offAct = await page.evaluate(() => { const a = __pf.replay.active; __pf.settings.replays = true; return a; });
+    await page.evaluate(() => __pf.title());
+    await sleep(200);
+    const demo = await page.evaluate(() => {
+      const c0 = __pf.replay.count, m = __pf.match, b = m.ball, ST = __pf.ST;
+      let g = 0; while (m.state !== ST.PLAY && g++ < 600) __pf.step(1);
+      const dir = m.teams[0].side, gx = dir > 0 ? 512 : 64;
+      const k = m.teams[1].players[0]; k.kickCd = 3; k.y = k.py = 150;
+      for (let t = 0; t < 2; t++) for (let i = 1; i < 5; i++) { const o = m.teams[t].players[i]; o.x = o.px = 288 - dir * (t ? 90 : 10); o.y = o.py = 100 + i * 40; }
+      b.owner = null; b.x = b.px = gx - dir * 42; b.y = b.py = 192; b.z = 0; b.vx = 300 * dir; b.vy = 0; b.vz = 0; b.out = false; b.inGoal = 0; b.lastTouch = m.teams[0].players[4]; b.shotId++;
+      g = 0; while (m.state !== ST.GOAL && g++ < 240) __pf.step(1);
+      return { goal: m.state === ST.GOAL, due: __pf.replay.due, c0 };
+    });
+    await sleep(1700);
+    const demoAct = await page.evaluate(() => ({ a: __pf.replay.active, c: __pf.replay.count }));
+    const pens = await page.evaluate((c) => {
+      const { ST } = __pf;
+      __pf.settings.drawPens = true;
+      __pf.startTeams(c);
+      const m = __pf.match, c0 = __pf.replay.count;
+      let g = 0, due = 0, pensTicks = 0;
+      while (m.state !== ST.FULLTIME && g++ < 40000) {
+        m.skip = true;
+        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+        __pf.step(1);
+      }
+      __pf.app.replayDue = false;      // (a regulation goal stepped past here never reached its replay)
+      while ((m.state !== ST.FULLTIME || m.pensDue) && g++ < 80000) { __pf.step(1); if (m.state === ST.PENS) pensTicks++; if (__pf.replay.due) due++; }
+      __pf.settings.drawPens = false;
+      return { done: m.pensDone, pens: Array.from(m.pensScore), due, pensTicks, c0 };
+    }, club);
+    await sleep(600);
+    const pensAct = await page.evaluate(() => ({ a: __pf.replay.active, c: __pf.replay.count }));
+    check('no replay with REPLAYS OFF, in the attract match, or for shoot-out kicks (EV.PEN)',
+      offRes.goal && !offRes.due && !offAct && demo.goal && !demo.due && !demoAct.a && demoAct.c === demo.c0 &&
+      pens.done && pens.pens[0] + pens.pens[1] > 0 && pens.due === 0 && !pensAct.a && pensAct.c === pens.c0,
+      `off: goal ${offRes.goal} due ${offRes.due}; attract: goal ${demo.goal} due ${demo.due}; shoot-out ${pens.pens.join('-')} over ${pens.pensTicks} ticks, due ${pens.due}`);
+
+    // 5. Identical results: one seeded 1P match with scripted input (a function of the tick),
+    // played to full time frame by frame with replays on and with replays off.
+    const scripted = (on) => page.evaluate(([on, ms]) => {
+      const ST = __pf.ST, inp = __pf.input;
+      __pf.replay.off = !on;
+      __pf.start('1p', 'easy', { seed: 8642, halfSeconds: 60 });
+      const m = __pf.match, c0 = __pf.replay.count;
+      inp.down.fill(0); inp.latch.fill(0);
+      const hash = (t) => { let x = Math.imul(t + 0x9e37, 0x85ebca6b) >>> 0; x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35) >>> 0; x ^= x >>> 16; return x / 4294967296; };
+      __pf.app.tickHook = (mm) => {
+        const t = mm.tick, dn = inp.down, la = inp.latch;
+        if (t % 15 === 0) {
+          const ph = t / 15, r1 = hash(ph * 3 + 1), r2 = hash(ph * 3 + 2), r3 = hash(ph * 3 + 3), side = mm.teams[0].side;
+          dn[0] = dn[1] = dn[2] = dn[3] = 0;
+          if (r1 < 0.75) dn[side > 0 ? 3 : 1] = 1; else if (r1 < 0.85) dn[side > 0 ? 1 : 3] = 1;
+          if (r2 < 0.3) dn[0] = 1; else if (r2 < 0.6) dn[2] = 1;
+          dn[10] = r3 < 0.5 ? 1 : 0;
+          if (r3 > 0.8) la[8] = 1;
+        }
+        const s = t % 40;
+        if (s === 0) { dn[9] = 1; la[9] = 1; } else if (s === 10) dn[9] = 0;
+      };
+      let frames = 0, rframes = 0;
+      while (m.state !== ST.FULLTIME && frames < 120000) { __pf.drive(1, ms); frames++; if (__pf.replay.active) rframes++; }
+      __pf.app.tickHook = null;
+      inp.down.fill(0); inp.latch.fill(0);
+      __pf.replay.off = true;
+      const gl = m.glog, n = gl.n;
+      return {
+        res: JSON.stringify({ score: Array.from(m.score), tick: m.tick, shots: Array.from(m.shots), saves: Array.from(m.saves),
+          glog: { n, team: Array.from(gl.team).slice(0, n), scorer: Array.from(gl.scorer).slice(0, n), min: Array.from(gl.min).slice(0, n),
+            og: Array.from(gl.og).slice(0, n), assist: Array.from(gl.assist).slice(0, n) }, pstat: Array.from(m.pstat),
+          ball: [m.ball.x, m.ball.y], p: m.players.map((p) => [p.x, p.y]) }),
+        score: Array.from(m.score), goals: n, frames, rframes, replays: __pf.replay.count - c0, ft: m.state === ST.FULLTIME,
+      };
+    }, [on, MS]);
+    const ron = await scripted(true);
+    const roff = await scripted(false);
+    check('identical results: the same seeded 1P match (scripted input, many goals) played to full time with replays on and off ends with the same score, glog, pstat, ticks and positions',
+      ron.ft && roff.ft && ron.res === roff.res && ron.goals >= 3 && ron.replays === ron.goals && roff.replays === 0 && ron.frames > roff.frames,
+      `score ${ron.score.join('-')} / ${roff.score.join('-')}, ${ron.goals} goals, ${ron.replays} replays (${ron.rframes} replay frames); ${ron.frames} frames on, ${roff.frames} off; identical ${ron.res === roff.res}`);
+
+    // 6. No per-frame allocation during a replay, and in live play with replays on (the method
+    // and threshold of the live-play check above: best of three windows under 32 B/frame).
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+    await page.evaluate(([c, ms]) => {
+      // warm the JIT off the clock: whole replays frame by frame
+      __pf.replay.off = false;
+      __pf.startTeams(c);
+      for (let k = 0; k < 8; k++) {
+        __forceGoal();
+        let f = 0;
+        while (!__pf.replay.active && f++ < 300) __pf.drive(1, ms);
+        while (__pf.replay.active && f++ < 2000) __pf.drive(1, ms);
+      }
+    }, [club, MS]);
+    const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)');
+    const sample = async (body, count) => {
+      await cdp.send('HeapProfiler.collectGarbage');
+      await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+      const fr0 = await page.evaluate(() => __pf.app.frames);
+      await page.evaluate(() => { window.__rpF = 0; window.__rpOn = true; const t = () => { if (!window.__rpOn) return; if (__pf.replay.active) window.__rpF++; requestAnimationFrame(t); }; requestAnimationFrame(t); });
+      await body();
+      const prof = await cdp.send('HeapProfiler.stopSampling');
+      const fr1 = await page.evaluate(() => __pf.app.frames);
+      const rf = await page.evaluate(() => { window.__rpOn = false; return window.__rpF; });
+      const mine = new Map();
+      (function walk(n) {
+        const cf = n.callFrame;
+        if (cf.url.includes('/src/') && n.selfSize > 0) {
+          const key = `${cf.url.split('/src/')[1]}:${cf.functionName || '(anon)'}:${cf.lineNumber + 1}`;
+          mine.set(key, (mine.get(key) || 0) + n.selfSize);
+        }
+        for (const c of n.children || []) walk(c);
+      })(prof.profile.head);
+      const all = [...mine.entries()].sort((x, y) => y[1] - x[1]);
+      const hot = all.filter(([k]) => !isEvent(k)).reduce((t, e) => t + e[1], 0);
+      const frames = Math.max(1, fr1 - fr0);
+      return { frames, rf, perFrame: hot / frames, top: all.slice(0, 3) };
+    };
+    const rwins = [];
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate(() => __forceGoal());
+      await waitActive(true, 6000);
+      rwins.push(await sample(() => sleep(6000)));
+      await page.evaluate(() => __pf.replay.end());
+    }
+    const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
+    const play = async (n) => {
+      for (let i = 0; i < n; i++) {
+        const k = keys[i % 4];
+        await page.keyboard.down(k);
+        if (i % 3 === 0) await page.keyboard.press('Space');
+        if (i % 4 === 1) { await page.keyboard.down('KeyJ'); await sleep(250); await page.keyboard.up('KeyJ'); }
+        if (i % 4 === 3) await page.keyboard.press('KeyK');
+        await sleep(i % 4 === 1 ? 250 : 500);
+        await page.keyboard.up(k);
+      }
+    };
+    await page.evaluate((c) => {
+      // and live play: a match of sim ticks with random keys and draws, off the clock
+      const dn = __pf.input.down, la = __pf.input.latch;
+      let seed = 4321;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      __pf.startTeams(c);
+      let g = 0;
+      while (__pf.match.state !== __pf.ST.FULLTIME && g++ < 30000) {
+        if (g % 20 === 0) {
+          dn[0] = dn[1] = dn[2] = dn[3] = 0;
+          if (rnd() < 0.85) dn[(rnd() * 4) | 0] = 1;
+          dn[9] = rnd() < 0.2 ? 1 : 0; if (dn[9]) la[9] = 1;
+          dn[10] = rnd() < 0.3 ? 1 : 0;
+          if (rnd() < 0.25) la[8] = 1;
+        }
+        __pf.match.skip = true; __pf.step(1);
+        if ((g & 7) === 0) { __pf.scene.alpha = (g & 63) / 64; __pf.render(); }
+      }
+      dn.fill(0); la.fill(0);
+      __pf.app.replayDue = false;
+      __pf.startTeams(c);
+    }, club);
+    await play(12);
+    const lwins = [];
+    for (let i = 0; i < 3; i++) lwins.push(await sample(() => play(12)));
+    await cdp.detach();
+    for (const [i, w] of rwins.entries()) {
+      console.log(`      replay window ${i + 1}: ${w.frames} frames (${w.rf} in a replay), ${f1(w.perFrame)} B/frame`);
+      for (const [k, v] of w.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
+    }
+    for (const [i, w] of lwins.entries()) {
+      console.log(`      live window (replays on) ${i + 1}: ${w.frames} frames (${w.rf} in a replay), ${f1(w.perFrame)} B/frame`);
+      for (const [k, v] of w.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
+    }
+    const rr = rwins.map((x) => x.perFrame).sort((x, y) => x - y), lr = lwins.map((x) => x.perFrame).sort((x, y) => x - y);
+    const rf = rwins.reduce((s, w) => s + w.rf, 0), rfAll = rwins.reduce((s, w) => s + w.frames, 0);
+    check('no per-frame allocations during a goal replay (optimised steady state)', rr[0] < 32 && rf > rfAll * 0.8,
+      `B/frame over three 6 s windows: best ${f1(rr[0])}, median ${f1(rr[1])}, worst ${f1(rr[2])}; pass = best under 32; ${rf}/${rfAll} frames in a replay`);
+    check('no per-frame allocations in live play with replays on (optimised steady state)', lr[0] < 32,
+      `B/frame over three 6 s windows: best ${f1(lr[0])}, median ${f1(lr[1])}, worst ${f1(lr[2])}; pass = best under 32`);
+
+    // 7. The SETTINGS screen with the REPLAYS row (screenshot).
+    await page.evaluate(() => { __pf.replay.off = true; __pf.title(); });
+    await sleep(300);
+    await toExtras();
+    // (a key can land a frame late on this machine: move until the row is reached)
+    for (let i = 0; i < 6 && await page.evaluate(() => __pf.extras.ui.sel) !== 4; i++) await press('ArrowDown');
+    await press('Enter');
+    for (let i = 0; i < 8 && await page.evaluate(() => __pf.extras.ui.setSel) !== 4; i++) await press('ArrowDown');
+    await sleep(300);
+    await page.screenshot({ path: resolve(OUT, '19-settings-replays.png') });
+    const setText = await texts();
+    const setL = await page.evaluate(() => __pf.layout());
+    const setIss = layoutIssues(setL.items, setL.w, setL.h);
+    const setPal = await palCheck();
+    const sel = await page.evaluate(() => __pf.extras.ui.setSel);
+    await press('Escape'); await press('Escape');
+    check('SETTINGS shows the REPLAYS row (ON) and its help; no text overlaps; palette-exact',
+      sel === 4 && /REPLAYS/.test(setText) && /SHOW A REPLAY AFTER EVERY GOAL/.test(setText) && setIss.length === 0 && setPal.off === 0,
+      `row ${sel}; issues ${setIss.slice(0, 3).join('; ')}; ${setPal.off} off-palette px`);
+  }
+
+  // ---- weather and time of day (phase 2.4) -----------------------------------------------------
+  // Club matches started with explicit choices (startTeams setup weather / time); this suite's
+  // RANDOM -> CLEAR NIGHT hook (__pfWeatherOff) does not touch explicit ones.
+  {
+    const base = { home: 0, away: 1, humans: [true, false], diff: 2 };
+    const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    // The commentary strip slides in and out past the bottom edge for 6 ticks (100 ms), which
+    // reads as text outside the frame; a real problem stays put, so up to four looks 120 ms apart.
+    const hudIssues = async () => {
+      let iss = [];
+      for (let k = 0; k < 4; k++) {
+        if (k > 0) await sleep(120);
+        iss = await page.evaluate(() => __pf.layout()).then((L) => layoutIssues(L.items, L.w, L.h));
+        if (iss.length === 0) break;
+      }
+      return iss;
+    };
+    // Mean luminance of the frame below the scoreboard, and mean R - B of its pixels that are
+    // not grass (lines, players, goal, terrace): the palette's greens barely shift with the
+    // light's colour, so warmth shows on everything else. Taken at the kick-off whistle, when
+    // the camera and players stand in the same place whatever the match seed.
+    const tone = () => page.evaluate(() => {
+      __pf.scene.alpha = 1; __pf.render();
+      const f = __pf.renderer.readFrame();
+      let lum = 0, n = 0, warm = 0, wn = 0;
+      for (let y = 0; y < 140; y++) for (let x = 0; x < f.w; x++) {
+        const i = (y * f.w + x) * 4;          // rows bottom-up: y < 140 is the lower 140 rows
+        const r = f.data[i], g = f.data[i + 1], b = f.data[i + 2];
+        lum += 0.3 * r + 0.5 * g + 0.2 * b; n++;
+        if (!(g > r + 16 && g > b + 16)) { warm += r - b; wn++; }
+      }
+      return { lum: lum / n, warm: warm / Math.max(1, wn) };
+    });
+    const looks = [['CLEAR', 'NIGHT'], ['RAIN', 'NIGHT'], ['SNOW', 'NIGHT'], ['WINDY', 'NIGHT'], ['CLEAR', 'DUSK'], ['CLEAR', 'DAY']];
+    const seen = {};
+    for (const [w, t] of looks) {
+      await page.evaluate((c) => { __pf.replay.off = true; __pf.startTeams(c); }, { ...base, weather: w, time: t });
+      await page.evaluate(() => { const { ST } = __pf, m = __pf.match; let g = 0; while (m.state !== ST.PLAY && g++ < 400) __pf.step(1); });
+      const kickTone = await tone();
+      await page.evaluate(() => __pf.step(150));
+      await sleep(400);
+      await page.screenshot({ path: resolve(OUT, `20-weather-${w.toLowerCase()}-${t.toLowerCase()}.png`) });
+      const info = await page.evaluate(() => {
+        const c = __pf.weather.cond, m = __pf.match, S = __pf.scene;
+        return { w: c && c.weather, t: c && c.time, grip: m.grip, speed: m.speed, wind: Math.hypot(m.windX, m.windY), pKind: S.pKind, pCount: S.pCount, pitch: __pf.weather.pitch, ballTint: S.ballTint };
+      });
+      seen[`${w}/${t}`] = { ...info, pal: await palCheck(), tone: kickTone, iss: await hudIssues(), text: await texts() };
+    }
+    const s = (k) => seen[k];
+    const palBad = Object.entries(seen).filter(([, v]) => v.pal.off > 0 || v.iss.length > 0 || v.text.length === 0);
+    check('weather: every weather and time of day palette-exact, HUD clear (screenshots 20-weather-*)',
+      palBad.length === 0, palBad.map(([k, v]) => `${k}: ${v.pal.off} off-palette px, ${v.iss.slice(0, 2).join('; ')}`).join(' | ') ||
+      Object.entries(seen).map(([k, v]) => `${k} ${v.pal.used} colours`).join(', '));
+    check('weather: each look as built (CLEAR NIGHT neutral; RAIN mud + rain; SNOW snow pitch + flakes + orange ball; WINDY wind + leaves; DUSK warmer, DAY brighter with stronger stripes)',
+      s('CLEAR/NIGHT').grip === 1 && s('CLEAR/NIGHT').pKind === 0 && s('CLEAR/NIGHT').pitch === '' &&
+      s('RAIN/NIGHT').grip < 1 && s('RAIN/NIGHT').pKind === 1 && s('RAIN/NIGHT').pitch === 'M' &&
+      s('SNOW/NIGHT').grip > 1 && s('SNOW/NIGHT').speed < 1 && s('SNOW/NIGHT').pKind === 2 && s('SNOW/NIGHT').pitch === 'S' && s('SNOW/NIGHT').ballTint >= 0 &&
+      s('WINDY/NIGHT').wind > 0 && s('WINDY/NIGHT').pKind === 3 &&
+      s('CLEAR/DUSK').tone.warm > s('CLEAR/NIGHT').tone.warm + 8 && s('CLEAR/DAY').tone.lum > s('CLEAR/NIGHT').tone.lum + 6 && s('CLEAR/DAY').pitch === 'D' &&
+      s('SNOW/NIGHT').tone.lum > s('CLEAR/NIGHT').tone.lum + 30,
+      Object.entries(seen).map(([k, v]) => `${k}: lum ${f1(v.tone.lum)} warm ${f1(v.tone.warm)}`).join(', '));
+
+    // A goal replay in the rain: the scene keeps the match's weather (particles, light, pitch).
+    {
+      await page.evaluate((c) => { __pf.replay.off = false; __pf.startTeams(c); }, { ...base, weather: 'RAIN', time: 'DUSK' });
+      await page.evaluate(() => __forceGoal());
+      const on = await page.waitForFunction(() => __pf.replay.active, null, { timeout: 6000 }).then(() => true).catch(() => false);
+      await sleep(500);
+      await page.screenshot({ path: resolve(OUT, '21-weather-replay-rain.png') });
+      const r = await page.evaluate(() => ({ active: __pf.replay.active, pKind: __pf.scene.pKind, pitch: __pf.weather.pitch, amb0: __pf.scene.amb[0] }));
+      const rp = await palCheck();
+      await page.evaluate(() => { __pf.replay.end(); __pf.replay.off = true; });
+      check('weather: a goal replay in RAIN at DUSK shows the rain, the muddy pitch and the dusk light; palette-exact',
+        on && r.active && r.pKind === 1 && r.pitch === 'M' && r.amb0 > 0.4 && rp.off === 0, `${JSON.stringify(r)}, ${rp.off} off-palette px`);
+    }
+
+    // No per-frame allocation, and 60 fps, with RAIN and with SNOW on (the method and threshold of
+    // the live-play checks above: best of three 6 s windows under 32 B/frame; frame avg < 17.2 ms,
+    // p95 < 20 ms).
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+    const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)');
+    const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
+    const play = async (n) => {
+      for (let i = 0; i < n; i++) {
+        const k = keys[i % 4];
+        await page.keyboard.down(k);
+        if (i % 3 === 0) await page.keyboard.press('Space');
+        if (i % 4 === 1) { await page.keyboard.down('KeyJ'); await sleep(250); await page.keyboard.up('KeyJ'); }
+        if (i % 4 === 3) await page.keyboard.press('KeyK');
+        await sleep(i % 4 === 1 ? 250 : 500);
+        await page.keyboard.up(k);
+      }
+    };
+    for (const w of ['RAIN', 'SNOW']) {
+      const setup = { ...base, weather: w, time: w === 'RAIN' ? 'NIGHT' : 'DAY' };
+      await page.evaluate((c) => {
+        // warm the JIT off the clock: a match of sim ticks with random keys and draws
+        const dn = __pf.input.down, la = __pf.input.latch;
+        let seed = 777;
+        const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        __pf.startTeams(c);
+        let g = 0;
+        while (__pf.match.state !== __pf.ST.FULLTIME && g++ < 30000) {
+          if (g % 20 === 0) {
+            dn[0] = dn[1] = dn[2] = dn[3] = 0;
+            if (rnd() < 0.85) dn[(rnd() * 4) | 0] = 1;
+            dn[9] = rnd() < 0.2 ? 1 : 0; if (dn[9]) la[9] = 1;
+            dn[10] = rnd() < 0.3 ? 1 : 0;
+            if (rnd() < 0.25) la[8] = 1;
+          }
+          __pf.match.skip = true; __pf.step(1);
+          if ((g & 3) === 0) { __pf.scene.alpha = (g & 63) / 64; __pf.scene.clock = g / 60; __pf.render(); }
+        }
+        dn.fill(0); la.fill(0);
+        __pf.startTeams(c);
+      }, setup);
+      await play(8);
+      await page.evaluate(() => { __pf.frameMs.fill(0); __pf.app.profile = false; });
+      const wins = [];
+      for (let i = 0; i < 3; i++) {
+        await cdp.send('HeapProfiler.collectGarbage');
+        await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+        const fr0 = await page.evaluate(() => __pf.app.frames);
+        await play(12);
+        const prof = await cdp.send('HeapProfiler.stopSampling');
+        const fr1 = await page.evaluate(() => __pf.app.frames);
+        const mine = new Map();
+        (function walk(n) {
+          const cf = n.callFrame;
+          if (cf.url.includes('/src/') && n.selfSize > 0) {
+            const key = `${cf.url.split('/src/')[1]}:${cf.functionName || '(anon)'}:${cf.lineNumber + 1}`;
+            mine.set(key, (mine.get(key) || 0) + n.selfSize);
+          }
+          for (const c of n.children || []) walk(c);
+        })(prof.profile.head);
+        const all = [...mine.entries()].sort((x, y) => y[1] - x[1]);
+        const hot = all.filter(([k]) => !isEvent(k)).reduce((t, e) => t + e[1], 0);
+        const frames = Math.max(1, fr1 - fr0);
+        wins.push({ frames, perFrame: hot / frames, top: all.slice(0, 3) });
+      }
+      const fms = await page.evaluate(() => Array.from(__pf.frameMs));
+      await page.evaluate(() => { __pf.workMs.fill(0); __pf.app.profile = true; });
+      await play(4);
+      const wms = await page.evaluate(() => Array.from(__pf.workMs));
+      await page.evaluate(() => { __pf.app.profile = false; });
+      const live = await page.evaluate(() => ({ w: __pf.weather.cond && __pf.weather.cond.weather, n: __pf.scene.pCount, s: __pf.app.screen }));
+      const f = stats(fms), wk = stats(wms);
+      console.log(`      ${w}: frame avg ${f1(f.avg)} ms p95 ${f1(f.p95)} max ${f1(f.max)} | work avg ${f1(wk.avg)} ms p99 ${f1(wk.p99)} max ${f1(wk.max)}`);
+      for (const [i, win] of wins.entries()) {
+        console.log(`      ${w} window ${i + 1}: ${win.frames} frames, ${f1(win.perFrame)} B/frame`);
+        for (const [k, v] of win.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
+      }
+      const rates = wins.map((x) => x.perFrame).sort((x, y) => x - y);
+      check(`no per-frame allocations with ${w} on (optimised steady state, ${live.n} particles)`, rates[0] < 32 && live.w === w && live.n > 0 && live.s === 1,
+        `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32`);
+      check(`match with ${w} on: 60 fps`, f.avg < 17.2 && f.p95 < 20, `avg ${f1(f.avg)} ms, p95 ${f1(f.p95)} ms, work avg ${f1(wk.avg)} ms, p99 ${f1(wk.p99)} ms`);
+    }
+    await cdp.detach();
+    await page.evaluate(() => __pf.title());
+    await sleep(200);
   }
 
   // ---- no WebGL2 --------------------------------------------------------------

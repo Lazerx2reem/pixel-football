@@ -52,7 +52,7 @@ function careerStates() {
   const manager = F.newCareer({ seed: 9100, mode: 'manager', difficulty: 1, club: 2 });
   const pro = F.newCareer({ seed: 9200, mode: 'player', difficulty: 1, club: 7, pro: { first: FIRST_NAMES[0], name: 'TESTER', pos: 2, look: 3 } });
   // season-1 review with the league and the cup won (seed found by search; checked here)
-  const champs = F.newCareer({ seed: 9101, mode: 'manager', difficulty: 1, club: 0 });
+  const champs = F.newCareer({ seed: 9104, mode: 'manager', difficulty: 1, club: 0 });
   while (champs.phase === 'season') F.playRound(champs, null);
   const h = champs.history[champs.history.length - 1];
   return { manager: encode(manager), pro: encode(pro), champs: encode(champs), champsWon: h.wonLeague === 1 && h.wonCup === 1 };
@@ -93,15 +93,15 @@ function makeRun(page, tag) {
   // Title row -> Enter.
   R.title = async (row) => {
     const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (row - menu + 6) % 6);
+    await R.press('ArrowDown', (row - menu + 7) % 7);
     const at = await page.evaluate(() => __pf.app.menu);
     await R.press('Enter');
     return at === row;
   };
-  // EXTRAS menu row -> Enter.
+  // EXTRAS menu row -> Enter (0 TRAINING, 1 ONLINE, 2 RECORDS, 3 ACHIEVEMENTS, 4 SETTINGS).
   R.extras = async (row) => {
     const u = await R.ex();
-    await R.press('ArrowDown', (row - u.sel + 3) % 3);
+    await R.press('ArrowDown', (row - u.sel + 5) % 5);
     await R.press('Enter');
     return (await R.ex()).screen;
   };
@@ -182,6 +182,7 @@ function makeRun(page, tag) {
 // ---- the suite (one URL variant) -------------------------------------------------------------------
 async function runSuite(browser, run, cs) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });   // no goal replays (phase 2.3) in this suite
   const page = await ctx.newPage();
   const errors = [], badRequests = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -192,7 +193,7 @@ async function runSuite(browser, run, cs) {
   const URL = BASE + run.query;
   const reload = async () => { await page.goto(URL); await R.boot(); };
 
-  // ---- boot, title with six rows, no commentary on the attract match ---------------------------
+  // ---- boot, title with seven rows, no commentary on the attract match ---------------------------
   await page.goto(URL);
   await R.boot();
   await page.evaluate(() => localStorage.clear());
@@ -202,7 +203,7 @@ async function runSuite(browser, run, cs) {
     await R.press('ArrowUp'); rows.push(await page.evaluate(() => __pf.app.menu));
     await R.pal('title-extras');
     await R.press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
-    R.check('title: six rows, UP from 1 PLAYER wraps to EXTRAS', same(rows, [5, 0]), `rows ${rows.join(',')}`);
+    R.check('title: seven rows, UP from 1 PLAYER wraps to EXTRAS', same(rows, [6, 0]), `rows ${rows.join(',')}`);
     // the attract match plays on for 2 s (with a goal forced into it): never commentated
     const demo = await page.evaluate(async () => {
       const m = __pf.match, b = m.ball, { ST } = __pf;
@@ -222,19 +223,29 @@ async function runSuite(browser, run, cs) {
   // ---- EXTRAS: menu, RECORDS, ACHIEVEMENTS, SETTINGS ------------------------------------------
   {
     await page.evaluate(() => { __pf.app.menu = 0; });
-    const at = await R.title(5);
+    const at = await R.title(6);
     const a = await R.ex();
     await R.pal('extras-menu');
-    const s1 = await R.extras(0);
+    // TRAINING (row 0 of five): its own menu screen (app screen 6); ESC back to EXTRAS, on TRAINING
+    const rowsN = await page.evaluate(() => __pf.extras.ui.rows.map((r) => r.label).join(','));
+    await R.extras(0);
+    const trIn = await page.evaluate(() => ({ app: __pf.app.screen, sel: __pf.training.ui.sel }));
+    await R.pal('training-menu');
+    await R.press('Escape');
+    const trOut = await R.ex();
+    R.check('EXTRAS rows TRAINING, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
+      rowsN === 'TRAINING,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === 0,
+      `${rowsN}; in ${JSON.stringify(trIn)}; out ${trOut.app}/${trOut.screen}/${trOut.sel}`);
+    const s1 = await R.extras(2);
     await R.pal('records-empty');
     await R.press('Escape');
-    const s2 = await R.extras(1);
+    const s2 = await R.extras(3);
     await R.pal('achievements-top');
     await R.press('ArrowDown', 12);
     const sc = await R.ex();
     await R.pal('achievements-scrolled');
     await R.press('Escape');
-    const s3 = await R.extras(2);
+    const s3 = await R.extras(4);
     await R.pal('settings');
     const ls = await page.evaluate(() => localStorage.length);
     R.check('title EXTRAS -> menu -> RECORDS / ACHIEVEMENTS (scrolls) / SETTINGS; ESC back to the menu; opening writes nothing',
@@ -274,23 +285,74 @@ async function runSuite(browser, run, cs) {
     const as1 = await R.ex();
     const raw5 = JSON.parse(await R.raw(SETTINGS_KEY));
     await R.pal('settings-autoswitch-off');
+    // SHOOT-OUTS: the fourth row, OFF by default, cycles and saves at once
+    await R.press('ArrowDown');
+    const so0 = await R.ex();
+    await R.press('ArrowRight');
+    const so1 = await R.ex();
+    const rawS1 = JSON.parse(await R.raw(SETTINGS_KEY));
+    const soText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.pal('settings-shootouts-on');
+    await R.press('Enter');
+    const so2 = await R.ex();
+    const rawS2 = JSON.parse(await R.raw(SETTINGS_KEY));
+    // REPLAYS (phase 2.3): the fifth row, ON by default, cycles and saves at once
+    await R.press('ArrowDown');
+    const rp0 = await R.ex();
+    await R.press('ArrowRight');
+    const rp1 = await R.ex();
+    const rawR1 = JSON.parse(await R.raw(SETTINGS_KEY));
+    const rpText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.pal('settings-replays-off');
+    await R.press('Enter');
+    const rp2 = await R.ex();
+    const rawR2 = JSON.parse(await R.raw(SETTINGS_KEY));
+    // WEATHER (phase 2.4): the sixth row, RANDOM by default; RIGHT x3 -> SNOW, saved at once
+    await R.press('ArrowDown');
+    const wx0 = await R.ex();
+    await R.press('ArrowRight', 3);
+    const wx1 = await R.ex();
+    const rawW1 = JSON.parse(await R.raw(SETTINGS_KEY));
+    const wxText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.pal('settings-weather-snow');
     await R.press('ArrowDown');
     const wrap = await R.ex();
-    R.check('SETTINGS: three rows; AUTO-SWITCH defaults ON, RIGHT turns it OFF and saves; DOWN wraps to COMMENTARY',
-      as0.setSel === 2 && as0.settings.autoSwitch === true && as1.settings.autoSwitch === false && raw5.autoSwitch === false && wrap.setSel === 0,
-      `rows ${as0.setSel}/${wrap.setSel}, ${JSON.stringify(raw5)}`);
+    R.check('SETTINGS: three rows; AUTO-SWITCH defaults ON, RIGHT turns it OFF and saves',
+      as0.setSel === 2 && as0.settings.autoSwitch === true && as1.settings.autoSwitch === false && raw5.autoSwitch === false,
+      `row ${as0.setSel}, ${JSON.stringify(raw5)}`);
+    R.check('SETTINGS: SHOOT-OUTS (4th row) defaults OFF, RIGHT -> ON and ENTER -> OFF, each saved at once (help line shown)',
+      so0.setSel === 3 && so0.settings.drawPens === false && so1.settings.drawPens === true && rawS1.drawPens === true &&
+      so2.settings.drawPens === false && rawS2.drawPens === false && /SHOOT-OUTS/.test(soText) && /A DRAWN FRIENDLY GOES TO PENALTIES/.test(soText),
+      `row ${so0.setSel}, ${JSON.stringify(rawS1)} -> ${JSON.stringify(rawS2)}`);
+    R.check('SETTINGS: REPLAYS (5th row) defaults ON, RIGHT -> OFF and ENTER -> ON, each saved at once (help line shown)',
+      rp0.setSel === 4 && rp0.settings.replays === true && rp1.settings.replays === false && rawR1.replays === false &&
+      rp2.settings.replays === true && rawR2.replays === true && /REPLAYS/.test(rpText) && /SHOW A REPLAY AFTER EVERY GOAL/.test(rpText),
+      `row ${rp0.setSel}, ${JSON.stringify(rawR1)} -> ${JSON.stringify(rawR2)}`);
+    R.check('SETTINGS: WEATHER (6th row) defaults RANDOM, RIGHT x3 -> SNOW saved at once (help line shown); six rows fit; DOWN wraps to COMMENTARY',
+      rp0.setSel === 4 && wx0.setSel === 5 && wx0.settings.weather === 'random' && wx1.settings.weather === 'snow' && rawW1.weather === 'snow' &&
+      /WEATHER/.test(wxText) && /SNOW/.test(wxText) && /THE WEATHER A FRIENDLY STARTS ON/.test(wxText) && wrap.setSel === 0,
+      `row ${wx0.setSel}, ${wx0.settings.weather} -> ${wx1.settings.weather}, saved ${rawW1.weather}`);
     await R.press('Escape');
     await R.press('Escape');
     R.check('ESC from the EXTRAS menu -> title', await page.evaluate(() => __pf.app.screen === 0));
+    // the WEATHER setting seeds the match-up screen's weather (1 PLAYER from the title)
+    await R.title(0);
+    const wxVs = await page.evaluate(() => ({ s: __pf.app.screen, kind: __pf.teams.ui.kind, w: __pf.teams.ui.weather, t: __pf.teams.ui.time }));
+    await R.press('Escape');
+    await R.frames(2);
+    R.check('the WEATHER setting (SNOW) is the match-up screen\'s starting weather; TIME starts RANDOM',
+      wxVs.s === 3 && wxVs.kind === '1p' && wxVs.w === 3 && wxVs.t === 0 && (await page.evaluate(() => __pf.app.screen === 0)), JSON.stringify(wxVs));
     // AUTO-SWITCH reaches createMatch: OFF -> no team.autoSwitch, ON -> the human side's only
     await page.evaluate(() => { __pf.teams.open('1p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, false] }); });
     await R.frames(2);
     const mOff = await page.evaluate(() => ({ s: __pf.app.screen, a: __pf.match.teams.map((t) => t.autoSwitch) }));
     await page.evaluate(() => __pf.title());
     await R.frames(2);
-    await R.title(5);
-    await R.extras(2);
-    await R.press('ArrowUp'); await R.press('ArrowRight');      // AUTO-SWITCH back ON
+    await R.title(6);
+    await R.extras(4);
+    await R.press('ArrowUp'); await R.press('ArrowLeft', 3);     // WEATHER back to RANDOM (UP wraps to it)
+    const wxBack = await R.ex();
+    await R.press('ArrowUp', 3); await R.press('ArrowRight');   // AUTO-SWITCH back ON (UP: REPLAYS, SHOOT-OUTS, AUTO-SWITCH)
     const asOn = await R.ex();
     await R.press('Escape'); await R.press('Escape');
     await page.evaluate(() => { __pf.teams.open('1p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, false] }); });
@@ -302,16 +364,16 @@ async function runSuite(browser, run, cs) {
     await page.evaluate(() => __pf.title());
     await R.frames(2);
     R.check('AUTO-SWITCH reaches the match: OFF -> team.autoSwitch not set; ON -> set for the human side (both in 2P)',
-      mOff.s === 1 && mOff.a.join() === 'false,false' && asOn.settings.autoSwitch === true && mOn.s === 1 && mOn.a.join() === 'true,false' && m2p.join() === 'true,true',
+      mOff.s === 1 && mOff.a.join() === 'false,false' && asOn.settings.autoSwitch === true && wxBack.settings.weather === 'random' && mOn.s === 1 && mOn.a.join() === 'true,false' && m2p.join() === 'true,true',
       `off ${mOff.a}, on ${mOn.a}, 2p ${m2p}`);
     // the title's DIFFICULTY row is stored and survives a reload
-    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 6) % 6);
+    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 7) % 7);
     await R.press('ArrowRight');
     const d1 = await page.evaluate(() => __pf.app.diff);
     const rawD = JSON.parse(await R.raw(SETTINGS_KEY));
     await reload();
     const d2 = await page.evaluate(() => ({ diff: __pf.app.diff, set: __pf.settings.difficulty, auto: __pf.settings.autoSwitch }));
-    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 6) % 6);
+    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 7) % 7);
     await R.press('ArrowLeft');
     const d3 = JSON.parse(await R.raw(SETTINGS_KEY));
     await page.evaluate(() => { __pf.app.menu = 0; });
@@ -391,6 +453,29 @@ async function runSuite(browser, run, cs) {
     await R.frames(2);
   }
 
+  // ---- co-op club match (phase 3.2): recorded under CO-OP, TEAM PLAYERS -------------------------
+  {
+    const r0 = await R.records();
+    await page.evaluate(() => { __pf.teams.open('coop', 1); __pf.startTeams({ home: 2, away: 7, humans: [2, 0] }); });
+    await R.frames(3);
+    const st = await page.evaluate(() => ({ mode: __pf.app.mode, h2: __pf.match.teams[0].h2.ctrl === __pf.input.slots[1] }));
+    // two idle humans concede a lot: keep the home side 3 up until the whistle
+    await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      while (m.state !== ST.FULLTIME && g++ < 40000) { if (m.score[0] < m.score[1] + 3) m.score[0] = m.score[1] + 3; m.skip = true; __pf.step(1); }
+    });
+    await R.toResult();
+    const res = await R.result();
+    await R.pal('result-coop');
+    const r1 = await R.records();
+    R.check('co-op: a win is recorded under CO-OP (not 1 PLAYER) and unlocks TEAM PLAYERS with its toast',
+      st.mode === 'coop' && st.h2 && res.recorded && r1.modes.coop.p === r0.modes.coop.p + 1 && r1.modes.coop.w === r0.modes.coop.w + 1 &&
+      r1.modes['1p'].p === r0.modes['1p'].p && r1.ach.includes('team-players') && res.toasts.includes('ACHIEVEMENT! TEAM PLAYERS'),
+      `co-op ${JSON.stringify(r0.modes.coop)} -> ${JSON.stringify(r1.modes.coop)}, toasts ${JSON.stringify(res.toasts)}`);
+    await R.press('Escape');
+    await R.frames(2);
+  }
+
   // ---- a plain 1P match (no names): fallback names; then COMMENTARY OFF and STATS PAGE OFF -----------
   {
     await page.evaluate(() => __pf.start('1p', 'hard', { seed: 99 }));
@@ -399,8 +484,8 @@ async function runSuite(browser, run, cs) {
     R.check('a match without player names still gets lines (team + shirt number)', gl.goal && /BLUES NO\. 5/.test(gl.line), `'${gl.line}'`);
     await page.evaluate(() => __pf.title());
     await R.frames(2);
-    await R.title(5);
-    await R.extras(2);
+    await R.title(6);
+    await R.extras(4);
     await R.press('ArrowRight');                  // COMMENTARY OFF
     await R.press('ArrowDown'); await R.press('ArrowRight');   // STATS PAGE OFF
     const set = await R.ex();
@@ -418,8 +503,8 @@ async function runSuite(browser, run, cs) {
     R.check('STATS PAGE OFF: RIGHT on the result does nothing (and the match is still recorded)', set.settings.statsPage === 'off' && res.page === 0 && res.recorded);
     await R.press('Escape');
     await R.frames(2);
-    await R.title(5);
-    await R.extras(2);
+    await R.title(6);
+    await R.extras(4);
     await R.press('ArrowLeft');
     await R.press('ArrowDown'); await R.press('ArrowLeft');
     const back = await R.ex();
@@ -493,11 +578,18 @@ async function runSuite(browser, run, cs) {
     const set1 = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
     R.check('records and settings persist across a reload', same(before, after) && same(set0, set1) && after.modes['1p'].p >= 2,
       `1P ${after.modes['1p'].p}, 2P ${after.modes['2p'].p}, career ${after.modes.career.p}, ${after.ach.length} achievements, ${after.scorers.length} scorers`);
-    await R.title(5);
-    await R.extras(0);
+    await R.title(6);
+    await R.extras(2);
+    const recText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    const so = after.shootouts || {};
+    R.check('RECORDS: the BESTS box has a SHOOT-OUTS row (WON w OF p)', /SHOOT-OUTS/.test(recText) && recText.includes(`WON ${so.w} OF ${so.p}`),
+      `shootouts ${JSON.stringify(so)}`);
+    const cp = after.modes.coop;
+    R.check('RECORDS: a CO-OP row between 1 PLAYER and CAREER (played and won counted)',
+      /1 PLAYER\|.*CO-OP\|.*CAREER\|.*2 PLAYERS/.test(recText) && cp.p >= 1 && cp.w >= 1, `co-op ${JSON.stringify(cp)}`);
     await R.pal('records-filled');
     await R.press('Escape');
-    await R.extras(1);
+    await R.extras(3);
     await R.press('ArrowDown', 15);
     await R.pal('achievements-some');
     await R.press('Escape'); await R.press('Escape');
@@ -510,11 +602,11 @@ async function runSuite(browser, run, cs) {
     await reload();
     const rec = await R.records();
     const set = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
-    await R.title(5);
-    await R.extras(0);
+    await R.title(6);
+    await R.extras(2);
     await R.pal('records-corrupt-defaults');
     await R.press('Escape');
-    await R.extras(2);
+    await R.extras(4);
     const ex = await R.ex();
     await R.pal('settings-corrupt-defaults');
     const raws = [await R.raw(RECORDS_KEY), await R.raw(SETTINGS_KEY)];

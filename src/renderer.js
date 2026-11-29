@@ -347,6 +347,29 @@ export class Renderer {
     gl.enable(gl.BLEND);
   }
 
+  // Touch controls (src/touch.js): after present(), the sprite batch draws straight into the
+  // canvas at the match view's integer scale, over the presented frame and out into the
+  // letterbox bars: target x runs 0..VIEW_W + 2 * side, with the view itself at x side..side +
+  // VIEW_W (y 0..VIEW_H as the view). Palette tints only, whole pixels: palette-exact. Then
+  // flush(atlas). Only over a match / title frame (not a menu frame).
+  beginOverlay(side) {
+    const gl = this.gl, s = this.scale;
+    this.targetW = VIEW_W + 2 * side; this.targetH = VIEW_H;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(this.vx - side * s, this.canvas.height - this.vy - VIEW_H * s, this.targetW * s, VIEW_H * s);
+    this.n = 0;
+  }
+
+  // Debug/test only: read the canvas as it is now (call in the same task as the render, before
+  // the browser shows it), rows bottom-up. out: a Uint8Array of width * height * 4 bytes.
+  readCanvas(out) {
+    const gl = this.gl, w = this.canvas.width, h = this.canvas.height;
+    const data = out || new Uint8Array(w * h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    return { w, h, data };
+  }
+
   // Debug/test only: read back the quantized 320x180 match frame (the lit buffer).
   readLit(out) {
     const gl = this.gl;

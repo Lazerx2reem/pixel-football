@@ -1,8 +1,10 @@
-// EXTRAS: a small menu off the title (RECORDS, ACHIEVEMENTS, SETTINGS), each a screen.
+// EXTRAS: a small menu off the title (TRAINING, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS), each a
+// screen (TRAINING and ONLINE are their own: src/training/ui.js and src/online/ui.js, opened by
+// main.js when update() says 'training' / 'online').
 //
 //   createExtrasUi({ input, sfx, storage, onSettings }) -> {
 //     open()            the EXTRAS menu (loads settings and records; writes nothing)
-//     update()          once per frame on SCREEN.EXTRAS -> null | 'title'
+//     update()          once per frame on SCREEN.EXTRAS -> null | 'title' | 'training' | 'online'
 //     draw(r, clock)    once per frame on SCREEN.EXTRAS, after scene.draw(match, 1)
 //     screen            'menu' | 'records' | 'achievements' | 'settings'
 //     ui                the UI context (cursors, messages) for drawing and tests
@@ -27,9 +29,11 @@ const MSG_TIME = 2.5;
 export const ACH_VISIBLE = 8;          // achievements on screen at once
 
 export const EXTRAS_ROWS = [
+  { id: 'training', label: 'TRAINING', help: 'THE TUTORIAL AND FOUR DRILLS TO BEAT YOUR BEST' },
+  { id: 'online', label: 'ONLINE', help: 'PLAY A FRIEND ON THE SAME WI-FI' },
   { id: 'records', label: 'RECORDS', help: 'RESULTS, BEST WINS AND TOP SCORERS' },
   { id: 'achievements', label: 'ACHIEVEMENTS', help: 'WHAT YOU HAVE UNLOCKED, AND WHAT IS LEFT' },
-  { id: 'settings', label: 'SETTINGS', help: 'COMMENTARY, STATS PAGE, AUTO-SWITCH' },
+  { id: 'settings', label: 'SETTINGS', help: 'COMMENTARY, STATS, AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER' },
 ];
 
 function now() { return typeof performance !== 'undefined' ? performance.now() / 1000 : 0; }
@@ -67,6 +71,7 @@ export function createExtrasUi(opts) {
     if (!k.ok) return null;
     blip(true);
     const id = EXTRAS_ROWS[u.sel].id;
+    if (id === 'training' || id === 'online') return id;
     if (id === 'records' || id === 'achievements') u.records = loadRecords(storage);
     if (id === 'achievements') { u.achSel = 0; u.achTop = 0; }
     if (id === 'settings') u.setSel = 0;
