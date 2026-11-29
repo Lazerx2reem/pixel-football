@@ -85,7 +85,7 @@ function makeRun(page, tag) {
   };
   R.ex = () => page.evaluate(() => {
     const u = __pf.extras.ui;
-    return { app: __pf.app.screen, screen: u.screen, sel: u.sel, setSel: u.setSel, achSel: u.achSel, achTop: u.achTop,
+    return { app: __pf.app.screen, screen: u.screen, sel: u.sel, setSel: u.setSel, setTop: u.setTop, achSel: u.achSel, achTop: u.achTop,
       msg: u.msg && u.now < u.msgUntil ? u.msg : '', settings: JSON.parse(JSON.stringify(__pf.settings)) };
   });
   R.records = () => page.evaluate(() => __pf.records());
@@ -98,10 +98,11 @@ function makeRun(page, tag) {
     await R.press('Enter');
     return at === row;
   };
-  // EXTRAS menu row -> Enter (0 TRAINING, 1 ONLINE, 2 RECORDS, 3 ACHIEVEMENTS, 4 SETTINGS).
+  // EXTRAS menu row -> Enter (0 TRAINING, 1 CHALLENGES, 2 ONLINE, 3 RECORDS, 4 ACHIEVEMENTS,
+  // 5 SETTINGS, 6 SAVES).
   R.extras = async (row) => {
     const u = await R.ex();
-    await R.press('ArrowDown', (row - u.sel + 5) % 5);
+    await R.press('ArrowDown', (row - u.sel + 7) % 7);
     await R.press('Enter');
     return (await R.ex()).screen;
   };
@@ -226,26 +227,60 @@ async function runSuite(browser, run, cs) {
     const at = await R.title(6);
     const a = await R.ex();
     await R.pal('extras-menu');
-    // TRAINING (row 0 of five): its own menu screen (app screen 6); ESC back to EXTRAS, on TRAINING
+    // TRAINING (row 0 of seven): its own menu screen (app screen 6); ESC back to EXTRAS, on TRAINING
     const rowsN = await page.evaluate(() => __pf.extras.ui.rows.map((r) => r.label).join(','));
     await R.extras(0);
     const trIn = await page.evaluate(() => ({ app: __pf.app.screen, sel: __pf.training.ui.sel }));
     await R.pal('training-menu');
     await R.press('Escape');
     const trOut = await R.ex();
-    R.check('EXTRAS rows TRAINING, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
-      rowsN === 'TRAINING,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === 0,
+    R.check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
+      rowsN === 'TRAINING,CHALLENGES,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === 0,
       `${rowsN}; in ${JSON.stringify(trIn)}; out ${trOut.app}/${trOut.screen}/${trOut.sel}`);
-    const s1 = await R.extras(2);
+    // CHALLENGES and SAVES: placeholders, dimmer (SLATE text, the others PALE); ENTER says COMING
+    // SOON and stays on the menu; the seven rows and the help line do not overlap
+    const soon = [];
+    for (const row of [1, 6]) {
+      await R.press('ArrowDown', (row - (await R.ex()).sel + 7) % 7);
+      await R.press('Enter');
+      const e = await R.ex();
+      if (row === 6) await R.pal('extras-saves-soon');
+      soon.push({ sel: e.sel, screen: e.screen, app: e.app, msg: e.msg });
+    }
+    await R.press('ArrowDown', (5 - (await R.ex()).sel + 7) % 7);       // the cursor off them: their tint
+    const tints = await page.evaluate(async () => {
+      const { PAL_U8, C } = await import('./src/palette.js');
+      const L = __pf.layout(), f = __pf.renderer.readFrame();
+      const rgb = (i) => (PAL_U8[i * 3] << 16) | (PAL_U8[i * 3 + 1] << 8) | PAL_U8[i * 3 + 2];
+      // the colours inside a text box (the frame's rows may be stored bottom-up: both tried, the
+      // one where RECORDS shows its PALE text wins)
+      const count = (name, flip) => {
+        const it = L.items.find((x) => x.k === 't' && x.s === name);
+        const n = { slate: 0, pale: 0 };
+        if (!it) return n;
+        for (let y = it.y; y < it.y + 7; y++) for (let x = it.x; x < it.x + it.w; x++) {
+          const o = ((flip ? f.h - 1 - y : y) * f.w + x) * 4, c = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
+          if (c === rgb(C.SLATE)) n.slate++; else if (c === rgb(C.PALE)) n.pale++;
+        }
+        return n;
+      };
+      const flip = count('RECORDS', true).pale > count('RECORDS', false).pale;
+      return { saves: count('SAVES', flip), chal: count('CHALLENGES', flip), rec: count('RECORDS', flip) };
+    });
+    R.check('EXTRAS: CHALLENGES and SAVES are placeholders: ENTER says COMING SOON and stays on the menu; their text is dimmer (SLATE) than the others (PALE)',
+      soon.every((x) => x.app === 4 && x.screen === 'menu' && x.msg === 'COMING SOON') && soon[0].sel === 1 && soon[1].sel === 6 &&
+      tints.saves && tints.saves.slate > 5 && tints.saves.pale === 0 && tints.chal.slate > 5 && tints.chal.pale === 0 && tints.rec.pale > 5,
+      `${JSON.stringify(soon)} ${JSON.stringify([tints.saves, tints.chal, tints.rec])}`);
+    const s1 = await R.extras(3);
     await R.pal('records-empty');
     await R.press('Escape');
-    const s2 = await R.extras(3);
+    const s2 = await R.extras(4);
     await R.pal('achievements-top');
     await R.press('ArrowDown', 12);
     const sc = await R.ex();
     await R.pal('achievements-scrolled');
     await R.press('Escape');
-    const s3 = await R.extras(4);
+    const s3 = await R.extras(5);
     await R.pal('settings');
     const ls = await page.evaluate(() => localStorage.length);
     R.check('title EXTRAS -> menu -> RECORDS / ACHIEVEMENTS (scrolls) / SETTINGS; ESC back to the menu; opening writes nothing',
@@ -328,10 +363,104 @@ async function runSuite(browser, run, cs) {
       rp0.setSel === 4 && rp0.settings.replays === true && rp1.settings.replays === false && rawR1.replays === false &&
       rp2.settings.replays === true && rawR2.replays === true && /REPLAYS/.test(rpText) && /SHOW A REPLAY AFTER EVERY GOAL/.test(rpText),
       `row ${rp0.setSel}, ${JSON.stringify(rawR1)} -> ${JSON.stringify(rawR2)}`);
-    R.check('SETTINGS: WEATHER (6th row) defaults RANDOM, RIGHT x3 -> SNOW saved at once (help line shown); six rows fit; DOWN wraps to COMMENTARY',
+    R.check('SETTINGS: WEATHER (6th row) defaults RANDOM, RIGHT x3 -> SNOW saved at once (help line shown); DOWN goes on to MUSIC',
       rp0.setSel === 4 && wx0.setSel === 5 && wx0.settings.weather === 'random' && wx1.settings.weather === 'snow' && rawW1.weather === 'snow' &&
-      /WEATHER/.test(wxText) && /SNOW/.test(wxText) && /THE WEATHER A FRIENDLY STARTS ON/.test(wxText) && wrap.setSel === 0,
+      /WEATHER/.test(wxText) && /SNOW/.test(wxText) && /THE WEATHER A FRIENDLY STARTS ON/.test(wxText) && wrap.setSel === 6,
       `row ${wx0.setSel}, ${wx0.settings.weather} -> ${wx1.settings.weather}, saved ${rawW1.weather}`);
+
+    // ---- SETTINGS scrolls (phase 6.1): eleven rows in a window of seven --------------------------
+    // Every row reachable with DOWN (wrapping to COMMENTARY) and UP (wrapping to CONTROLS), and on
+    // screen whenever it is selected; the rows shown are the window's; the arrows show when there
+    // is more above / below.
+    const ROWS = await page.evaluate(async () => (await import('./src/settings.js')).SETTINGS_SCREEN.map((r) => r.label));
+    const view = () => page.evaluate(() => {
+      const L = __pf.layout(), u = __pf.extras.ui;
+      return { sel: u.setSel, top: u.setTop, vis: u.setVisible, texts: L.items.filter((x) => x.k === 't').map((x) => x.s),
+        arrows: L.items.filter((x) => x.k === 'g' && x.s === 'arrow').map((x) => x.y) };
+    });
+    const walkBad = [];
+    const seen = new Set();
+    const look = (v, how) => {
+      seen.add(v.sel);
+      const shown = ROWS.filter((l) => v.texts.includes(l));
+      const want = ROWS.slice(v.top, v.top + v.vis);
+      const up = v.arrows.some((y) => y < 30), down = v.arrows.some((y) => y > 140);
+      if (!(v.sel >= v.top && v.sel < v.top + v.vis) || !v.texts.includes(ROWS[v.sel]) || shown.join() !== want.join() ||
+        up !== (v.top > 0) || down !== (v.top + v.vis < ROWS.length)) walkBad.push(`${how} sel ${v.sel} top ${v.top} shown ${shown.join('/')} arrows ${v.arrows}`);
+    };
+    look(await view(), 'start');
+    for (let i = 0; i < ROWS.length; i++) { await R.press('ArrowDown'); look(await view(), 'down'); }
+    const afterDown = await view();
+    for (let i = 0; i < ROWS.length; i++) {
+      await R.press('ArrowUp'); const v = await view(); look(v, 'up');
+      if (v.sel === 0) await R.pal('settings-scrolled-top');
+      if (v.sel === ROWS.length - 1) await R.pal('settings-scrolled-bottom');
+    }
+    R.check(`SETTINGS: ${ROWS.length} rows (COMMENTARY .. WEATHER, MUSIC, EFFECTS, CROWD, VIBRATION, CONTROLS) in a scrolling window of 7: every row reachable both ways (wrapping), on screen when selected, the arrows when there is more`,
+      ROWS.join() === 'COMMENTARY,STATS PAGE,AUTO-SWITCH,SHOOT-OUTS,REPLAYS,WEATHER,MUSIC,EFFECTS,CROWD,VIBRATION,CONTROLS' &&
+      walkBad.length === 0 && seen.size === ROWS.length && afterDown.sel === 6, walkBad.slice(0, 3).join(' | ') || `seen ${seen.size}`);
+
+    // ---- MUSIC / EFFECTS / CROWD: stored and applied to the sound at once ------------------------
+    const goRow = async (row) => { await R.press('ArrowDown', (row - (await R.ex()).setSel + ROWS.length) % ROWS.length); };
+    const audio = async () => { await sleep(350); return page.evaluate(() => __pf.audio()); };
+    const vg = await page.evaluate(async () => {
+      const A = await import('./src/audio.js'), { AUDIO } = await import('./src/config.js');
+      const g = []; for (let v = 0; v <= 10; v++) g.push(A.volumeGain(v));
+      return { g, sfx: AUDIO.sfx, crowd: AUDIO.crowd, master: AUDIO.master };
+    });
+    const near = (a, b) => a !== null && Math.abs(a - b) < 1e-3;
+    const a0 = await audio();
+    R.check('sound at the default levels (MUSIC 6, EFFECTS 8, CROWD 8) is the old mix: effects bus at AUDIO.sfx, crowd bus 1 (the crowd at AUDIO.crowd), music bus at 0 dB - 6 dB; 0 is silent, 3 dB a step',
+      a0.ctx && same(a0.vol, { music: 6, effects: 8, crowd: 8 }) && near(a0.sfx, vg.sfx) && near(a0.crowd, 1) && near(a0.music, 0.5 * vg.g[6]) && near(a0.master, vg.master) &&
+      vg.g[0] === 0 && near(vg.g[8], 1) && near(vg.g[10], 1.9953) && near(vg.g[6], 0.5012) && vg.g.every((x, i) => i === 0 || x > vg.g[i - 1]),
+      JSON.stringify(a0));
+    await goRow(7); await R.press('ArrowLeft', 3);                           // EFFECTS 8 -> 5
+    const e1 = await R.ex(), ae = await audio();
+    await R.pal('settings-effects-5');
+    await goRow(8); await R.press('ArrowRight', 3);                          // CROWD 8 -> 10, stays at 10
+    const c1 = await R.ex(), ac1 = await audio();
+    await R.press('ArrowLeft', 11);                                          // CROWD -> OFF (0), stays
+    const c2 = await R.ex(), ac2 = await audio();
+    await R.pal('settings-crowd-off');
+    await goRow(6); await R.press('Enter', 5);                               // MUSIC 6 -> 7, 8, 9, 10, OFF (ENTER wraps)
+    const m1 = await R.ex(), am1 = await audio();
+    const rawV = JSON.parse(await R.raw(SETTINGS_KEY));
+    R.check('MUSIC / EFFECTS / CROWD: LEFT/RIGHT change the level (stopping at OFF and 10), ENTER steps up and wraps; saved at once and the bus gains follow at once',
+      e1.settings.effects === 5 && near(ae.sfx, vg.sfx * vg.g[5]) && c1.settings.crowd === 10 && near(ac1.crowd, vg.g[10]) &&
+      c2.settings.crowd === 0 && near(ac2.crowd, 0) && m1.settings.music === 0 && near(am1.music, 0) &&
+      rawV.effects === 5 && rawV.crowd === 0 && rawV.music === 0 && near(am1.sfx, vg.sfx * vg.g[5]),
+      `effects ${e1.settings.effects} (${ae.sfx}), crowd ${c1.settings.crowd} (${ac1.crowd}) -> ${c2.settings.crowd} (${ac2.crowd}), music ${m1.settings.music} (${am1.music}); saved ${JSON.stringify(rawV)}`);
+    // M mutes everything through the master gain; the levels stay
+    await R.press('KeyM');
+    const mu = await audio();
+    await R.press('KeyM');
+    const un = await audio();
+    R.check('M still mutes everything (the master gain to 0, the buses unchanged) and back',
+      mu.muted && near(mu.master, 0) && near(mu.sfx, vg.sfx * vg.g[5]) && !un.muted && near(un.master, vg.master), `${mu.master} / ${un.master}`);
+    // ---- VIBRATION: stored, handed to the input ---------------------------------------------------
+    await goRow(9);
+    const vb0 = await R.ex(), vin0 = await page.evaluate(() => __pf.input.vibration);
+    await R.press('ArrowRight');
+    const vb1 = await R.ex(), vin1 = await page.evaluate(() => __pf.input.vibration), rawB = JSON.parse(await R.raw(SETTINGS_KEY));
+    await R.pal('settings-vibration-off');
+    await R.press('Enter');
+    const vb2 = await R.ex(), vin2 = await page.evaluate(() => __pf.input.vibration), rawB2 = JSON.parse(await R.raw(SETTINGS_KEY));
+    R.check('VIBRATION (10th row) defaults ON; RIGHT -> OFF and ENTER -> ON, saved at once and handed to the input (rumble on / off)',
+      vb0.setSel === 9 && vb0.settings.vibration === true && vin0 === true && vb1.settings.vibration === false && vin1 === false && rawB.vibration === false &&
+      vb2.settings.vibration === true && vin2 === true && rawB2.vibration === true, `${vb0.setSel} ${vin0} ${vin1} ${vin2}`);
+    // the levels back to the defaults; ENTER on CONTROLS opens the CONTROLS screen, ESC back
+    await goRow(6); await R.press('ArrowRight', 6);
+    await goRow(7); await R.press('ArrowRight', 3);
+    await goRow(8); await R.press('ArrowRight', 8);
+    const back6 = await R.ex(), aBack = await audio();
+    await goRow(10); await R.press('Enter');
+    const ctl = await R.ex();
+    await R.pal('controls');
+    await R.press('Escape');
+    const ctlOut = await R.ex();
+    R.check('levels back to 6 / 8 / 8 (the old mix again); CONTROLS (the last row) opens the CONTROLS screen, ESC goes back to SETTINGS on it',
+      back6.settings.music === 6 && back6.settings.effects === 8 && back6.settings.crowd === 8 && near(aBack.sfx, vg.sfx) && near(aBack.crowd, 1) &&
+      ctl.screen === 'controls' && ctlOut.screen === 'settings' && ctlOut.setSel === 10, `${ctl.screen} ${ctlOut.screen} ${ctlOut.setSel}`);
     await R.press('Escape');
     await R.press('Escape');
     R.check('ESC from the EXTRAS menu -> title', await page.evaluate(() => __pf.app.screen === 0));
@@ -349,8 +478,8 @@ async function runSuite(browser, run, cs) {
     await page.evaluate(() => __pf.title());
     await R.frames(2);
     await R.title(6);
-    await R.extras(4);
-    await R.press('ArrowUp'); await R.press('ArrowLeft', 3);     // WEATHER back to RANDOM (UP wraps to it)
+    await R.extras(5);
+    await R.press('ArrowUp', 6); await R.press('ArrowLeft', 3);  // WEATHER back to RANDOM (UP wraps to CONTROLS, then up to it)
     const wxBack = await R.ex();
     await R.press('ArrowUp', 3); await R.press('ArrowRight');   // AUTO-SWITCH back ON (UP: REPLAYS, SHOOT-OUTS, AUTO-SWITCH)
     const asOn = await R.ex();
@@ -485,7 +614,7 @@ async function runSuite(browser, run, cs) {
     await page.evaluate(() => __pf.title());
     await R.frames(2);
     await R.title(6);
-    await R.extras(4);
+    await R.extras(5);
     await R.press('ArrowRight');                  // COMMENTARY OFF
     await R.press('ArrowDown'); await R.press('ArrowRight');   // STATS PAGE OFF
     const set = await R.ex();
@@ -504,7 +633,7 @@ async function runSuite(browser, run, cs) {
     await R.press('Escape');
     await R.frames(2);
     await R.title(6);
-    await R.extras(4);
+    await R.extras(5);
     await R.press('ArrowLeft');
     await R.press('ArrowDown'); await R.press('ArrowLeft');
     const back = await R.ex();
@@ -579,7 +708,7 @@ async function runSuite(browser, run, cs) {
     R.check('records and settings persist across a reload', same(before, after) && same(set0, set1) && after.modes['1p'].p >= 2,
       `1P ${after.modes['1p'].p}, 2P ${after.modes['2p'].p}, career ${after.modes.career.p}, ${after.ach.length} achievements, ${after.scorers.length} scorers`);
     await R.title(6);
-    await R.extras(2);
+    await R.extras(3);
     const recText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
     const so = after.shootouts || {};
     R.check('RECORDS: the BESTS box has a SHOOT-OUTS row (WON w OF p)', /SHOOT-OUTS/.test(recText) && recText.includes(`WON ${so.w} OF ${so.p}`),
@@ -589,7 +718,7 @@ async function runSuite(browser, run, cs) {
       /1 PLAYER\|.*CO-OP\|.*CAREER\|.*2 PLAYERS/.test(recText) && cp.p >= 1 && cp.w >= 1, `co-op ${JSON.stringify(cp)}`);
     await R.pal('records-filled');
     await R.press('Escape');
-    await R.extras(3);
+    await R.extras(4);
     await R.press('ArrowDown', 15);
     await R.pal('achievements-some');
     await R.press('Escape'); await R.press('Escape');
@@ -603,10 +732,10 @@ async function runSuite(browser, run, cs) {
     const rec = await R.records();
     const set = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
     await R.title(6);
-    await R.extras(2);
+    await R.extras(3);
     await R.pal('records-corrupt-defaults');
     await R.press('Escape');
-    await R.extras(4);
+    await R.extras(5);
     const ex = await R.ex();
     await R.pal('settings-corrupt-defaults');
     const raws = [await R.raw(RECORDS_KEY), await R.raw(SETTINGS_KEY)];

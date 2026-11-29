@@ -1,8 +1,14 @@
 // Keyboard + gamepad -> per-player input slots (consumed once per sim tick) and
 // UI navigation edges (consumed once per frame). Allocation-free once set up;
 // the gamepad API is only polled while a pad is actually connected.
+//
+// The players' keys come from the bindings (src/keys.js, EXTRAS -> SETTINGS -> CONTROLS):
+// setBindings(b) builds a table of key indices once, and tick() reads it. The menu and global
+// keys (_uiKey), text mode and the pads stay fixed. Capture mode (the CONTROLS screen) hands
+// the next key's raw code to takeCaptured() instead of the game.
 
 import { makeInputSlot } from './sim/match.js';
+import { KEY_LIST, NA, liveCodes, setBindings as setKeyBindings, currentKeys } from './keys.js';
 
 // Key indices
 const K = {
@@ -20,7 +26,16 @@ const CODE = new Map([
   ['KeyT', K.T], ['KeyF', K.F], ['KeyQ', K.Q], ['Backquote', K.BACKQUOTE], ['ShiftRight', K.SHIFT_R],
   ['KeyN', K.N], ['Backspace', K.BACKSPACE], ['KeyL', K.L], ['Semicolon', K.SEMICOLON],
 ]);
-const NKEYS = 30;
+// Every other key that can be bound (src/keys.js KEY_LIST) gets an index after the fixed ones.
+let nKeys = 30;
+for (const [code] of KEY_LIST) if (!CODE.has(code)) CODE.set(code, nKeys++);
+const NKEYS = nKeys;
+const KPA = 2;                              // key indices per action in the table: its key, an extra
+const TBL_P = NA * KPA, TBL_MODE = 2 * TBL_P;
+// Gamepad rumble (vibrationActuator 'dual-rumble'): [duration ms, weak, strong]
+export const RUMBLE = { KICK: 0, TACKLE: 1, GOAL: 2 };
+const RUMBLE_FX = [[70, 0.35, 0], [140, 0.55, 0.45], [450, 0.85, 0.9]];
+function noop() {}
 
 // Text mode (career name entry): characters typed as themselves, and the letter of a
 // KeyA..KeyZ code when the layout's e.key is not one of them.
@@ -64,8 +79,31 @@ export class Input {
     // With Ctrl/Cmd/Alt held only Enter/Escape act; composition and dead keys are dropped.
     this.textMode = false;
     this.chars = '';
+    // Capture mode (the CONTROLS screen): the next key press (no repeats, no Ctrl/Cmd/Alt) is
+    // kept as its raw code for takeCaptured() and goes nowhere else (no down, latch or UI edge).
+    this.capture = false;
+    this.captured = '';
+    // The key table (setBindings): [mode: 1 player, 2 players][player][action][KPA] key indices,
+    // -1 none. Built once per change of bindings, read by tick().
+    this.bind = new Int16Array(2 * TBL_MODE).fill(-1);
+    this.setBindings(currentKeys());
+    // Rumble: VIBRATION setting, the pad state driving each player slot (tick(), -1 none), and
+    // one options object for every effect.
+    this.vibration = true;
+    this.padSlot = new Int8Array(2).fill(-1);
+    this.rumbleFx = { startDelay: 0, duration: 100, weakMagnitude: 0.5, strongMagnitude: 0.5 };
+    this.rumbles = 0;                       // effects played (tests)
 
     target.addEventListener('keydown', (e) => {
+      if (this.capture) {
+        if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+        const c = typeof e.code === 'string' ? e.code : '';
+        // function keys (F5, F12 ...) keep working in the browser
+        if (!/^F\d/.test(c)) e.preventDefault();
+        this.captured = c;
+        this._first();
+        return;
+      }
       if (this.textMode) {
         const c = e.code, key = e.key;
         // IME composition and dead keys (accents) never reach the name or the game.
@@ -110,8 +148,35 @@ export class Input {
   // A pad-shaped state (src/touch.js makes its own with this).
   makePadState() { return this._pad(); }
 
+  // The players' keys (src/keys.js bindings): the table tick() reads, built here once per change
+  // (and the bindings the hints name).
+  setBindings(b) {
+    setKeyBindings(b);
+    const t = this.bind;
+    t.fill(-1);
+    for (let mode = 0; mode < 2; mode++) {
+      for (let p = 0; p < 2; p++) {
+        for (let a = 0; a < NA; a++) {
+          const codes = liveCodes(b, p, a, mode === 1);
+          const o = mode * TBL_MODE + p * TBL_P + a * KPA;
+          for (let k = 0; k < codes.length && k < KPA; k++) {
+            const i = CODE.get(codes[k]);
+            t[o + k] = i === undefined ? -1 : i;
+          }
+        }
+      }
+    }
+  }
+
+  // The key pressed in capture mode since the last call ('' none), consumed.
+  takeCaptured() {
+    const c = this.captured;
+    if (c) this.captured = '';
+    return c;
+  }
+
   _pad() {
-    return { on: false, mx: 0, my: 0, pass: false, shoot: false, sprint: false, skill: false,
+    return { on: false, gp: null, mx: 0, my: 0, pass: false, shoot: false, sprint: false, skill: false,
       passLatch: false, shootLatch: false, sprintLatch: false, skillLatch: false, prev: new Uint8Array(17), navX: 0, navY: 0,
       held: new Uint8Array(NPADB) };
   }
@@ -153,6 +218,7 @@ export class Input {
       if (!g || !g.connected || g.buttons.length < 10) continue;
       const s = ps[n++];
       s.on = true;
+      s.gp = g;
       let x = g.axes[0] || 0, y = g.axes[1] || 0;
       const l = Math.sqrt(x * x + y * y);
       if (l < DEAD) { x = 0; y = 0; } else if (l > 1) { x /= l; y /= l; }
@@ -193,16 +259,14 @@ export class Input {
 
   // Once per sim tick: fold keyboard + pad into the two player slots.
   tick() {
-    const d = this.down, l = this.latch, two = this.twoPlayer;
+    const d = this.down, l = this.latch, two = this.twoPlayer, t = this.bind;
     const s0 = this.slots[0], s1 = this.slots[1];
     const p0 = this.padState[0], p1 = this.padState[1];
+    const base = two ? TBL_MODE : 0;
 
-    // Player 1: WASD + Space/C pass, J/V shoot, K/B sprint, L skill (arrows too in 1P).
-    let x = (d[K.D] ? 1 : 0) - (d[K.A] ? 1 : 0), y = (d[K.S] ? 1 : 0) - (d[K.W] ? 1 : 0);
-    if (!two) { x += (d[K.RIGHT] ? 1 : 0) - (d[K.LEFT] ? 1 : 0); y += (d[K.DOWN] ? 1 : 0) - (d[K.UP] ? 1 : 0); }
-    this._slot(s0, x, y,
-      d[K.SPACE] || d[K.C], d[K.J] || d[K.V], d[K.K] || d[K.B], d[K.L],
-      l[K.SPACE] || l[K.C], l[K.J] || l[K.V], l[K.K] || l[K.B], l[K.L]);
+    // Player 1: the bound keys (by default WASD + Space/C pass, J/V shoot, K/B sprint, L skill,
+    // the arrows too in 1P).
+    this._keys(s0, t, base, d, l);
     // Pads: with two players and a single pad, the pad belongs to player 2.
     const padFor0 = two ? (p1.on ? p0 : null) : (p0.on ? p0 : null);
     const padFor1 = two ? (p1.on ? p1 : (p0.on ? p0 : null)) : null;
@@ -210,14 +274,52 @@ export class Input {
     // Touch: player 1's device only (in 2P and co-op player 2 keeps a keyboard or a pad).
     const tp = this.touchPad;
     if (tp !== null && tp.on) this._mergePad(s0, tp);
+    const ps = this.padSlot;
+    ps[0] = padFor0 === p0 ? 0 : padFor0 === p1 ? 1 : -1;
+    ps[1] = padFor1 === p0 ? 0 : padFor1 === p1 ? 1 : -1;
 
     if (two) {
-      x = (d[K.RIGHT] ? 1 : 0) - (d[K.LEFT] ? 1 : 0); y = (d[K.DOWN] ? 1 : 0) - (d[K.UP] ? 1 : 0);
-      this._slot(s1, x, y, d[K.COMMA], d[K.PERIOD], d[K.SLASH] || d[K.SHIFT_R], d[K.SEMICOLON],
-        l[K.COMMA], l[K.PERIOD], l[K.SLASH] || l[K.SHIFT_R], l[K.SEMICOLON]);
+      // Player 2: the bound keys (by default the arrows, , pass, . shoot, / or right Shift
+      // sprint, ; skill).
+      this._keys(s1, t, base + TBL_P, d, l);
       if (padFor1) this._mergePad(s1, padFor1);
     }
     l.fill(0);
+  }
+
+  // A player's slot from the key table at offset o (one player's NA x KPA key indices).
+  _keys(s, t, o, d, l) {
+    const x = this._held(t, o + 3 * KPA, d) - this._held(t, o + 2 * KPA, d);
+    const y = this._held(t, o + 1 * KPA, d) - this._held(t, o, d);
+    this._slot(s, x, y,
+      this._held(t, o + 4 * KPA, d), this._held(t, o + 5 * KPA, d), this._held(t, o + 6 * KPA, d), this._held(t, o + 7 * KPA, d),
+      this._held(t, o + 4 * KPA, l), this._held(t, o + 5 * KPA, l), this._held(t, o + 6 * KPA, l), this._held(t, o + 7 * KPA, l));
+  }
+
+  // 1 if any key of the action at table offset i is set in `arr` (down or latch), else 0.
+  _held(t, i, arr) {
+    const a = t[i], b = t[i + 1];
+    return (a >= 0 ? arr[a] : 0) | (b >= 0 ? arr[b] : 0);
+  }
+
+  // Gamepad rumble for the pad driving player slot `slot` (0 / 1): RUMBLE.KICK, TACKLE or GOAL.
+  // Nothing when VIBRATION is off, no pad drives the slot or the browser has no rumble; never
+  // throws. One options object, reused (the effect's promise is a per-event cost, not per frame).
+  rumble(slot, kind) {
+    if (!this.vibration || slot < 0 || slot > 1) return;
+    const pi = this.padSlot[slot];
+    if (pi < 0) return;
+    const g = this.padState[pi].gp;
+    if (!g) return;
+    try {
+      const act = g.vibrationActuator;
+      if (!act || typeof act.playEffect !== 'function') return;
+      const f = RUMBLE_FX[kind] || RUMBLE_FX[0], o = this.rumbleFx;
+      o.duration = f[0]; o.weakMagnitude = f[1]; o.strongMagnitude = f[2];
+      const p = act.playEffect('dual-rumble', o);
+      if (p && typeof p.catch === 'function') p.catch(noop);
+      this.rumbles++;
+    } catch (e) { /* no rumble */ }
   }
 
   _slot(s, x, y, pass, shoot, sprint, skill, passP, shootP, sprintP, skillP) {

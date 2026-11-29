@@ -13,6 +13,8 @@
 //   DRILL = { TUTORIAL, GALLERY, GATES, SLALOM, PENS }, DRILL_IDS, DRILL_NAMES
 //   STEP (the tutorial's nine steps), STEP_NAMES, stepPrompt(step, pad) / drillPrompt(kind, pad)
 //     -> [line 1, line 2] (prebuilt; the real keys: keyboard, or a pad's buttons)
+//   buildPrompts() the keyboard prompts again from player 1's bindings (src/keys.js keyLabel):
+//     beginSession calls it, so a session always shows the keys in use; never per frame
 //   drillOpts(kind) -> createMatch options (the caller adds seed and ctrl0)
 //   createSession() -> s;  beginSession(s, m, kind);  tickSession(s, m);  skipStep(s, m)
 //   restartStep(s, m) (the tutorial step placed again)
@@ -32,6 +34,7 @@ import { ST, EV, PSTAT, PSTAT_N } from '../sim/defs.js';
 import { resetPlayer, resetBall, takeBall, setOff, drillLive } from '../sim/match.js';
 import { startPens } from '../sim/pens.js';
 import { MARK } from '../scene.js';
+import { keyLabel } from '../keys.js';
 
 export const DRILL = { TUTORIAL: 0, GALLERY: 1, GATES: 2, SLALOM: 3, PENS: 4 };
 export const DRILL_IDS = ['tutorial', 'gallery', 'gates', 'slalom', 'pens'];
@@ -52,31 +55,54 @@ export const STEP = { MOVE: 0, SPRINT: 1, PASS: 2, SHOOT: 3, CURL: 4, TACKLE: 5,
 export const STEP_NAMES = ['MOVE', 'SPRINT', 'PASS', 'SHOOT', 'CHARGE AND CURL', 'TACKLE', 'CHIP', 'THROUGH-BALL', 'ONE-TWO'];
 export const N_STEPS = STEP_NAMES.length;
 
-// The prompts: [keyboard, pad, touch] x [line 1, line 2]. The keys are the game's (src/input.js):
-// keyboard P1 WASD move, SPACE pass / switch, J shoot (hold to charge), K sprint / tackle, L skill;
-// pad stick or d-pad move, A pass, B or X shoot, Y skill, LB / RB / RT sprint; touch (src/touch.js)
-// the stick under the left thumb and the PASS, SHOOT, SPRINT and SKILL buttons.
+// The prompts: [keyboard, pad, touch] x [line 1, line 2]. The keyboard's name player 1's keys
+// (src/keys.js bindings; by default WASD move, SPACE pass / switch, J shoot (hold to charge),
+// K sprint / tackle, L skill) and are built by buildPrompts(); pad stick or d-pad move, A pass,
+// B or X shoot, Y skill, LB / RB / RT sprint; touch (src/touch.js) the stick under the left thumb
+// and the PASS, SHOOT, SPRINT and SKILL buttons.
 const STEP_TEXT = [
-  [['MOVE TO THE MARKED SPOT', 'WASD - MOVE'], ['MOVE TO THE MARKED SPOT', 'STICK OR D-PAD - MOVE'], ['MOVE TO THE MARKED SPOT', 'LEFT THUMB ON THE STICK - MOVE']],
-  [['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD K - SPRINT'], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD RB - SPRINT (OR LB / RT)'], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD SPRINT AND MOVE']],
-  [['PASS TO YOUR TEAM-MATE', 'AIM WITH WASD - TAP SPACE'], ['PASS TO YOUR TEAM-MATE', 'AIM WITH THE STICK - PRESS A'], ['PASS TO YOUR TEAM-MATE', 'AIM WITH THE STICK - TAP PASS']],
-  [['SCORE PAST THE KEEPER', 'TAP J - SHOOT'], ['SCORE PAST THE KEEPER', 'PRESS B - SHOOT (OR X)'], ['SCORE PAST THE KEEPER', 'TAP SHOOT']],
-  [['SCORE WITH A CHARGED SHOT: IT CURLS', 'HOLD J, RELEASE PAST A THIRD OF THE BAR'], ['SCORE WITH A CHARGED SHOT: IT CURLS', 'HOLD B, RELEASE PAST A THIRD OF THE BAR'],
+  [['MOVE TO THE MARKED SPOT', ''], ['MOVE TO THE MARKED SPOT', 'STICK OR D-PAD - MOVE'], ['MOVE TO THE MARKED SPOT', 'LEFT THUMB ON THE STICK - MOVE']],
+  [['SPRINT: HOLD IT WHILE YOU RUN', ''], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD RB - SPRINT (OR LB / RT)'], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD SPRINT AND MOVE']],
+  [['PASS TO YOUR TEAM-MATE', ''], ['PASS TO YOUR TEAM-MATE', 'AIM WITH THE STICK - PRESS A'], ['PASS TO YOUR TEAM-MATE', 'AIM WITH THE STICK - TAP PASS']],
+  [['SCORE PAST THE KEEPER', ''], ['SCORE PAST THE KEEPER', 'PRESS B - SHOOT (OR X)'], ['SCORE PAST THE KEEPER', 'TAP SHOOT']],
+  [['SCORE WITH A CHARGED SHOT: IT CURLS', ''], ['SCORE WITH A CHARGED SHOT: IT CURLS', 'HOLD B, RELEASE PAST A THIRD OF THE BAR'],
     ['SCORE WITH A CHARGED SHOT: IT CURLS', 'HOLD SHOOT, RELEASE PAST A THIRD']],
-  [['TACKLE HIM: WIN THE BALL', 'K NEAR HIM - SLIDE TACKLE'], ['TACKLE HIM: WIN THE BALL', 'RB NEAR HIM - SLIDE TACKLE'], ['TACKLE HIM: WIN THE BALL', 'SPRINT NEAR HIM - SLIDE TACKLE']],
-  [['CHIP IT OVER THE KEEPER', 'HOLD L AND J, RELEASE J'], ['CHIP IT OVER THE KEEPER', 'HOLD Y AND B, RELEASE B'], ['CHIP IT OVER THE KEEPER', 'HOLD SKILL AND SHOOT, RELEASE SHOOT']],
-  [['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD L - TAP SPACE'], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD Y - PRESS A'], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD SKILL - TAP PASS']],
-  [['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP L - KEEP RUNNING'], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP Y - KEEP RUNNING'], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP SKILL - KEEP RUNNING']],
+  [['TACKLE HIM: WIN THE BALL', ''], ['TACKLE HIM: WIN THE BALL', 'RB NEAR HIM - SLIDE TACKLE'], ['TACKLE HIM: WIN THE BALL', 'SPRINT NEAR HIM - SLIDE TACKLE']],
+  [['CHIP IT OVER THE KEEPER', ''], ['CHIP IT OVER THE KEEPER', 'HOLD Y AND B, RELEASE B'], ['CHIP IT OVER THE KEEPER', 'HOLD SKILL AND SHOOT, RELEASE SHOOT']],
+  [['THROUGH-BALL INTO YOUR MATE\'S RUN', ''], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD Y - PRESS A'], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD SKILL - TAP PASS']],
+  [['ONE-TWO: PASS, RUN, GET IT BACK', ''], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP Y - KEEP RUNNING'], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP SKILL - KEEP RUNNING']],
 ];
 const DRILL_TEXT = [
   [['', ''], ['', ''], ['', '']],
-  [['SCORE AS MANY AS YOU CAN', 'J - SHOOT (HOLD TO CHARGE)'], ['SCORE AS MANY AS YOU CAN', 'B - SHOOT (HOLD TO CHARGE)'], ['SCORE AS MANY AS YOU CAN', 'SHOOT (HOLD TO CHARGE)']],
-  [['PASS THROUGH THE GATE TO YOUR MATE', 'MOVE TO LINE IT UP - SPACE PASS'], ['PASS THROUGH THE GATE TO YOUR MATE', 'MOVE TO LINE IT UP - A PASS'],
+  [['SCORE AS MANY AS YOU CAN', ''], ['SCORE AS MANY AS YOU CAN', 'B - SHOOT (HOLD TO CHARGE)'], ['SCORE AS MANY AS YOU CAN', 'SHOOT (HOLD TO CHARGE)']],
+  [['PASS THROUGH THE GATE TO YOUR MATE', ''], ['PASS THROUGH THE GATE TO YOUR MATE', 'MOVE TO LINE IT UP - A PASS'],
     ['PASS THROUGH THE GATE TO YOUR MATE', 'MOVE TO LINE IT UP - TAP PASS']],
   [['WEAVE THROUGH THE CONES AND BACK', 'PASS EACH CONE ON ITS DOTS - MISS +2 S'], ['WEAVE THROUGH THE CONES AND BACK', 'PASS EACH CONE ON ITS DOTS - MISS +2 S'],
     ['WEAVE THROUGH THE CONES AND BACK', 'PASS EACH CONE ON ITS DOTS - MISS +2 S']],
   [['10 KICKS EACH: SCORE, THEN SAVE', ''], ['10 KICKS EACH: SCORE, THEN SAVE', ''], ['10 KICKS EACH: SCORE, THEN SAVE', '']],
 ];
+// The keyboard prompts' second lines from player 1's keys now (src/keys.js keyLabel). Strings
+// built here, once per session (beginSession); the HUD only reads them.
+export function buildPrompts() {
+  const mv = keyLabel(0, 'move'), pass = keyLabel(0, 'pass'), shoot = keyLabel(0, 'shoot');
+  const sprint = keyLabel(0, 'sprint'), skill = keyLabel(0, 'skill');
+  const step = [
+    mv + ' - MOVE',
+    'HOLD ' + sprint + ' - SPRINT',
+    'AIM WITH ' + mv + ' - TAP ' + pass,
+    'TAP ' + shoot + ' - SHOOT',
+    'HOLD ' + shoot + ', RELEASE PAST A THIRD OF THE BAR',
+    sprint + ' NEAR HIM - SLIDE TACKLE',
+    'HOLD ' + skill + ' AND ' + shoot + ', RELEASE ' + shoot,
+    'HOLD ' + skill + ' - TAP ' + pass,
+    'TAP ' + skill + ' - KEEP RUNNING',
+  ];
+  for (let i = 0; i < step.length; i++) STEP_TEXT[i][0][1] = step[i];
+  DRILL_TEXT[1][0][1] = shoot + ' - SHOOT (HOLD TO CHARGE)';
+  DRILL_TEXT[2][0][1] = 'MOVE TO LINE IT UP - ' + pass + ' PASS';
+}
+buildPrompts();
+
 // pad: false / 0 the keyboard, true / 1 a pad, 2 touch.
 export function stepPrompt(step, pad) { return STEP_TEXT[step][pad === 2 ? 2 : pad ? 1 : 0]; }
 export function drillPrompt(kind, pad) { return DRILL_TEXT[kind][pad === 2 ? 2 : pad ? 1 : 0]; }
@@ -166,6 +192,7 @@ export const SLALOM_START = SL_X, SLALOM_TURN = SL_TURN;
 
 // ---- the drills --------------------------------------------------------------------------------
 export function beginSession(s, m, kind) {
+  buildPrompts();                      // the keys in use now (a session start, never per tick)
   s.kind = kind; s.step = 0; s.phase = PH.PLAY; s.done = false;
   s.t = 0; s.pt = 0; s.left = kind === DRILL.GALLERY || kind === DRILL.GATES ? DRILL_TIME : 0;
   s.wait = 0; s.dist = 0; s.score = 0; s.misses = 0; s.saves = 0; s.kicks = 0;

@@ -168,11 +168,11 @@ function makeRun(page, tag) {
     await R.press('ArrowDown', (row - menu + 7) % 7);
     await R.press('Enter');
   };
-  // Title -> EXTRAS -> ONLINE (EXTRAS row 1)
+  // Title -> EXTRAS -> ONLINE (EXTRAS row 2)
   R.toOnline = async () => {
     await R.title(6);
     const sel = await page.evaluate(() => __pf.extras.ui.sel);
-    await R.press('ArrowDown', (1 - sel + 5) % 5);
+    await R.press('ArrowDown', (2 - sel + 7) % 7);
     await R.press('Enter');
   };
   R.waitFor = (fn, arg, ms = 8000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true).catch(() => false);
@@ -250,7 +250,7 @@ try {
     check('static: / and /index.html (text/html), a module and a nested module (text/javascript), sw.js, the atlas',
       idx.s === 200 && idx.ct.startsWith('text/html') && idx.body.includes('id="game"') && idx2.s === 200 &&
       mod.s === 200 && mod.ct.startsWith('text/javascript') && mod.body.includes('createOnlineUi') && sub.s === 200 &&
-      sw.s === 200 && sw.body.includes("VERSION = 'v14'") && atlas.status === 200 && atlas.headers.get('content-type') === 'image/png',
+      sw.s === 200 && sw.body.includes("VERSION = 'v15'") && atlas.status === 200 && atlas.headers.get('content-type') === 'image/png',
       `${idx.s} ${idx.ct}; ${mod.s} ${mod.ct}; sw ${sw.s}; atlas ${atlas.status}`);
     const hidden = [];
     for (const p of ['/server/server.mjs', '/server/ws.mjs', '/package.json', '/tools/online_test.mjs', '/ROADMAP.md', '/docs/specs/phase5-reach.md', '/node_modules/playwright/package.json', '/.gitignore', '/assets/ASSETS.md']) {
@@ -323,18 +323,18 @@ try {
   await hp.goto(URL); await gp.goto(URL);
   await RH.boot(); await RG.boot();
 
-  // EXTRAS: five rows, ONLINE second
+  // EXTRAS: seven rows, ONLINE third
   {
     await RH.title(6);
     const rows = await hp.evaluate(() => __pf.extras.ui.rows.map((r) => r.label).join(','));
     await RH.pal('extras-menu');
-    await RH.press('ArrowDown');
+    await RH.press('ArrowDown', 2);
     await RH.press('Enter');
     const u = await RH.ui();
     await RH.pal('online-menu');
     const t = await RH.texts();
-    check('EXTRAS rows TRAINING, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS; ONLINE opens its menu (HOST A MATCH, JOIN A MATCH, BACK)',
-      rows === 'TRAINING,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS' && u.app === 7 && u.screen === 'menu' && /HOST A MATCH/.test(t) && /JOIN A MATCH/.test(t) && /BACK/.test(t), rows);
+    check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; ONLINE opens its menu (HOST A MATCH, JOIN A MATCH, BACK)',
+      rows === 'TRAINING,CHALLENGES,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && u.app === 7 && u.screen === 'menu' && /HOST A MATCH/.test(t) && /JOIN A MATCH/.test(t) && /BACK/.test(t), rows);
     // BACK row -> EXTRAS on ONLINE; ESC from the menu -> EXTRAS too
     await RH.press('ArrowUp');
     await RH.press('Enter');
@@ -343,7 +343,7 @@ try {
     await RH.press('Escape');
     const esc = await hp.evaluate(() => __pf.app.screen);
     await RH.press('Enter');
-    check('ONLINE: the BACK row and ESC go back to EXTRAS (on ONLINE)', back.app === 4 && back.sel === 1 && esc === 4, `${back.app}/${back.sel} ${esc}`);
+    check('ONLINE: the BACK row and ESC go back to EXTRAS (on ONLINE)', back.app === 4 && back.sel === 2 && esc === 4, `${back.app}/${back.sel} ${esc}`);
   }
 
   // HOST: a code

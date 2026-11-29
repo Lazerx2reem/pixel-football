@@ -17,6 +17,10 @@ import {
 } from '../career/screens.js';
 import { LEAGUES, TEAM_CLUBS } from './data.js';
 import * as T from './teams.js';
+import { keyLabel, keysLine, arrowsToo } from '../keys.js';
+
+// Both players' keys, one line ('P1 WASD SPACE J K L  -  P2 ARROWS , . / ;'), from the bindings.
+export function bothKeysLine() { return 'P1 ' + keysLine(0) + '  -  P2 ' + keysLine(1); }
 
 const FY = FOOT + 5;
 
@@ -39,7 +43,7 @@ function drawMode(r, u) {
     labelC(r, rw.help, CX, y + 16, on ? C.CHALK : C.STEEL, 1);
   }
   hline(r, 80, 138, SW - 160, C.NAVY);
-  labelC(r, 'P1 WASD SPACE J K L  -  P2 ARROWS , . / ;', CX, 148, C.PALE, 1);
+  labelFit(r, bothKeysLine(), 10, 148, SW - 20, C.PALE, 1);
   labelC(r, 'OR A GAMEPAD EACH', CX, 160, C.STEEL, 1);
   footer(r, u, 'ENTER - CHOOSE   UP/DOWN - MODE', 'ESC - TITLE');
 }
@@ -174,13 +178,14 @@ export function drawVs(r, u, t) {
     label(r, (i === 1 ? WX_HINT : TIME_HINT)[v], 190, y, on ? C.PALE : C.STEEL, 1);
   }
   if (online) {
-    labelC(r, 'YOUR KEYS: WASD OR ARROWS, SPACE J K L - OR A PAD', CX, 180, C.CHALK, 1);
+    const mv = keyLabel(0, 'move'), rest = keyLabel(0, 'pass') + ' ' + keyLabel(0, 'shoot') + ' ' + keyLabel(0, 'sprint') + ' ' + keyLabel(0, 'skill');
+    labelFit(r, 'YOUR KEYS: ' + mv + (arrowsToo() && mv !== 'ARROWS' ? ' OR ARROWS' : '') + ', ' + rest + ' - OR A PAD', 10, 180, SW - 20, C.CHALK, 1);
     labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 191, C.PALE, 1);
   } else if (two) {
-    labelC(r, 'P1 WASD SPACE J K L  -  P2 ARROWS , . / ;', CX, 180, C.CHALK, 1);
+    labelFit(r, bothKeysLine(), 10, 180, SW - 20, C.CHALK, 1);
     labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 191, C.PALE, 1);
   } else {
-    labelC(r, coop ? 'P1 WASD SPACE J K L  -  P2 ARROWS , . / ;' : 'YOU CONTROL THE WHOLE TEAM - SPACE SWITCHES PLAYER', CX, 180, C.CHALK, 1);
+    labelFit(r, coop ? bothKeysLine() : 'YOU CONTROL THE WHOLE TEAM - ' + keyLabel(0, 'pass') + ' SWITCHES PLAYER', 10, 180, SW - 20, C.CHALK, 1);
     const d = LEVEL_LABEL[u.diff], w = (11 + d.length) * 6, dx = Math.round(CX - w / 2);
     label(r, 'DIFFICULTY', dx, 191, C.PALE, 1);
     label(r, d, dx + 66, 191, LEVEL_TINT[u.diff], 1);

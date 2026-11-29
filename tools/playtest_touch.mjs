@@ -559,7 +559,7 @@ async function phone(browser) {
     await R.tapRow('sel');
     const ex = await page.evaluate(() => ({ screen: __pf.app.screen, es: __pf.extras.screen }));
     const n = (await R.hits()).filter((h) => h.kind === 0).length;
-    await R.tapRow(n - 1);      // SETTINGS
+    await R.tapRow(n - 2);      // SETTINGS (SAVES is the last row)
     await R.tapRow('sel');
     const s0 = await page.evaluate(() => ({ es: __pf.extras.screen, sel: __pf.extras.ui.setSel, rep: __pf.extras.settings.replays }));
     await R.tapRow(4);          // REPLAYS
@@ -576,7 +576,7 @@ async function phone(browser) {
       ex.screen === 4 && ex.es === 'menu' && s0.es === 'settings' && s1 === 4 && s2 !== s0.rep && s3 === s0.rep && s4 === 'menu',
       `${JSON.stringify(ex)} ${JSON.stringify(s0)} sel ${s1} replays ${s0.rep} -> ${s2} -> ${s3}, back ${s4}`);
     // RECORDS registers no rows: a tap anywhere is ENTER (back to the menu)
-    await page.evaluate(() => { __pf.extras.ui.sel = 2; });      // RECORDS
+    await page.evaluate(() => { __pf.extras.ui.sel = 3; });      // RECORDS
     await R.frames(2);
     await R.tapRow('sel');
     const r0 = await page.evaluate(() => __pf.extras.screen);

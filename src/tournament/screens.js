@@ -19,6 +19,8 @@ import { LEAGUES, TEAM_CLUBS } from '../teams/data.js';
 import * as T from '../teams/teams.js';
 import { pickWeather } from '../weather.js';
 import * as L from './logic.js';
+import { keyLabel, keysLine } from '../keys.js';
+import { bothKeysLine } from '../teams/screens.js';
 
 const FY = FOOT + 5;
 export const PAGES = ['GROUPS', 'FIXTURES', 'BRACKET'];
@@ -346,11 +348,12 @@ function drawPrematch(r, u, t) {
   label(r, pw.time, 148, 145, C.G5, 1);
   labelR(r, x.ko ? 'LEVEL AT FULL TIME: PENALTIES' : 'GROUP ' + L.GROUP_NAMES[x.fi >> 1] + ' - WIN 3, DRAW 1', MR, 145, x.ko ? C.CREAM : C.PALE);
   hline(r, 8, 157, SW - 16, C.NAVY);
-  let keys = 'YOU CONTROL THE WHOLE TEAM - SPACE SWITCHES PLAYER';
-  if (x.mode === '2p' || x.mode === 'coop') keys = 'P1 WASD SPACE J K L  -  P2 ARROWS , . / ;';
-  else if (x.p2) keys = 'P2 PLAYS ALONE: ARROWS , . / ; OR A GAMEPAD';
-  else if (c.kind === 'vs') keys = 'P1 PLAYS ALONE: WASD SPACE J K L OR A GAMEPAD';
-  labelC(r, keys, CX, 166, C.CHALK, 1);
+  // the keys (src/keys.js bindings)
+  let keys = 'YOU CONTROL THE WHOLE TEAM - ' + keyLabel(0, 'pass') + ' SWITCHES PLAYER';
+  if (x.mode === '2p' || x.mode === 'coop') keys = bothKeysLine();
+  else if (x.p2) keys = 'P2 PLAYS ALONE: ' + keysLine(1) + ' OR A GAMEPAD';
+  else if (c.kind === 'vs') keys = 'P1 PLAYS ALONE: ' + keysLine(0) + ' OR A GAMEPAD';
+  labelFit(r, keys, 10, 166, SW - 20, C.CHALK, 1);
   if (x.mode === '2p') labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 180, C.PALE, 1);
   else diffLine(r, c.diff, 180, 'DIFFICULTY');
   footer(r, u, '', 'ESC - BACK');
