@@ -6,12 +6,13 @@
 // message) at y 211. Menus may allocate (strings, small arrays); nothing here runs during a
 // match.
 
-import { rect, label, labelC, labelR, labelFit, hline, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
+import { rect, label, labelC, labelR, labelFit, hline, LEVEL_LABEL, LEVEL_TINT, hitRow, hitText, hitKey } from '../ui.js';
+import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { overall, slotOverall, TACTICS } from '../career/model.js';
 import { dispName } from '../career/flow.js';
 import {
-  frame, footer, bar, stars, box, kitIcon, drawConfirm, tacticTint, attrTint, tabs,
+  frame, footer, bar, crow, stars, box, kitIcon, drawConfirm, tacticTint, attrTint, tabs, hitPrompt,
   POS3, SLOT3, SW, CX, ML, MR, FOOT,
 } from '../career/screens.js';
 import { LEAGUES, TEAM_CLUBS } from './data.js';
@@ -21,13 +22,38 @@ const FY = FOOT + 5;
 
 function chipOf(id) { return TEAM_CLUBS[id].kit.chip; }
 
+// ---- mode (2 PLAYERS: VERSUS / TOGETHER VS CPU) ------------------------------------------------
+// The two rows (ui.js reads `kind`), each with its line of help under it, then both players'
+// keys.
+export const MODE_ROWS = [
+  { kind: '2p', label: 'VERSUS', help: 'P1 AGAINST P2 - EACH PICKS A CLUB' },
+  { kind: 'coop', label: 'TOGETHER VS CPU', help: 'P1 AND P2 ON ONE CLUB AGAINST THE CPU' },
+];
+const MODE_Y = [58, 104];
+
+function drawMode(r, u) {
+  frame(r, '2 PLAYERS - CHOOSE A MODE', '');
+  for (let i = 0; i < MODE_ROWS.length; i++) {
+    const rw = MODE_ROWS[i], on = u.mode === i, y = MODE_Y[i];
+    crow(r, rw.label, CX, y, on, C.PALE, 220);
+    labelC(r, rw.help, CX, y + 16, on ? C.CHALK : C.STEEL, 1);
+  }
+  hline(r, 80, 138, SW - 160, C.NAVY);
+  labelC(r, 'P1 WASD SPACE J K L  -  P2 ARROWS , . / ;', CX, 148, C.PALE, 1);
+  labelC(r, 'OR A GAMEPAD EACH', CX, 160, C.STEEL, 1);
+  footer(r, u, 'ENTER - CHOOSE   UP/DOWN - MODE', 'ESC - TITLE');
+}
+
 // ---- pick -----------------------------------------------------------------------------------
 const PICK_TITLE = {
   '1p': ['PLAYER 1 - PICK YOUR TEAM', 'PICK THE OPPONENT'],
   '2p': ['PLAYER 1 - PICK YOUR TEAM', 'PLAYER 2 - PICK YOUR TEAM'],
+  coop: ['TOGETHER - PICK YOUR TEAM', 'TOGETHER - PICK THE CPU TEAM'],
+  online: ['HOST - PICK YOUR TEAM', 'GUEST - PICK YOUR TEAM'],     // EXTRAS -> ONLINE (src/online/)
 };
 
-function drawPick(r, u) {
+// (exported for ONLINE's picks: src/online/screens.js; u.kind 'online', the host's clubs)
+export function drawPick(r, u) {
   const e = u.edits, teams = u.kind === 'teams';
   frame(r, teams ? 'TEAMS - PICK A CLUB' : PICK_TITLE[u.kind][u.role], teams ? '16 CLUBS - 2 LEAGUES' : 'STEP ' + (u.role + 1) + ' OF 3');
   // league tabs
@@ -41,9 +67,11 @@ function drawPick(r, u) {
   hline(r, 6, 53, SW - 12, C.NAVY);
   // the other side's club, tagged in the second pick
   const other = !teams && u.role === 1 ? u.picks[0] : -1;
-  const tag = u.kind === '1p' ? 'YOU' : 'P1';
+  const online = u.kind === 'online';
+  const tag = u.kind === '2p' ? 'P1' : online ? 'HOST' : 'YOU';
   for (let i = 0; i < 8; i++) {
     const id = u.league * 8 + i, y = 59 + i * 13, on = u.row === i, c = e.clubs[id];
+    hitRow(6, y - 3, SW - 12, 13, on, 0);
     if (on) { bar(r, 6, y, SW - 12); label(r, '>', 14, y, C.YELLOW, 1); }
     label(r, c.name, 28, y, on ? C.WHITE : chipOf(id), 1);
     label(r, c.code, 160, y, on ? C.WHITE : C.CHALK, 1);
@@ -72,51 +100,98 @@ function drawPick(r, u) {
     label(r, POS3[p.pos], bx + 84, 191, C.PALE, 1);
     labelR(r, String(overall(p)), bx + 126, 191, attrTint(overall(p)));
   }
-  footer(r, u, (teams ? 'ENTER - EDIT' : 'ENTER - PICK') + '   UP/DOWN - CHOOSE', !teams && u.role === 1 ? 'ESC - BACK' : 'ESC - TITLE');
+  footer(r, u, (teams ? 'ENTER - EDIT' : 'ENTER - PICK') + '   UP/DOWN - CHOOSE', online ? 'ESC - LEAVE' : !teams && u.role === 1 ? 'ESC - BACK' : 'ESC - TITLE');
 }
 
 // ---- vs -------------------------------------------------------------------------------------
-function drawVs(r, u, t) {
-  const sp = u.vs.spec, two = u.kind === '2p';
-  frame(r, (two ? '2 PLAYERS' : '1 PLAYER') + ' - MATCH-UP', 'STEP 3 OF 3');
+// The two club boxes (y 22..137), then the rows KICK OFF / WEATHER / TIME (y 143, 154, 165;
+// UP/DOWN), the controls at 180 and 191, the footer prompt.
+const WX_HINT = {
+  RANDOM: 'PICKED AT KICK-OFF', CLEAR: 'A DRY PITCH', RAIN: 'WET - THE BALL SKIDS ON',
+  SNOW: 'THE BALL DIES - SLOWER RUNS', WINDY: 'THE WIND MOVES HIGH BALLS',
+};
+const TIME_HINT = {
+  RANDOM: 'PICKED AT KICK-OFF', NIGHT: 'UNDER THE FLOODLIGHTS', DUSK: 'SUNSET - LIGHTS ON', DAY: 'DAYLIGHT - LIGHTS OFF',
+};
+const VS_Y = [143, 154, 165];
+// The match-up screen's rows and the weather / time of day choices (src/weather.js names, and
+// RANDOM: picked from the match seed at kick-off). ui.js imports these.
+export const VS_ROWS = ['kickoff', 'weather', 'time'];
+export const WX_CHOICES = ['RANDOM', 'CLEAR', 'RAIN', 'SNOW', 'WINDY'];
+export const TIME_CHOICES = ['RANDOM', 'NIGHT', 'DUSK', 'DAY'];
+
+// ONLINE (src/online/screens.js; u.kind 'online'): HOST v GUEST, no squads; the guest's copy
+// (u.guest) has no selected row and waits for the host to kick off.
+export function drawVs(r, u, t) {
+  const sp = u.vs.spec, online = u.kind === 'online', two = u.kind === '2p' || online, coop = u.kind === 'coop';
+  const guest = online && u.guest === true;
+  frame(r, (online ? 'ONLINE' : two ? '2 PLAYERS' : coop ? 'TOGETHER VS CPU' : '1 PLAYER') + ' - MATCH-UP', 'STEP 3 OF 3');
+  const second = sp.home === sp.away || sp.kits[6].shirt !== TEAM_CLUBS[sp.away].kit.shirt;
   for (let side = 0; side < 2; side++) {
     const c = u.vs.clubs[side], x = side ? 204 : 8;
-    const who = two ? (side ? 'P2' : 'P1') : (side ? 'CPU' : 'YOU');
-    box(r, x, 22, 188, 134, null);
-    kitIcon(r, sp.kits[side * 5 + 1], x + 8, 30);
-    kitIcon(r, sp.kits[side * 5], x + 21, 30);
-    label(r, c.name, x + 38, 28, sp.info[side].chip, 1);
-    label(r, (side ? 'AWAY' : 'HOME') + ' - ' + who, x + 38, 40, side && !two ? C.PALE : C.YELLOW, 1);
-    label(r, 'STRENGTH', x + 8, 56, C.STEEL, 1);
-    label(r, String(sp.strengths[side]), x + 62, 56, C.WHITE, 1);
-    labelR(r, 'OVR', x + 180, 56, C.STEEL);
-    hline(r, x + 5, 67, 178, C.NAVY);
+    const who = online ? (side ? 'GUEST' : 'HOST') : two ? (side ? 'P2' : 'P1') : side ? 'CPU' : coop ? 'P1 + P2' : 'YOU';
+    box(r, x, 22, 188, 116, null);
+    kitIcon(r, sp.kits[side * 5 + 1], x + 8, 28);
+    kitIcon(r, sp.kits[side * 5], x + 21, 28);
+    label(r, c.name, x + 38, 27, sp.info[side].chip, 1);
+    label(r, (side ? 'AWAY' : 'HOME') + ' - ' + who, x + 38, 38, side && !two ? C.PALE : C.YELLOW, 1);
+    label(r, 'STRENGTH', x + 8, 50, C.STEEL, 1);
+    label(r, String(sp.strengths[side]), x + 62, 50, C.WHITE, 1);
+    labelR(r, 'OVR', x + 180, 50, C.STEEL);
+    hline(r, x + 5, 60, 178, C.NAVY);
     for (let i = 0; i < 5; i++) {
-      const p = c.players[c.lineup[i]], y = 73 + i * 13;
+      const p = c.players[c.lineup[i]], y = 64 + i * 11;
       label(r, SLOT3[i], x + 8, y, C.STEEL, 1);
       labelFit(r, sp.names[side * 5 + i], x + 28, y, 120, C.CHALK, 0);
       const so = slotOverall(p, i);
       labelR(r, String(so), x + 180, y, so < overall(p) - 3 ? C.SALMON : attrTint(so));
     }
-    hline(r, x + 5, 134, 178, C.NAVY);
-    label(r, 'TACTIC', x + 8, 141, C.STEEL, 1);
-    label(r, TACTICS[sp.tactics[side]], x + 62, 141, tacticTint(sp.tactics[side]), 1);
+    hline(r, x + 5, 119, 178, C.NAVY);
+    label(r, 'TACTIC', x + 8, 124, C.STEEL, 1);
+    label(r, TACTICS[sp.tactics[side]], x + 62, 124, tacticTint(sp.tactics[side]), 1);
+    // the away side in its second kit (a mirror match, or a clash of colours)
+    if (side === 1 && second) labelR(r, 'SECOND KIT', x + 180, 124, C.PALE);
   }
-  if (two) {
-    labelC(r, 'P1 WASD SPACE J K  -  P2 ARROWS , . /', CX, 164, C.CHALK, 1);
-    labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 177, C.PALE, 1);
+  // rows: KICK OFF, WEATHER, TIME
+  const wx = WX_CHOICES[u.weather], tm = TIME_CHOICES[u.time];
+  for (let i = 0; i < VS_ROWS.length; i++) {
+    const y = VS_Y[i], on = !guest && u.vsRow === i;
+    if (!guest) hitRow(8, y - 2, SW - 16, 11, on, 0);
+    // the selected value row's arrows: LEFT / RIGHT
+    if (on && i > 0) { hitKey(88, y - 3, 22, 13, UI.LEFT); hitKey(162, y - 3, 22, 13, UI.RIGHT); }
+    if (on) { bar(r, 8, y, SW - 16, undefined, 11); label(r, '>', 12, y, C.YELLOW, 1); }
+    if (i === 0) {
+      label(r, 'KICK OFF', 22, y, on ? C.WHITE : C.CHALK, 1);
+      if (guest) labelR(r, 'THE HOST CHOOSES', MR, y, C.STEEL);
+      else if (!online) labelR(r, two ? 'LEFT/RIGHT - SQUADS' : 'LEFT - SQUAD', MR, y, on ? C.PALE : C.STEEL);
+      continue;
+    }
+    const v = i === 1 ? wx : tm;
+    label(r, i === 1 ? 'WEATHER' : 'TIME', 22, y, on ? C.WHITE : C.CHALK, 1);
+    label(r, '<', 96, y, on ? C.YELLOW : C.STEEL, 1);
+    labelC(r, v, 136, y, v === 'RANDOM' ? C.PALE : C.G5, 1);
+    label(r, '>', 170, y, on ? C.YELLOW : C.STEEL, 1);
+    label(r, (i === 1 ? WX_HINT : TIME_HINT)[v], 190, y, on ? C.PALE : C.STEEL, 1);
+  }
+  if (online) {
+    labelC(r, 'YOUR KEYS: WASD OR ARROWS, SPACE J K L - OR A PAD', CX, 180, C.CHALK, 1);
+    labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 191, C.PALE, 1);
+  } else if (two) {
+    labelC(r, 'P1 WASD SPACE J K L  -  P2 ARROWS , . / ;', CX, 180, C.CHALK, 1);
+    labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 191, C.PALE, 1);
   } else {
-    labelC(r, 'YOU CONTROL THE WHOLE TEAM - SPACE SWITCHES PLAYER', CX, 164, C.CHALK, 1);
+    labelC(r, coop ? 'P1 WASD SPACE J K L  -  P2 ARROWS , . / ;' : 'YOU CONTROL THE WHOLE TEAM - SPACE SWITCHES PLAYER', CX, 180, C.CHALK, 1);
     const d = LEVEL_LABEL[u.diff], w = (11 + d.length) * 6, dx = Math.round(CX - w / 2);
-    label(r, 'DIFFICULTY', dx, 177, C.PALE, 1);
-    label(r, d, dx + 66, 177, LEVEL_TINT[u.diff], 1);
+    label(r, 'DIFFICULTY', dx, 191, C.PALE, 1);
+    label(r, d, dx + 66, 191, LEVEL_TINT[u.diff], 1);
   }
-  if (sp.home === sp.away) labelC(r, 'MIRROR MATCH - THE AWAY SIDE WEARS ITS SECOND KIT', CX, 190, C.PALE, 1);
-  else if (sp.kits[6].shirt !== TEAM_CLUBS[sp.away].kit.shirt) labelC(r, u.vs.clubs[1].code + ' WEAR THEIR SECOND KIT', CX, 190, C.PALE, 1);
-  footer(r, u, '', 'ESC - BACK');
-  if (!(u.msg && u.now < u.msgUntil)) {
+  footer(r, u, '', online ? 'ESC - LEAVE' : 'ESC - BACK');
+  if (guest) {
+    if (!(u.msg && u.now < u.msgUntil)) label(r, 'WAITING FOR THE HOST TO KICK OFF', ML, FY, Math.floor(t * 2) & 1 ? C.WHITE : C.CHALK, 1);
+  } else if (!(u.msg && u.now < u.msgUntil)) {
     label(r, 'ENTER - KICK OFF', ML, FY, Math.floor(t * 2) & 1 ? C.WHITE : C.CHALK, 1);
-    label(r, two ? 'LEFT/RIGHT - SQUADS' : 'LEFT - SQUAD', 136, FY, C.PALE, 1);
+    hitPrompt('ENTER - KICK OFF', ML, FY);
+    label(r, u.vsRow === 0 ? 'UP/DOWN - WEATHER AND TIME' : 'LEFT/RIGHT - CHANGE', 124, FY, C.PALE, 1);
   }
 }
 
@@ -138,6 +213,7 @@ function drawSquad(r, u) {
     const rw = rows[i], on = u.sel === i;
     if (rw.kind === 'p') {
       const y = 37 + i * 12, p = P[rw.i], marked = u.mark === rw.i;
+      hitRow(6, y - 2, SW - 12, 12, on, 0);
       if (marked) bar(r, 6, y, SW - 12, C.PURPLE, 12);
       else if (on) bar(r, 6, y, SW - 12, undefined, 12);
       if (on) label(r, '>', 6, y, C.YELLOW, 1);
@@ -153,6 +229,8 @@ function drawSquad(r, u) {
       continue;
     }
     const y = 137 + (i - 8) * 11;
+    hitRow(6, y - 2, SW - 12, 11, on, 0);
+    if (on && rw.kind === 'tactic') { hitKey(152, y - 3, 22, 13, UI.LEFT); hitKey(230, y - 3, 22, 13, UI.RIGHT); }
     if (on) { bar(r, 6, y, SW - 12, undefined, 11); label(r, '>', 10, y, C.YELLOW, 1); }
     label(r, OPT_LABEL[rw.kind], 20, y, on ? C.WHITE : C.CHALK, 1);
     if (rw.kind === 'tactic') {
@@ -193,6 +271,7 @@ function drawName(r, u, t) {
   labelC(r, NAME_RULE[n.kind], CX, 50, C.PALE, 1);
   // the field
   const w = max * 12 + 12, x = Math.round(CX - w / 2);
+  hitText(x - 8, 62, w + 16, 31, true, 0);
   rect(r, x, 68, w, 19, C.YELLOW, 1);
   rect(r, x + 1, 69, w - 2, 17, C.NIGHT, 1);
   label(r, n.text, x + 6, 70, C.WHITE, 2);
@@ -210,7 +289,7 @@ function drawName(r, u, t) {
   footer(r, u, 'ENTER - SAVE   ESC - CANCEL');
 }
 
-const DRAW = { pick: drawPick, vs: drawVs, squad: drawSquad, name: drawName };
+const DRAW = { mode: drawMode, pick: drawPick, vs: drawVs, squad: drawSquad, name: drawName };
 
 export function drawTeams(r, u, t) {
   const fn = DRAW[u.screen];

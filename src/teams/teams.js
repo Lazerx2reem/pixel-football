@@ -32,16 +32,22 @@
 //   mateProfile(profile, level) -> the human side's profile (its AI mates and keeper): press
 //                   and tackle a little (aggression, a share of the club's slide), more on the
 //                   low levels; 2 PLAYERS uses the NORMAL row for both sides
-//   matchSpec(e, homeId, awayId, humans [bool, bool], difficulty 0..4, seed int) -> spec | null
+//   matchSpec(e, homeId, awayId, humans, difficulty 0..4, seed int) -> spec | null
+//     humans [h0, h1]: per side a bool (true = 1 human) or a count 0..2 (co-op: [2, 0], both
+//     humans on the home side; a side of 2 needs the other to be 0, and only the home side can
+//     have 2 - the engine's second slot is team 0's ctrl0b). spec.humans keeps them as given.
 //     spec = { seed, home, away, humans, difficulty, kits: [10 kitSpec], players: [[5 mods],
 //       [5 mods]], profiles: [p0, p1], info: [{ name: code, chip } x2], names: [10 'J. SURNAME'],
 //       strengths: [s0, s1], tactics: [t0, t1] }
 //     mods = { spd, aim, pow, pas, tak, sheet } (sheet = team * 5 + slot, as in career); a CPU
 //     side's tak is scaled by its level's tak.
-//     Human sides get mateProfile, CPU sides levelProfile(profile, difficulty).
+//     Human sides get mateProfile, CPU sides levelProfile(profile, difficulty) (2 PLAYERS: both
+//     sides' mates on the NORMAL row; co-op: the human side's mates at the difficulty).
 //   matchOpts(spec, slot0, slot1, autoSwitch?) -> createMatch options (mode '2p' when
 //     humans[1], else '1p'; engine difficulty LEVELS[d].engine; mateDefend on for human sides;
-//     autoSwitch [b0, b1] on for each side with a slot when autoSwitch is true)
+//     autoSwitch [b0, b1] on for each side with a slot when autoSwitch is true). Co-op
+//     (humans[0] 2): mode '1p' with ctrl0 = slot0 and ctrl0b = slot1 (both on team 0);
+//     autoSwitch [true, false] works for both humans.
 // (Career mode has its own difficulty: src/career/model.js DIFF / humanProfile, untouched here.)
 
 import { PROFILE_KEYS } from '../config.js';
@@ -287,9 +293,18 @@ export function resetClub(e, id) {
 }
 
 // ---- match setup ------------------------------------------------------------------------------
+// A side's human count from a bool or an int 0..2, or -1 when it is neither.
+function humanCount(h) {
+  if (h === true) return 1;
+  if (h === false) return 0;
+  return Number.isInteger(h) && h >= 0 && h <= 2 ? h : -1;
+}
+
 export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
   if (!isId(homeId) || !isId(awayId)) return null;
-  if (!Array.isArray(humans) || humans.length !== 2 || typeof humans[0] !== 'boolean' || typeof humans[1] !== 'boolean') return null;
+  if (!Array.isArray(humans) || humans.length !== 2) return null;
+  const n0 = humanCount(humans[0]), n1 = humanCount(humans[1]);
+  if (n0 < 0 || n1 < 0 || n1 > 1 || n0 + n1 > 2) return null;
   if (!isLevel(difficulty)) return null;
   if (!Number.isInteger(seed)) return null;
   const kits = teamKits(homeId, awayId);
@@ -297,7 +312,7 @@ export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
     seed, home: homeId, away: awayId, humans: [humans[0], humans[1]], difficulty,
     kits: [], players: [], profiles: [], info: [], names: [], strengths: [], tactics: [],
   };
-  const L = LEVELS[difficulty], mateLevel = humans[1] ? MATE_2P : difficulty;
+  const L = LEVELS[difficulty], mateLevel = n1 > 0 ? MATE_2P : difficulty;
   for (let t = 0; t < 2; t++) {
     const id = t ? awayId : homeId, ec = e.clubs[id], squad = squadOf(e, id);
     const ps = ec.lineup.map(i => squad[i]);
@@ -325,7 +340,7 @@ export function matchOpts(spec, slot0, slot1, autoSwitch) {
   const two = !!spec.humans[1];
   const ctrl0 = spec.humans[0] ? slot0 || null : null, ctrl1 = two ? slot1 || null : null;
   const auto = autoSwitch === true;
-  return {
+  const o = {
     mode: two ? '2p' : '1p', difficulty: LEVELS[spec.difficulty].engine, seed: spec.seed,
     profiles: [spec.profiles[0], spec.profiles[1]], players: spec.players,
     info: spec.info, names: spec.names,
@@ -333,4 +348,7 @@ export function matchOpts(spec, slot0, slot1, autoSwitch) {
     mateDefend: [!!spec.humans[0], two],
     autoSwitch: [auto && ctrl0 !== null, auto && ctrl1 !== null],
   };
+  // co-op: P2 is team 0's second human
+  if (spec.humans[0] === 2 && ctrl0 !== null && slot1) o.ctrl0b = slot1;
+  return o;
 }

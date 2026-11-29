@@ -1,24 +1,38 @@
 // Club teams UI (teams spec section 4): the team pickers for 1 PLAYER / 2 PLAYERS, the
-// match-up screen, the TEAMS menu, the squad screen and the name entry.
+// match-up screen, the TEAMS menu, the squad screen and the name entry. 2 PLAYERS first asks
+// VERSUS or TOGETHER VS CPU (co-op, docs/specs/phase3-2-coop.md): the 'mode' screen.
 //
 //   createTeamsUi({ input, sfx, storage, target }) -> {
-//     open(kind, diff)  kind '1p' | '2p' | 'teams'; diff 0..4 (the title's difficulty row,
-//                       T.LEVELS; anything else -> T.DEFAULT_LEVEL).
+//     open(kind, diff, weather)  kind '1p' | '2p' | 'coop' | 'teams' ('2p': the VERSUS /
+//                       TOGETHER choice first, on the last choice made this session; 'coop':
+//                       straight to the co-op picks); diff 0..4 (the title's difficulty
+//                       row, T.LEVELS; anything else -> T.DEFAULT_LEVEL); weather: the WEATHER
+//                       setting (a WX_CHOICES name, default RANDOM) the match-up starts on.
 //                       Loads the edits (defaults when missing or corrupt).
 //     update()          once per frame on SCREEN.TEAMS -> null | 'title' |
-//                       { match: { home, away, humans: [bool, bool] } }  (kick-off; main.js
-//                       builds the matchSpec with its own seed)
+//                       { match: { home, away, humans, weather, time } } (humans [bool, bool];
+//                       co-op [2, 0]: both humans on the home club, the CPU away)
+//                       (kick-off; weather / time are WX_CHOICES / TIME_CHOICES names, RANDOM
+//                       included; main.js builds the matchSpec with its own seed and resolves
+//                       RANDOM from it)
 //     draw(r, clock)    once per frame on SCREEN.TEAMS, after scene.draw(match, 1)
-//     screen            'pick' | 'vs' | 'squad' | 'name'
+//     screen            'mode' | 'pick' | 'vs' | 'squad' | 'name'
 //     ui                the UI context (cursors, messages, confirm) for drawing and tests
+//                       (kind: '1p' | '2p' | 'coop' | 'teams' once the mode is chosen)
 //     edits             the current edits (src/teams/teams.js format)
 //   }
 //
 // Creating the object does nothing (no storage access); open() loads. Every change is saved
 // at once (storeEdits). Navigation: UP/DOWN/LEFT/RIGHT/OK/BACK only; BACK goes back one step
-// (first pick -> title). RESET TEAM and a keeper/outfield swap open a NO / YES confirm with
+// (first pick -> title, or -> the VERSUS / TOGETHER choice when 2 PLAYERS opened it; the choice
+// -> title). RESET TEAM and a keeper/outfield swap open a NO / YES confirm with
 // NO selected (BACK = NO). The cursor on each pick starts on the club last picked for that
 // role in this session. Drawing is in screens.js.
+//
+// Match-up rows (VS_ROWS): UP/DOWN move between KICK OFF, WEATHER and TIME. On KICK OFF,
+// LEFT / RIGHT open the squads (as before); on WEATHER / TIME they change the value. ENTER
+// kicks off from any row. The weather and time chosen are kept for the session (and by the
+// rematch); the weather starts on the WEATHER setting, and a change of that setting resets it.
 //
 // Text entry: main.js keeps input.textMode on exactly while screen === 'name'. input.js
 // types letters, space, ' and - only; `target` (window) is used for one extra keydown
@@ -30,7 +44,7 @@ import { C } from '../palette.js';
 import { overall, slotOverall, SLOT_POS } from '../career/model.js';
 import { dispName } from '../career/flow.js';
 import * as T from './teams.js';
-import { drawTeams } from './screens.js';
+import { drawTeams, VS_ROWS, WX_CHOICES, TIME_CHOICES, MODE_ROWS } from './screens.js';
 
 const MSG_TIME = 2.5;
 const NAME_MAX = { club: 16, code: 3, player: 9 };
@@ -38,6 +52,8 @@ const NAME_CHARS = { club: /^[A-Z0-9 &.-]$/, code: /^[A-Z]$/, player: /^[A-Z '-]
 const EXTRA_CHARS = /^[0-9&.]$/;
 // Rows under the squad list, in order.
 export const SQUAD_OPTS = ['tactic', 'auto', 'rename', 'code', 'player', 'reset'];
+// The match-up screen's rows and the weather / time of day choices (defined in screens.js).
+export { VS_ROWS, WX_CHOICES, TIME_CHOICES, MODE_ROWS };
 
 function now() { return typeof performance !== 'undefined' ? performance.now() / 1000 : 0; }
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
@@ -47,9 +63,14 @@ export function createTeamsUi(opts) {
 
   const u = {
     screen: 'pick', kind: '1p', diff: T.DEFAULT_LEVEL, edits: null,
+    mode: 0,                                     // 2 PLAYERS choice (MODE_ROWS), kept this session
+    chose: false,                                // the picks came from that choice (BACK returns to it)
     role: 0, picks: [-1, -1], league: 0, row: 0,
     last: { p1: 0, opp: 1, p2: 1, teams: 0 },     // cursor memory per role (this session)
     vs: null,                                    // { spec, clubs: [club, club] } on 'vs'
+    vsRow: 0,                                    // match-up row (VS_ROWS)
+    weather: 0, time: 0, wxDef: -1,              // WX_CHOICES / TIME_CHOICES index; wxDef = the
+                                                 // WEATHER setting the weather was last reset to
     club: -1, squadBack: 'pick', squadRows: [], sel: 0, mark: -1, renaming: false,
     name: null,                                  // { kind, id, idx, text, why } on 'name'
     confirm: null,
@@ -96,11 +117,24 @@ export function createTeamsUi(opts) {
     });
   }
 
+  // ---- mode (2 PLAYERS: VERSUS / TOGETHER VS CPU) ---------------------------------------------
+  function toMode() { u.kind = '2p'; go('mode'); }
+  function updMode(k) {
+    u.mode = step(u.mode, MODE_ROWS.length, k);
+    if (k.back) { blip(false); return 'title'; }
+    if (!k.ok) return null;
+    blip(true);
+    u.kind = MODE_ROWS[u.mode].kind;
+    u.chose = true;
+    toPick(0);
+    return null;
+  }
+
   // ---- pick ---------------------------------------------------------------------------------
   function roleKey() {
     if (u.kind === 'teams') return 'teams';
     if (u.role === 0) return 'p1';
-    return u.kind === '1p' ? 'opp' : 'p2';
+    return u.kind === '2p' ? 'p2' : 'opp';
   }
   function toPick(role) {
     u.role = role;
@@ -116,6 +150,7 @@ export function createTeamsUi(opts) {
     if (k.back) {
       blip(false);
       if (u.kind !== 'teams' && u.role === 1) { toPick(0); return null; }
+      if (u.chose) { toMode(); return null; }
       return 'title';
     }
     if (!k.ok) return null;
@@ -130,19 +165,29 @@ export function createTeamsUi(opts) {
   }
 
   // ---- vs -----------------------------------------------------------------------------------
-  function humans() { return [true, u.kind === '2p']; }
+  function humans() { return u.kind === 'coop' ? [2, 0] : [true, u.kind === '2p']; }
   function toVs() {
     const h = u.picks[0], a = u.picks[1];
     u.vs = { spec: T.matchSpec(u.edits, h, a, humans(), u.diff, 1), clubs: [T.club(u.edits, h), T.club(u.edits, a)] };
+    u.vsRow = 0;
     go('vs');
   }
   function updVs(k) {
     if (k.back) { blip(false); toPick(1); return null; }
-    if (k.left) { blip(true); toSquad(u.picks[0], 'vs'); return null; }
-    if (k.right && u.kind === '2p') { blip(true); toSquad(u.picks[1], 'vs'); return null; }
+    u.vsRow = step(u.vsRow, VS_ROWS.length, k);
+    const row = VS_ROWS[u.vsRow];
+    if (row === 'kickoff') {
+      if (k.left) { blip(true); toSquad(u.picks[0], 'vs'); return null; }
+      if (k.right && u.kind === '2p') { blip(true); toSquad(u.picks[1], 'vs'); return null; }
+    } else if (k.left || k.right) {
+      const d = k.left ? -1 : 1;
+      if (row === 'weather') u.weather = (u.weather + d + WX_CHOICES.length) % WX_CHOICES.length;
+      else u.time = (u.time + d + TIME_CHOICES.length) % TIME_CHOICES.length;
+      blip(false);
+    }
     if (!k.ok) return null;
     blip(true);
-    return { match: { home: u.picks[0], away: u.picks[1], humans: humans() } };
+    return { match: { home: u.picks[0], away: u.picks[1], humans: humans(), weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time] } };
   }
 
   // ---- squad --------------------------------------------------------------------------------
@@ -315,16 +360,21 @@ export function createTeamsUi(opts) {
   }
 
   // ---- api ----------------------------------------------------------------------------------
-  function open(kind, diff) {
-    u.kind = kind === '2p' || kind === 'teams' ? kind : '1p';
+  function open(kind, diff, weather) {
+    u.kind = kind === '2p' || kind === 'coop' || kind === 'teams' ? kind : '1p';
     u.diff = Number.isInteger(diff) && diff >= 0 && diff < T.LEVELS.length ? diff : T.DEFAULT_LEVEL;
+    // the WEATHER setting: the session's weather starts there, and follows a change of it
+    const wd = Math.max(0, WX_CHOICES.indexOf(typeof weather === 'string' ? weather.toUpperCase() : 'RANDOM'));
+    if (wd !== u.wxDef) { u.wxDef = wd; u.weather = wd; }
     u.edits = T.loadEdits(storage);
     u.picks[0] = -1; u.picks[1] = -1;
     u.confirm = null; u.name = null; u.vs = null; u.msg = ''; u.msgSticky = false;
-    toPick(0);
+    u.chose = false;
+    if (u.kind === '2p') toMode();
+    else toPick(0);
   }
 
-  const UPD = { pick: updPick, vs: updVs, squad: updSquad, name: updName };
+  const UPD = { mode: updMode, pick: updPick, vs: updVs, squad: updSquad, name: updName };
 
   function update() {
     u.now = now();

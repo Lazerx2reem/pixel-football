@@ -502,10 +502,28 @@ function drive(pad) {
     const engine = T.LEVELS.map((L, d) => T.matchOpts(T.matchSpec(e, 3, 12, [true, false], d, 5), null, null).difficulty).join();
     if (engine !== 'easy,easy,normal,hard,hard') errs.push(`engine difficulty ${engine}`);
   }
-  const badArgs = [[-1, 0, [true, false], 1, 1], [0, 16, [true, false], 1, 1], [0, 1, [true], 1, 1], [0, 1, [1, 0], 1, 1],
+  const badArgs = [[-1, 0, [true, false], 1, 1], [0, 16, [true, false], 1, 1], [0, 1, [true], 1, 1], [0, 1, [3, 0], 1, 1],
+    [0, 1, [2, 1], 1, 1], [0, 1, [0, 2], 1, 1], [0, 1, [2, true], 1, 1], [0, 1, [1.5, 0], 1, 1], [0, 1, ['1', 0], 1, 1], [0, 1, [-1, 0], 1, 1],
     [0, 1, [true, false], 5, 1], [0, 1, [true, false], -1, 1], [0, 1, [true, false], 1.5, 1], [0, 1, [true, false], 1, 1.5], [0, 1, null, 1, 1]];
   for (const a of badArgs) if (T.matchSpec(e, ...a) !== null) errs.push(`bad args ${JSON.stringify(a)}`);
-  check('match-spec', errs.length === 0, `matchSpec shape, kits, names, mods (CPU tak x level), profiles (mateProfile / levelProfile), info, strengths, tactics; ` +
+  // co-op: humans as counts ([2, 0]: both humans on the home side; [1, 0] = [true, false])
+  {
+    const c = T.matchSpec(e, 3, 12, [2, 0], 3, 777), one = T.matchSpec(e, 3, 12, [1, 0], 3, 777), b = T.matchSpec(e, 3, 12, [true, false], 3, 777);
+    if (!c || !one || !b) errs.push('coop null');
+    else {
+      if (!same(c.humans, [2, 0])) errs.push('coop echo');
+      // the human side's mates at the difficulty (not the 2P NORMAL row), the CPU at its level
+      if (!same(c.profiles, b.profiles) || !same(c.players, b.players) || !same(one.profiles, b.profiles)) errs.push('coop profiles');
+      const s0 = makeInputSlot(), s1 = makeInputSlot();
+      const oc = T.matchOpts(c, s0, s1, true);
+      if (oc.mode !== '1p' || oc.ctrl0 !== s0 || oc.ctrl0b !== s1 || oc.ctrl1 !== null || !same(oc.mateDefend, [true, false]) ||
+        !same(oc.autoSwitch, [true, false]) || oc.difficulty !== 'hard') errs.push('coop opts');
+      const m = createMatch(oc);
+      if (m.teams[0].ctrl !== s0 || m.teams[0].ctrl2 !== s1 || m.teams[1].ctrl !== null || m.mode !== '1p') errs.push('coop match');
+      if ('ctrl0b' in T.matchOpts(b, s0, s1, true)) errs.push('1p has ctrl0b');
+    }
+  }
+  check('match-spec', errs.length === 0, `matchSpec shape, kits, names, mods (CPU tak x level), profiles (mateProfile / levelProfile), info, strengths, tactics; co-op [2, 0] (profiles as 1P, ctrl0 + ctrl0b on team 0); ` +
     `matchOpts 1p and 2p (engine difficulty per level, mateDefend for human sides, autoSwitch for sides with a slot); bad args -> null` +
     (errs.length ? ' :: ' + errs.join('; ') : ''));
 }
@@ -590,12 +608,17 @@ function drive(pad) {
   for (let d = 0; d < 3; d++) cases.push({ humans: [true, true], d, h: (d * 3 + 2) % 16, a: (d * 7 + 8) % 16 });
   cases.push({ humans: [true, false], d: 1, h: 6, a: 6 });       // mirror match
   cases.push({ humans: [true, true], d: 1, h: 13, a: 13 });
+  // co-op: both humans on the home club
+  cases.push({ humans: [2, 0], d: 2, h: 4, a: 10 });
+  cases.push({ humans: [2, 0], d: 4, h: 7, a: 7 });
   for (const c of cases) {
     try {
       const sp = T.matchSpec(e, c.h, c.a, c.humans, c.d, 900 + n);
-      const pads = c.humans[1] ? [makePad(11 + n), makePad(23 + n)] : [makePad(11 + n)];
+      const coop = c.humans[0] === 2;
+      const pads = c.humans[1] || coop ? [makePad(11 + n), makePad(23 + n)] : [makePad(11 + n)];
       const m = createMatch(T.matchOpts(sp, pads[0].slot, pads[1] ? pads[1].slot : null, n % 2 === 0));
-      if (m.teams[0].autoSwitch !== (n % 2 === 0) || m.teams[0].mateDefend !== true || m.teams[1].mateDefend !== c.humans[1]) errs.push(`options ${c.h}-${c.a}`);
+      if (m.teams[0].autoSwitch !== (n % 2 === 0) || m.teams[0].mateDefend !== true || m.teams[1].mateDefend !== !!c.humans[1]) errs.push(`options ${c.h}-${c.a}`);
+      if (coop && (m.teams[0].ctrl2 !== pads[1].slot || m.teams[1].ctrl !== null)) errs.push(`co-op slots ${c.h}-${c.a}`);
       if (m.mode !== (c.humans[1] ? '2p' : '1p')) errs.push(`mode ${c.h}-${c.a}`);
       if (m.info[0].name !== TEAM_CLUBS[c.h].code || m.pname[5] !== sp.names[5]) errs.push(`info ${c.h}-${c.a}`);
       if (m.teams[0].players[3].sheet !== 3 || m.teams[1].players[0].sheet !== 5) errs.push(`sheets ${c.h}-${c.a}`);
@@ -605,8 +628,8 @@ function drive(pad) {
       n++;
     } catch (err) { errs.push(`${c.h}-${c.a} threw ${err.message}`); }
   }
-  check('full-matches', errs.length === 0 && n === cases.length, `${n} full matches through matchSpec -> matchOpts -> createMatch (1p at all 5 levels and 2p, autoSwitch on every other one, ` +
-    `two mirror matches, scripted pads), ${goals} goals${errs.length ? ' :: ' + errs.join('; ') : ''}`);
+  check('full-matches', errs.length === 0 && n === cases.length, `${n} full matches through matchSpec -> matchOpts -> createMatch (1p at all 5 levels, 2p and co-op, autoSwitch on every other one, ` +
+    `three mirror matches, scripted pads), ${goals} goals${errs.length ? ' :: ' + errs.join('; ') : ''}`);
 }
 {
   // 5 star v 1 star, both sides plain CPU profiles (no human, no difficulty), half with the
@@ -656,7 +679,7 @@ function drive(pad) {
   let out = '', okv = false;
   try {
     out = execFileSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
-    okv = /40\/40 cases identical/.test(out);
+    okv = /54\/54 cases identical/.test(out);   // 34 + 6 auto-switch + 4 weather + 5 feel + 5 co-op cases
   } catch (err) { out = String(err.stdout || err.message); }
   const last = out.trim().split('\n').pop();
   check('fingerprint', okv, `tools/sim_fingerprint.mjs: ${last}`);

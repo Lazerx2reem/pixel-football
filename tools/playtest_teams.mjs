@@ -78,6 +78,18 @@ function makeRun(page, tag) {
     };
   });
   R.edits = () => page.evaluate(() => JSON.parse(JSON.stringify(__pf.teams.edits)));
+  // The match-up rows (phase 2.4): screen, row, weather and time names.
+  R.vs = () => page.evaluate(async () => {
+    const { WX_CHOICES, TIME_CHOICES } = await import('./src/teams/screens.js');
+    const u = __pf.teams.ui;
+    return { screen: u.screen, row: u.vsRow, weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time] };
+  });
+  // This match's weather: conditions, engine multipliers, scene look, pitch texture.
+  R.wx = () => page.evaluate(() => {
+    const c = __pf.weather.cond, m = __pf.match, S = __pf.scene;
+    return { w: c ? c.weather : 'none', t: c ? c.time : 'none', grip: m.grip, speed: m.speed, wind: Math.hypot(m.windX, m.windY),
+      pKind: S.pKind, pCount: S.pCount, amb: Array.from(S.amb).map((v) => +v.toFixed(3)), pitch: __pf.weather.pitch, seed: __pf.app.teamSpec ? __pf.app.teamSpec.seed : -1 };
+  });
   R.saved = () => page.evaluate((k) => { const s = localStorage.getItem(k); return s === null ? null : JSON.parse(s); }, KEY);
   // Palette-exact check of what is on screen now (+ screenshot).
   // (the frame presented now: 400x225 on the team screens, 320x180 in a match; plus the
@@ -116,7 +128,7 @@ function makeRun(page, tag) {
       ok: true, screen: app.screen, mode: m.mode, appMode: app.mode, diff: m.difficulty, home: sp.home, away: sp.away, seed: sp.seed,
       info: m.info.map((x) => x.name + '/' + x.chip), pname: m.pname ? m.pname.slice() : null,
       ctrl0: m.teams[0].ctrl === __pf.input.slots[0], ctrl1: m.teams[1].ctrl === __pf.input.slots[1], noCtrl1: m.teams[1].ctrl === null,
-      two: __pf.input.twoPlayer, text: __pf.input.textMode, lock: [m.teams[0].lock, m.teams[1].lock],
+      two: __pf.input.twoPlayer, text: __pf.input.textMode, lock: [m.teams[0].lock, m.teams[1].lock], feel: m.feel,
       skill: [JSON.stringify(m.teams[0].skill), JSON.stringify(m.teams[1].skill)],
       sheets, homeShirt: sp.kits[1].shirt === hk.shirt, awayShirt: sp.kits[6].shirt, awayKit: ak.shirt, awayAlt: aa.shirt,
       chips: [hk.chip, sp.kits[6].shirt === aa.shirt ? aa.chip : ak.chip],
@@ -132,7 +144,7 @@ function makeRun(page, tag) {
   // Title row -> Enter.
   R.title = async (row) => {
     const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (row - menu + 6) % 6);
+    await R.press('ArrowDown', (row - menu + 7) % 7);
     const at = await page.evaluate(() => __pf.app.menu);
     await R.press('Enter');
     return at === row;
@@ -157,6 +169,7 @@ function makeRun(page, tag) {
 
 async function runSuite(browser, run) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });   // no goal replays (phase 2.3) in this suite
   const page = await ctx.newPage();
   const errors = [], badRequests = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -180,9 +193,9 @@ async function runSuite(browser, run) {
   // ---- TEAMS menu -> picker -> squad -------------------------------------------------------
   const D = T.defaultEdits();
   {
-    const at = await R.title(4);
+    const at = await R.title(5);
     const u = await R.ui();
-    R.check('title row 5 TEAMS opens the picker (TEAMS - PICK A CLUB); nothing written',
+    R.check('title row 6 TEAMS opens the picker (TEAMS - PICK A CLUB); nothing written',
       at && u.app === 3 && u.screen === 'pick' && u.kind === 'teams' && u.league === 0 && u.row === 0 && (await R.saved()) === null, JSON.stringify(u).slice(0, 120));
     await R.pal('teams-pick');
     await R.press('ArrowRight');
@@ -360,7 +373,7 @@ async function runSuite(browser, run) {
   // ---- reload: edits persist ---------------------------------------------------------------
   await reload();
   {
-    await R.title(4);
+    await R.title(5);
     const e = await R.edits();
     R.check('edits persist across a reload', JSON.stringify(e) === JSON.stringify(edited));
     await R.pal('teams-pick-edited');
@@ -370,7 +383,7 @@ async function runSuite(browser, run) {
   // ---- 1 PLAYER: pick, pick (ESC back), vs, squad from vs, kick-off ------------------------
   {
     // title difficulty: HARD
-    await R.press('ArrowDown', ((2 - (await page.evaluate(() => __pf.app.menu))) + 6) % 6);
+    await R.press('ArrowDown', ((2 - (await page.evaluate(() => __pf.app.menu))) + 7) % 7);
     await R.press('ArrowRight');
     const diff = await page.evaluate(() => __pf.app.diff);
     await R.title(0);
@@ -406,8 +419,38 @@ async function runSuite(browser, run) {
     const v3 = await R.ui();
     R.check('1P: LEFT opens your squad, ESC returns to the match-up rebuilt; RIGHT does nothing',
       sq.screen === 'squad' && sq.club === 0 && v2.screen === 'vs' && vt[0] === (edited.clubs[0].tactic + 1) % 3 && v3.screen === 'vs');
+    // Weather and time rows (phase 2.4): UP/DOWN move between KICK OFF, WEATHER and TIME; on
+    // WEATHER / TIME, LEFT/RIGHT change the value (no squad); on KICK OFF the squad shortcut works.
+    const w0 = await R.vs();
+    await R.press('ArrowDown');
+    const w1 = await R.vs();
+    await R.press('ArrowLeft');                                // RANDOM wraps to WINDY
+    const w2 = await R.vs();
+    await R.press('ArrowRight', 3);                            // -> RANDOM -> CLEAR -> RAIN
+    const w3 = await R.vs();
+    const wText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.pal('1p-vs-weather');
+    await R.press('ArrowDown');
+    await R.press('ArrowRight', 2);                            // TIME: RANDOM -> NIGHT -> DUSK
+    const w4 = await R.vs();
+    await R.pal('1p-vs-time');
+    await R.press('ArrowDown');                                // wraps to KICK OFF
+    const w5 = await R.vs();
+    await R.press('ArrowUp');                                  // wraps to TIME
+    const w6 = await R.vs();
+    await R.press('ArrowDown');
+    await R.press('ArrowLeft');                                // KICK OFF row: LEFT opens the squad
+    const sq2 = await R.ui();
+    await R.press('Escape');
+    const w7 = await R.vs();
+    R.check('1P match-up rows: UP/DOWN KICK OFF / WEATHER / TIME (wrapping); LEFT/RIGHT change WEATHER (RANDOM CLEAR RAIN SNOW WINDY) and TIME (RANDOM NIGHT DUSK DAY) there; the squad shortcut still works on KICK OFF; the choice is kept',
+      w0.row === 0 && w0.weather === 'RANDOM' && w0.time === 'RANDOM' && w1.row === 1 && w2.screen === 'vs' && w2.weather === 'WINDY' && w3.weather === 'RAIN' &&
+      w4.row === 2 && w4.time === 'DUSK' && w5.row === 0 && w6.row === 2 && sq2.screen === 'squad' && sq2.club === 0 && w7.screen === 'vs' && w7.row === 0 &&
+      w7.weather === 'RAIN' && w7.time === 'DUSK' && /WEATHER/.test(wText) && /RAIN/.test(wText) && /THE BALL SKIDS ON/.test(wText) && /KICK OFF/.test(wText),
+      JSON.stringify([w0, w2, w3, w4, w7]));
     await R.press('Enter');
     await R.frames(10);
+    const mwx = await R.wx();
     const mi = await R.matchInfo();
     const prof = await page.evaluate(async (d) => {
       const T = await import('./src/teams/teams.js');
@@ -418,18 +461,24 @@ async function runSuite(browser, run) {
     R.check('1P kick-off: club match, human team 0 only, difficulty HARD reaches the CPU profile',
       mi.ok && mi.screen === 1 && mi.mode === '1p' && mi.diff === 'hard' && mi.ctrl0 && mi.noCtrl1 && !mi.two && !mi.text && mi.lock.join() === '-1,-1' &&
       mi.skill[0] === prof.p0 && mi.skill[1] === prof.p1 && prof.p1 !== prof.easy1, JSON.stringify({ mode: mi.mode, diff: mi.diff }));
+    R.check('1P kick-off: the feel option is on (jockeying CPU, quick passes, receive assist)', mi.feel === true, `m.feel ${mi.feel}`);
     const coastCode = TEAM_CLUBS[10].code;
     R.check('1P: HUD codes in the club chips, scorer names from the edits, kits painted with the club colours',
       mi.info[0] === `CAZ/${mi.chips[0]}` && mi.info[1] === `${coastCode}/${mi.chips[1]}` && mi.pname.some((n) => / TEST-XABC$/.test(n)) &&
       mi.homeShirt && mi.sheets.every((n) => n > 20) && (await R.kitHash()) !== bootKits, `info ${mi.info}; sheets ${mi.sheets}`);
+    R.check('1P kick-off carries the match-up\'s RAIN at DUSK: engine grip / speed, rain particles, warm dark ambient, muddy pitch',
+      mwx.w === 'RAIN' && mwx.t === 'DUSK' && mwx.grip < 1 && mwx.speed < 1 && mwx.wind === 0 && mwx.pKind === 1 && mwx.pCount > 0 && mwx.amb[0] > mwx.amb[2] && mwx.pitch === 'M',
+      JSON.stringify(mwx));
     await R.pal('1p-match');
     await R.toResult();
     await R.pal('1p-result');
     await R.press('Enter');
     await R.frames(4);
+    const rwx = await R.wx();
     const re = await R.matchInfo();
     R.check('rematch: same clubs, sides and difficulty, new seed, kits still painted',
       re.ok && re.home === 0 && re.away === 10 && re.diff === 'hard' && re.seed !== mi.seed && re.ctrl0 && re.noCtrl1 && re.sheets.every((n) => n > 20) &&
+      rwx.w === 'RAIN' && rwx.t === 'DUSK' &&
       (await page.evaluate(() => __pf.match.score[0] + __pf.match.score[1] === 0)));
     await R.toResult();
     await R.press('Escape');
@@ -440,7 +489,19 @@ async function runSuite(browser, run) {
 
   // ---- 2 PLAYERS: P1 pick, P2 pick (mirror), squads from vs, kick-off, pause, quit -----------
   {
+    // 2 PLAYERS opens the VERSUS / TOGETHER VS CPU choice (phase 3.2); VERSUS is the 2P match.
     await R.title(1);
+    const md = await R.ui();
+    const mdc = await page.evaluate(() => __pf.teams.ui.mode);
+    await R.pal('2p-mode');
+    await R.press('Enter');
+    const a0 = await R.ui();
+    await R.press('Escape');
+    const md2 = await R.ui();
+    await R.press('Enter');
+    R.check('2 PLAYERS: the VERSUS / TOGETHER VS CPU choice first (cursor on VERSUS); ENTER -> PLAYER 1 pick; ESC on that pick returns to the choice',
+      md.screen === 'mode' && mdc === 0 && a0.screen === 'pick' && a0.kind === '2p' && a0.role === 0 && md2.screen === 'mode',
+      JSON.stringify({ md: md.screen, mdc, a0: a0.screen, k: a0.kind, md2: md2.screen }));
     const a = await R.ui();
     await R.pal('2p-pick-p1');
     await R.pickTo(3);
@@ -464,8 +525,22 @@ async function runSuite(browser, run) {
     const v2 = await R.ui();
     R.check('2P: RIGHT opens player 2\'s squad, LEFT player 1\'s, ESC back to the match-up',
       s1.screen === 'squad' && s1.club === 3 && s0.screen === 'squad' && s0.club === 3 && v2.screen === 'vs');
+    // RANDOM weather and time (the session kept RAIN / DUSK): picked from the match seed at
+    // kick-off (the suite's RANDOM -> CLEAR NIGHT hook off for this match)
+    const v4 = await R.vs();
+    await R.press('ArrowDown'); await R.press('ArrowLeft', 2);   // RAIN -> CLEAR -> RANDOM
+    await R.press('ArrowDown'); await R.press('ArrowLeft', 2);   // DUSK -> NIGHT -> RANDOM
+    const v5 = await R.vs();
+    await R.pal('2p-vs-random');
+    await page.evaluate(() => { __pf.weather.off = false; });
     await R.press('Enter');
     await R.frames(10);
+    await page.evaluate(() => { __pf.weather.off = true; });
+    const rnd = await R.wx();
+    const want = await page.evaluate(async (seed) => (await import('./src/weather.js')).pickWeather(seed), rnd.seed);
+    R.check('2P match-up: the session kept RAIN / DUSK; RANDOM / RANDOM is picked from the match seed at kick-off (ENTER from the TIME row)',
+      v4.weather === 'RAIN' && v4.time === 'DUSK' && v5.weather === 'RANDOM' && v5.time === 'RANDOM' && v5.row === 2 &&
+      rnd.w === want.weather && rnd.t === want.time && ['CLEAR', 'RAIN', 'SNOW', 'WINDY'].includes(rnd.w), JSON.stringify({ v4, v5, rnd, want }));
     const mi = await R.matchInfo();
     const hp = await page.evaluate(async () => {
       const T = await import('./src/teams/teams.js');
@@ -488,11 +563,96 @@ async function runSuite(browser, run) {
     R.check('2P: pause, Q -> title with the default kits back', (await page.evaluate(() => __pf.app.screen === 0 && !__pf.input.twoPlayer)) && (await R.kitHash()) === bootKits);
   }
 
+  // ---- 2 PLAYERS -> TOGETHER VS CPU (co-op, phase 3.2): pick, pick, match-up, kick-off -------
+  {
+    const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.title(1);
+    const m0 = await R.ui();
+    const c0 = await page.evaluate(() => __pf.teams.ui.mode);
+    await R.press('ArrowDown');
+    const c1 = await page.evaluate(() => __pf.teams.ui.mode);
+    const mText = await texts();
+    await R.pal('coop-mode');
+    await R.press('Enter');
+    const a = await R.ui();
+    const aText = await texts();
+    await R.pal('coop-pick-you');
+    await R.pickTo(5);
+    await R.press('Enter');
+    const b = await R.ui();
+    const bText = await texts();
+    await R.pal('coop-pick-cpu');
+    await R.pickTo(12);
+    await R.press('Enter');
+    const v = await R.ui();
+    const vText = await texts();
+    const vs = await page.evaluate(() => { const s = __pf.teams.ui.vs.spec; return { home: s.home, away: s.away, humans: s.humans.join(), mate: s.mateLevel, diff: s.difficulty }; });
+    await R.pal('coop-vs');
+    R.check('TOGETHER VS CPU: choice (cursor kept on VERSUS, DOWN to TOGETHER) -> PICK YOUR TEAM -> PICK THE CPU TEAM -> match-up P1 + P2 v CPU',
+      m0.screen === 'mode' && c0 === 0 && c1 === 1 && /TOGETHER VS CPU/.test(mText) && /VERSUS/.test(mText) &&
+      a.screen === 'pick' && a.kind === 'coop' && a.role === 0 && /TOGETHER - PICK YOUR TEAM/.test(aText) &&
+      b.role === 1 && /TOGETHER - PICK THE CPU TEAM/.test(bText) && v.screen === 'vs' && v.picks.join() === '5,12' &&
+      /P1 \+ P2/.test(vText) && /CPU/.test(vText) && vs.humans === '2,0',
+      JSON.stringify({ c0, c1, kind: a.kind, picks: v.picks, vs }));
+    // ESC walks back: match-up -> CPU pick -> your pick -> the choice (cursor still on TOGETHER)
+    await R.press('Escape'); const e1 = await R.ui();
+    await R.press('Escape'); const e2 = await R.ui();
+    await R.press('Escape'); const e3 = await R.ui();
+    const c3 = await page.evaluate(() => __pf.teams.ui.mode);
+    R.check('co-op: ESC walks back match-up -> CPU pick -> your pick -> the choice (TOGETHER kept)',
+      e1.screen === 'pick' && e1.role === 1 && e2.screen === 'pick' && e2.role === 0 && e3.screen === 'mode' && c3 === 1,
+      JSON.stringify([e1.screen + e1.role, e2.screen + e2.role, e3.screen, c3]));
+    await R.press('Enter'); await R.press('Enter'); await R.press('Enter');
+    const v2 = await R.ui();
+    await R.press('Enter');
+    await R.frames(10);
+    const mi = await R.matchInfo();
+    const co = await page.evaluate(() => { const t = __pf.match.teams[0]; return { h2: t.h2.ctrl === __pf.input.slots[1], s: [t.selected, t.h2.selected] }; });
+    const pr = await page.evaluate(async (d) => {
+      const T = await import('./src/teams/teams.js');
+      const s = T.matchSpec(__pf.teams.edits, 5, 12, [2, 0], d, 1);
+      return [JSON.stringify(s.profiles[0]), JSON.stringify(s.profiles[1])];
+    }, vs.diff);
+    R.check('co-op kick-off: app mode coop, engine 1P with P2 as ctrl0b on the home club, CPU away; two-player keys; feel on; profiles from matchSpec [2, 0]',
+      v2.screen === 'vs' && mi.ok && mi.screen === 1 && mi.appMode === 'coop' && mi.mode === '1p' && mi.ctrl0 && mi.noCtrl1 && co.h2 && co.s[0] !== co.s[1] &&
+      mi.two && mi.feel === true && mi.lock.join() === '-1,-1' && mi.home === 5 && mi.away === 12 && mi.skill[0] === pr[0] && mi.skill[1] === pr[1] && mi.sheets.every((n) => n > 20),
+      JSON.stringify({ appMode: mi.appMode, mode: mi.mode, two: mi.two, h2: co.h2, sel: co.s, home: mi.home, away: mi.away }));
+    await R.pal('coop-match');
+    // both keyboards: W moves P1's player up, the down arrow P2's player down
+    // Auto-switch may hand either human a different player mid-window (the ball is live), which
+    // would measure a player nobody drove: retry (up to 4 tries) until both selections held.
+    let y0, d1 = 0, d2 = 0, held = false, tries = 0;
+    await page.evaluate(() => __pf.step(200));
+    while (!held && tries++ < 4) {
+      y0 = await page.evaluate(() => { const t = __pf.match.teams[0]; return { s1: t.selected, s2: t.h2.selected, y: t.players.map((p) => p.y) }; });
+      await page.keyboard.down('KeyW'); await page.keyboard.down('ArrowDown');
+      await R.frames(30);
+      await page.keyboard.up('KeyW'); await page.keyboard.up('ArrowDown');
+      const y1 = await page.evaluate(() => { const t = __pf.match.teams[0]; return { s1: t.selected, s2: t.h2.selected, y: t.players.map((p) => p.y) }; });
+      held = y1.s1 === y0.s1 && y1.s2 === y0.s2;
+      d1 = y1.y[y0.s1] - y0.y[y0.s1]; d2 = y1.y[y0.s2] - y0.y[y0.s2];
+      if (!held) await R.frames(20);
+    }
+    R.check('co-op: WASD drives P1\'s player and the arrows P2\'s, at the same time', held && d1 < -8 && d2 > 8, `P1 #${y0.s1} dy ${d1.toFixed(1)}, P2 #${y0.s2} dy ${d2.toFixed(1)}, selections held ${held} after ${tries} tries`);
+    await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      while (m.state !== ST.FULLTIME && g++ < 40000) { if (m.score[0] < m.score[1] + 2) m.score[0] = m.score[1] + 2; m.skip = true; __pf.step(1); }
+    });
+    await R.toResult();
+    const rText = await texts();
+    await R.pal('coop-result');
+    R.check('co-op result: the 1P verdict (YOU WIN!)', /YOU WIN!/.test(rText), rText.slice(0, 120));
+    await R.press('Escape');
+    await R.frames(4);
+    R.check('co-op: result ESC -> title, two-player keys off, default kits back',
+      (await page.evaluate(() => __pf.app.screen === 0 && !__pf.input.twoPlayer && __pf.app.mode === 'demo')) && (await R.kitHash()) === bootKits);
+  }
+
   // ---- corrupt teams save -> defaults, no errors -------------------------------------------
   {
     await page.evaluate((k) => localStorage.setItem(k, '{"v":1,"clubs":[{"name":"X"}]'), KEY);
     await reload();
-    await R.title(4);
+    await R.title(5);
     const e = await R.edits();
     const raw = await page.evaluate((k) => localStorage.getItem(k), KEY);
     R.check('a corrupt teams save loads as the defaults (left untouched until a change)',

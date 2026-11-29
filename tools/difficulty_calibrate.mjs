@@ -1,5 +1,5 @@
 // Club-match difficulty calibration (1 PLAYER, src/teams/teams.js LEVELS).
-//   node tools/difficulty_calibrate.mjs [matchesPerLevel=800] [--levels '[{..},..]'] [--no-check] [--no-played]
+//   node tools/difficulty_calibrate.mjs [matchesPerLevel=800] [--levels '[{..},..]'] [--no-check] [--no-played] [--no-feel]
 //
 // The proxy: the human side is played entirely by the AI with the human side's profile
 // (createMatch with no ctrl), against the CPU side at each level. Per level the matches are
@@ -25,6 +25,10 @@
 // the ball. Bands: the new mates make > 20% more tackles, crowding no more than 2 points
 // higher, and the bot's goal difference and goals conceded no worse.
 // --levels merges per-level overrides into LEVELS (tuning only).
+// Every match has the createMatch option `feel` on, as the game plays a club match (main.js);
+// --no-feel turns it off (the numbers before docs/specs/feel-1-space-and-passing.md). It only
+// acts around a human, so the all-AI proxy rows are the same either way; the scripted-human
+// rows (old and new alike) play with it.
 
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
@@ -40,6 +44,7 @@ const PAIRS = [[0, 7], [8, 15]];         // BRK v DUN, PHV v BRN (5 v 1 star)
 const OLD = ['old EASY', 'old NORMAL', 'old HARD'];
 const TOL = 0.25;                        // in steps: "approximately" for the two anchors
 const SPACING = 0.25;                    // every gap within step +- 25%
+const FEEL_ON = !process.argv.includes('--no-feel');
 
 function matchup(i) {
   const k = i % 4, j = (i >> 2) & 1;
@@ -109,6 +114,7 @@ function playOne(e, cfg, i, played) {
   const spec = T.matchSpec(e, home, away, [true, false], cfg >= 3 ? cfg - 3 : 2, seed);
   const slot = played ? makeInputSlot() : null;
   const o = T.matchOpts(spec, slot, null, played === 'auto');
+  if (FEEL_ON) o.feel = true;
   const a = clubSetup(e, home), b = clubSetup(e, away);
   if (played === 'old' || (!played && cfg < 3)) {
     o.profiles[0] = humanProfile(a.profile);
