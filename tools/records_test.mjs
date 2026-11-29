@@ -422,25 +422,37 @@ function validRecords(x) {
   const s0 = S.defaultSettings();
   const s1 = clone(s0); S.cycleSetting(s1, 'commentary', 1); S.cycleSetting(s1, 'statsPage', -1); S.cycleSetting(s1, 'autoSwitch', 1); S.cycleSetting(s1, 'drawPens', 1); S.cycleSetting(s1, 'replays', 1);
   S.cycleSetting(s1, 'weather', -1);
+  // volume levels stop at their ends (wrap only when asked: ENTER), VIBRATION cycles
+  S.cycleSetting(s1, 'music', -1); S.cycleSetting(s1, 'effects', 1); S.cycleSetting(s1, 'effects', 1); S.cycleSetting(s1, 'effects', 1);
+  S.cycleSetting(s1, 'crowd', 1); S.cycleSetting(s1, 'crowd', 1); S.cycleSetting(s1, 'crowd', 1, true); S.cycleSetting(s1, 'vibration', 1);
+  const lv = { v: 1, music: 0 };
+  for (let i = 0; i < 12; i++) S.cycleSetting(lv, 'music', -1);
+  const lvLow = lv.music; S.cycleSetting(lv, 'music', -1, true);
   s1.difficulty = 4;
   const ok2 = S.storeSettings(st, s1);
   const sb = S.loadSettings(st);
   const decs = ['{"v":1}', '{"v":1,"commentary":false}', '{"v":2,"commentary":true}', '{"v":1,"commentary":"no"}', '{"v":1,"x":1}', '[]', 'null', '{"v":1,"statsPage":"off","commentary":true}', '{',
     '{"v":1,"autoSwitch":false,"difficulty":0}', '{"v":1,"difficulty":5}', '{"v":1,"difficulty":"2"}', '{"v":1,"autoSwitch":1}',
     '{"v":1,"drawPens":true}', '{"v":1,"drawPens":"on"}', '{"v":1,"replays":false}', '{"v":1,"replays":0}',
-    '{"v":1,"weather":"snow"}', '{"v":1,"weather":"SNOW"}', '{"v":1,"weather":"fog"}'];
+    '{"v":1,"weather":"snow"}', '{"v":1,"weather":"SNOW"}', '{"v":1,"weather":"fog"}',
+    '{"v":1,"music":0,"effects":10,"crowd":3}', '{"v":1,"music":11}', '{"v":1,"crowd":-1}', '{"v":1,"effects":5.5}', '{"v":1,"music":"6"}',
+    '{"v":1,"vibration":false}', '{"v":1,"vibration":"off"}'];
   const dres = decs.map((d) => S.decodeSettings(d));
-  const D = (o) => JSON.stringify(Object.assign({ v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, drawPens: false, replays: true, weather: 'random', difficulty: 2 }, o));
-  check('settings', same(s0, { v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, drawPens: false, replays: true, weather: 'random', difficulty: 2 }) &&
-    same(s1, { v: 1, commentary: false, statsPage: 'off', autoSwitch: false, drawPens: true, replays: false, weather: 'windy', difficulty: 4 }) && ok2 && same(sb, s1) &&
+  const base = { v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, drawPens: false, replays: true, weather: 'random', music: 6, effects: 8, crowd: 8, vibration: true, difficulty: 2 };
+  const D = (o) => JSON.stringify(Object.assign({}, base, o));
+  check('settings', same(s0, base) &&
+    same(s1, { v: 1, commentary: false, statsPage: 'off', autoSwitch: false, drawPens: true, replays: false, weather: 'windy', music: 5, effects: 10, crowd: 0, vibration: false, difficulty: 4 }) &&
+    ok2 && same(sb, s1) && lvLow === 0 && lv.music === 10 &&
     same(dres.map((x) => (x ? JSON.stringify(x) : null)), [JSON.stringify(s0), D({ commentary: false }), null, null, null, null, null,
       D({ statsPage: 'off' }), null, D({ autoSwitch: false, difficulty: 0 }), null, null, null, D({ drawPens: true }), null, D({ replays: false }), null,
-      D({ weather: 'snow' }), null, null]) &&
-    S.SETTING_ROWS.map((r) => r.key).join() === 'commentary,statsPage,autoSwitch,drawPens,replays,weather' &&
+      D({ weather: 'snow' }), null, null, D({ music: 0, effects: 10, crowd: 3 }), null, null, null, null, D({ vibration: false }), null]) &&
+    S.SETTING_ROWS.map((r) => r.key).join() === 'commentary,statsPage,autoSwitch,drawPens,replays,weather,music,effects,crowd,vibration' &&
+    S.SETTINGS_SCREEN.map((r) => r.label).join() === 'COMMENTARY,STATS PAGE,AUTO-SWITCH,SHOOT-OUTS,REPLAYS,WEATHER,MUSIC,EFFECTS,CROWD,VIBRATION,CONTROLS' &&
     same(S.loadSettings(thrower), s0) && S.storeSettings(thrower, s1) === false && S.SETTINGS_KEY === 'floodlight-fives.settings.v1',
-    'defaults ON / AUTO / AUTO-SWITCH ON / SHOOT-OUTS OFF / REPLAYS ON / WEATHER RANDOM / difficulty NORMAL (2); LEFT/RIGHT cycle (WEATHER LEFT wraps to WINDY); ' +
-    'strict decode (a missing known key takes its default, so saves from before AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER and the difficulty load; ' +
-    'weather random/clear/rain/snow/windy only); difficulty 0..4 only; blocked storage -> defaults, store false');
+    'defaults ON / AUTO / AUTO-SWITCH ON / SHOOT-OUTS OFF / REPLAYS ON / WEATHER RANDOM / MUSIC 6 / EFFECTS 8 / CROWD 8 / VIBRATION ON / difficulty NORMAL (2); ' +
+    'LEFT/RIGHT cycle (WEATHER LEFT wraps to WINDY; a volume stops at 0 and 10, ENTER wraps 10 -> 0); ' +
+    'strict decode (a missing known key takes its default, so saves from before AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER, the volumes, VIBRATION and the difficulty load; ' +
+    'weather random/clear/rain/snow/windy only; volumes whole 0..10 only); difficulty 0..4 only; the screen lists CONTROLS last; blocked storage -> defaults, store false');
   // settings fuzz: never throws
   const rng = new Rng(77); let threw = 0;
   for (let k = 0; k < 2000; k++) {
@@ -449,8 +461,9 @@ function validRecords(x) {
     a[p] = String.fromCharCode(32 + Math.floor(rng.next() * 95));
     try {
       const x = S.decodeSettings(a.join(''));
+      const lvl = (v) => Number.isInteger(v) && v >= 0 && v <= 10;
       if (x && !(x.v === 1 && [true, false].includes(x.commentary) && ['auto', 'off'].includes(x.statsPage) && [true, false].includes(x.autoSwitch) && [true, false].includes(x.drawPens) && [true, false].includes(x.replays) &&
-        [0, 1, 2, 3, 4].includes(x.difficulty))) threw++;
+        lvl(x.music) && lvl(x.effects) && lvl(x.crowd) && [true, false].includes(x.vibration) && [0, 1, 2, 3, 4].includes(x.difficulty))) threw++;
     } catch (e) { threw++; }
   }
   check('settings-fuzz', threw === 0, '2000 mutated settings: never throws, never returns a bad value');

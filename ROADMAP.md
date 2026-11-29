@@ -120,6 +120,17 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - NOT the stats page, NOT records.
 10. Final verification and ROADMAP/memory update. **Ask the user before pushing**, then rebuild Pages and smoke-test the live site.
 
+**Parallel lanes (the user chose 3, 4 Dec):**
+- **UI lane,** in the main folder on `main`: 1 → 2 → 7 music → 8.
+- **Career lane,** worktree `.worktrees/career` on branch `phase6-career`: 3.
+- **Engine lane,** worktree `.worktrees/engine` on branch `phase6-engine`: 4 → 5 → 6 → 7 celebrations.
+- Then 9 online last.
+
+How the lanes work:
+- The worktrees sit in `.worktrees/`, listed in `.git/info/exclude`; their `node_modules` is a symlink to the main one.
+- Every browser suite runs through the shared lock script (`blk.sh` in the session scratchpad), so suites never share ports at once.
+- Lane agents don't bump the sw.js VERSION and don't commit. I merge each branch into main, bump VERSION, run the full verification, then commit.
+
 **Not picked (do not do unless asked):** the play-test fix list (except the README Limits line), CPU skill moves, kit designer, CI, tidying main.js.
 
 **Facts from planning:**

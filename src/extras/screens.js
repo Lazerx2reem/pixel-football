@@ -5,11 +5,11 @@
 // y 1..16, content y TOP..202, footer rule at FOOT (206) with the prompt (or a message) at
 // y 211. Menus may allocate (strings, small arrays); nothing here runs during a match.
 
-import { rect, label, labelC, labelR, labelFit, hline, logGfx, hitKey } from '../ui.js';
+import { rect, label, labelC, labelR, labelFit, hline, logGfx, hitKey, hitRow } from '../ui.js';
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { frame, footer, row, crow, box, bar, SW, CX, MR } from '../career/screens.js';
-import { SETTING_ROWS } from '../settings.js';
+import { NA, ACTION_NAMES, DEFAULT_KEYS, keyName, liveCodes } from '../keys.js';
 import { ACHIEVEMENTS, topScorers, goalsFor } from '../records.js';
 
 const MODE_SHORT = { '1p': '1P', '2p': '2P', career: 'CAREER', coop: 'CO-OP' };
@@ -27,15 +27,17 @@ function star(r, x, y, t) {
 }
 
 // ---- menu -----------------------------------------------------------------------------------
+// Seven rows, 18 px apart (32..140), above the rule at 160 and the help line at 170. A row
+// that is not there yet (soon) is dimmer.
+const MENU_Y0 = 32, MENU_PITCH = 18;
 function drawMenu(r, u) {
   frame(r, 'EXTRAS', '');
   const rows = u.rows;
-  // five rows, 20 px apart (36..116), above the rule at 140
-  const y0 = 36;
-  for (let i = 0; i < rows.length; i++) crow(r, rows[i].label, CX, y0 + i * 20, u.sel === i, C.PALE, 180);
+  for (let i = 0; i < rows.length; i++) crow(r, rows[i].label, CX, MENU_Y0 + i * MENU_PITCH, u.sel === i, rows[i].soon ? C.SLATE : C.PALE, 180);
   const sel = rows[u.sel];
-  hline(r, 80, 140, SW - 160, C.NAVY);
-  if (sel) labelC(r, sel.help, CX, 150, C.PALE, 1);
+  const ry = MENU_Y0 + rows.length * MENU_PITCH + 2;
+  hline(r, 80, ry, SW - 160, C.NAVY);
+  if (sel) labelC(r, sel.help, CX, ry + 10, sel.soon ? C.STEEL : C.PALE, 1);
   footer(r, u, 'ENTER - OPEN   UP/DOWN - CHOOSE', 'ESC - TITLE');
 }
 
@@ -127,29 +129,119 @@ function drawAchievements(r, u) {
 }
 
 // ---- settings -------------------------------------------------------------------------------
-// Rows at 40 + i * 18: room for six (SETTINGS_MAX) above the rule at 152 and the help line.
-const SETTINGS_MAX = 6;
+// A window of u.setVisible rows from u.setTop (ui.js keeps the cursor in it), 18 px apart from
+// y 34; a small arrow above / below says there are more rows that way. Then the rule and the
+// selected row's help line. A volume row (level) shows ten pips and its number; a link row
+// (CONTROLS) shows what it opens.
+const SET_Y0 = 34, SET_PITCH = 18;
+
+// A 7x4 arrow pointing up (dir -1) or down (dir 1), centred on x.
+function arrow(r, x, y, dir, t) {
+  logGfx(x - 3, y, 7, 4, 'arrow');
+  for (let i = 0; i < 4; i++) {
+    const w = dir < 0 ? 1 + 2 * i : 7 - 2 * i;
+    rect(r, x - (w >> 1), y + i, w, 1, t, 1);
+  }
+}
+
+// Ten pips (0..10 lit) from x: 3 x 5 each, 4 px apart.
+function pips(r, v, x, y, on) {
+  logGfx(x, y + 1, 39, 5, 'pips');
+  for (let i = 0; i < 10; i++) rect(r, x + i * 4, y + 1, 3, 5, i < v ? (on ? C.G5 : C.G4) : C.SLATE, 1);
+}
+
 function drawSettings(r, u) {
-  const s = u.settings;
+  const s = u.settings, rows = u.setRows, vis = u.setVisible, top = u.setTop;
   frame(r, 'SETTINGS', 'SAVED AT ONCE');
-  for (let i = 0; i < SETTING_ROWS.length && i < SETTINGS_MAX; i++) {
-    const rw = SETTING_ROWS[i], y = 40 + i * 18, on = u.setSel === i;
+  for (let k = 0; k < vis; k++) {
+    const i = top + k;
+    if (i >= rows.length) break;
+    const rw = rows[i], y = SET_Y0 + k * SET_PITCH, on = u.setSel === i;
     row(r, rw.label, 56, y, on, C.CHALK, 300);
+    if (rw.id) {
+      // a link: ENTER opens it
+      labelC(r, rw.word, 276, y, on ? C.WHITE : C.PALE, 1);
+      label(r, '>', 310, y, on ? C.YELLOW : C.STEEL, 1);
+      continue;
+    }
     if (on) { hitKey(228, y - 4, 22, 15, UI.LEFT); hitKey(302, y - 4, 22, 15, UI.RIGHT); }
     let vi = rw.values.indexOf(s[rw.key]);
     if (vi < 0) vi = 0;
     const w = rw.words[vi];
     label(r, '<', 236, y, on ? C.YELLOW : C.STEEL, 1);
-    labelC(r, w, 276, y, w === 'OFF' ? C.SALMON : C.G5, 1);
+    if (rw.level) {
+      pips(r, rw.values[vi], 247, y, on);
+      labelR(r, w, 305, y, w === 'OFF' ? C.SALMON : C.G5);
+    } else labelC(r, w, 276, y, w === 'OFF' ? C.SALMON : C.G5, 1);
     label(r, '>', 310, y, on ? C.YELLOW : C.STEEL, 1);
   }
-  const sel = SETTING_ROWS[u.setSel];
-  hline(r, 80, 40 + SETTINGS_MAX * 18 + 4, SW - 160, C.NAVY);
-  if (sel) labelC(r, sel.help, CX, 40 + SETTINGS_MAX * 18 + 14, C.PALE, 1);
-  footer(r, u, 'LEFT/RIGHT - CHANGE   UP/DOWN - CHOOSE', 'ESC - BACK');
+  // more rows above / below the window
+  if (top > 0) arrow(r, CX, SET_Y0 - 12, -1, C.YELLOW);
+  if (top + vis < rows.length) arrow(r, CX, SET_Y0 + vis * SET_PITCH - 7, 1, C.YELLOW);
+  const sel = rows[u.setSel];
+  const ry = SET_Y0 + vis * SET_PITCH + 2;
+  hline(r, 80, ry, SW - 160, C.NAVY);
+  if (sel) labelC(r, sel.help, CX, ry + 10, C.PALE, 1);
+  if (sel && sel.id) footer(r, u, 'ENTER - OPEN   UP/DOWN - CHOOSE', 'ESC - BACK');
+  else footer(r, u, 'LEFT/RIGHT - CHANGE   UP/DOWN - CHOOSE', 'ESC - BACK');
 }
 
-const DRAW = { menu: drawMenu, records: drawRecords, achievements: drawAchievements, settings: drawSettings };
+// ---- controls (key bindings) ----------------------------------------------------------------
+// Column heads at 24, the rule at 34, the eight actions 14 px apart from 40 (a P1 and a P2 key
+// box each), the rule at 152, RESET TO DEFAULTS at 160 and BACK at 176, then a line about the
+// selected row (or the PRESS A KEY prompt) at 192.
+const CTL_Y0 = 40, CTL_PITCH = 14, CTL_X = [210, 300], CTL_W = 72;
+const CTL_ROW_Y = [160, 176];
+
+function keyBox(r, cx, y, text, sel, wait, t) {
+  const x = cx - (CTL_W >> 1);
+  if (sel) {
+    rect(r, x, y - 3, CTL_W, 13, wait ? C.YELLOW : C.PALE, 1);
+    rect(r, x + 1, y - 2, CTL_W - 2, 11, C.NIGHT, 1);
+  }
+  if (wait) { if (Math.floor(t * 3) & 1) labelC(r, '?', cx, y, C.YELLOW, 1); return; }
+  labelC(r, text, cx, y, sel ? C.WHITE : C.CHALK, 1);
+}
+
+function drawControls(r, u, t) {
+  const b = u.keys;
+  frame(r, 'CONTROLS', 'KEYBOARD - PADS AND TOUCH STAY THE SAME');
+  label(r, 'ACTION', 56, 24, C.STEEL, 1);
+  labelC(r, 'PLAYER 1', CTL_X[0], 24, C.STEEL, 1);
+  labelC(r, 'PLAYER 2', CTL_X[1], 24, C.STEEL, 1);
+  hline(r, 6, 34, SW - 12, C.NAVY);
+  for (let a = 0; a < NA; a++) {
+    const y = CTL_Y0 + a * CTL_PITCH, on = u.ctlRow === a;
+    hitRow(44, y - 3, 300, 13, on, 0);
+    if (on) { bar(r, 44, y, 300); label(r, '>', 47, y, C.YELLOW, 1); }
+    label(r, ACTION_NAMES[a], 56, y, on ? C.WHITE : C.CHALK, 1);
+    for (let p = 0; p < 2; p++) {
+      const cs = on && u.ctlCol === p;
+      if (on) hitRow(CTL_X[p] - (CTL_W >> 1), y - 3, CTL_W, 13, u.ctlCol === p, 1);
+      keyBox(r, CTL_X[p], y, keyName(p === 0 ? b.p1[a] : b.p2[a]), cs, cs && u.waiting, t);
+    }
+  }
+  hline(r, 80, 152, SW - 160, C.NAVY);
+  crow(r, 'RESET TO DEFAULTS', CX, CTL_ROW_Y[0], u.ctlRow === NA, C.PALE, 180);
+  crow(r, 'BACK', CX, CTL_ROW_Y[1], u.ctlRow === NA + 1, C.PALE, 180);
+  // the line about the selected row
+  let info = '', tint = C.PALE;
+  if (u.waiting) {
+    info = 'P' + (u.ctlCol + 1) + ' ' + ACTION_NAMES[u.ctlRow] + ': PRESS A KEY - ESC CANCELS';
+    tint = C.YELLOW;
+  } else if (u.ctlRow < NA) {
+    // the default, and the extra key that works too while the action keeps its default
+    const p = u.ctlCol, a = u.ctlRow, oneP = p === 0 && a < 4, live = liveCodes(b, p, a, !oneP);
+    info = 'P' + (p + 1) + ' ' + ACTION_NAMES[a] + ' - DEFAULT ' + keyName(DEFAULT_KEYS[p][a]);
+    if (live.length > 1) info += ' - ' + (oneP ? 'IN 1 PLAYER ' : '') + keyName(live[1]) + ' WORKS TOO';
+  } else if (u.ctlRow === NA) info = 'DEFAULTS: P1 WASD SPACE J K L  -  P2 ARROWS , . / ;';
+  else info = 'BACK TO SETTINGS - CHANGES ARE SAVED AT ONCE';
+  labelFit(r, info, 10, 192, SW - 20, tint, 1);
+  if (u.waiting) footer(r, u, 'ESC - CANCEL', '');
+  else footer(r, u, 'ENTER - CHANGE   ARROWS - CHOOSE', 'ESC - BACK');
+}
+
+const DRAW = { menu: drawMenu, records: drawRecords, achievements: drawAchievements, settings: drawSettings, controls: drawControls };
 
 export function drawExtras(r, u, t) {
   const fn = DRAW[u.screen];

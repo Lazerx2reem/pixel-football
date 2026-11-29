@@ -1,13 +1,35 @@
 // All sound is synthesized with WebAudio - no samples. The context is created
 // lazily on the first key / click / pad press (autoplay policy) and resumed there.
+//
+// The graph: three buses into `master` (M mutes it):
+//   music  the MUSIC setting (no sources yet: a later phase plays the title / menu music here)
+//   sfx    every effect (kicks, whistles, saves, the goal tune), the EFFECTS setting
+//   crowd  the crowd bed (its own swell gain and filter feed it), the CROWD setting
+// setVolumes(music, effects, crowd) takes the settings' 0..10 levels; volumeGain maps a level
+// to a gain (0 silent, 8 the mix as it always was: AUDIO.sfx for the effects, AUDIO.crowd for
+// the crowd). A change ramps the bus gains at once; nothing is rebuilt.
 
 import { AUDIO } from './config.js';
+
+// A 0..10 volume level -> a gain factor: 0 silent, then 3 dB a step, 1 at level 8 (2 at 10).
+export const VOL_REF = 8;
+export function volumeGain(v) {
+  if (!(v > 0)) return 0;
+  const l = v > 10 ? 10 : v;
+  return Math.pow(10, (3 * (l - VOL_REF)) / 20);
+}
+const MUSIC_BASE = 0.5;     // the music bus at level 8 (the default 6 is half of it)
 
 export class Sfx {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.sfx = null;
+    this.music = null;          // the music bus
+    this.crowd = null;          // the crowd bus (crowdGain -> crowd -> master)
+    // the volume levels (settings, 0..10) and the bus gains they give
+    this.vol = { music: 6, effects: 8, crowd: 8 };
+    this.gains = { music: 0.5, sfx: 0.5, crowd: 0.5 };
     this.crowdGain = null;
     this.crowdFilter = null;
     this.noise = null;
@@ -16,6 +38,28 @@ export class Sfx {
     this.want = 0.5;          // ...and the level asked for; set the field, then call updateCrowd()
     this.excite = 0; this.want = 0;
     this.failed = false;
+    this._gains();
+  }
+
+  // The bus gains for the levels in this.vol.
+  _gains() {
+    const v = this.vol, g = this.gains;
+    g.music = MUSIC_BASE * volumeGain(v.music);
+    g.sfx = AUDIO.sfx * volumeGain(v.effects);
+    g.crowd = volumeGain(v.crowd);
+  }
+
+  // MUSIC / EFFECTS / CROWD levels (0..10) from the settings: applied at once (a short ramp)
+  // when the sound is running, else when it starts.
+  setVolumes(music, effects, crowd) {
+    const v = this.vol;
+    v.music = music; v.effects = effects; v.crowd = crowd;
+    this._gains();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, g = this.gains;
+    this.music.gain.setTargetAtTime(g.music, t, 0.02);
+    this.sfx.gain.setTargetAtTime(g.sfx, t, 0.02);
+    this.crowd.gain.setTargetAtTime(g.crowd, t, 0.02);
   }
 
   // Call from a user gesture.
@@ -33,8 +77,14 @@ export class Sfx {
       this.master.gain.value = this.muted ? 0 : AUDIO.master;
       this.master.connect(ctx.destination);
       this.sfx = ctx.createGain();
-      this.sfx.gain.value = AUDIO.sfx;
+      this.sfx.gain.value = this.gains.sfx;
       this.sfx.connect(this.master);
+      this.music = ctx.createGain();
+      this.music.gain.value = this.gains.music;
+      this.music.connect(this.master);
+      this.crowd = ctx.createGain();
+      this.crowd.gain.value = this.gains.crowd;
+      this.crowd.connect(this.master);
 
       // 2 s of noise, shared by the crowd bed and every percussive sound.
       const len = ctx.sampleRate * 2;
@@ -61,7 +111,7 @@ export class Sfx {
       const lfoGain = ctx.createGain();
       lfoGain.gain.value = AUDIO.crowd * 0.35;
       lfo.connect(lfoGain); lfoGain.connect(g.gain);
-      src.connect(bp); bp.connect(g); g.connect(this.master);
+      src.connect(bp); bp.connect(g); g.connect(this.crowd);
       src.start(); lfo.start();
       if (ctx.state === 'suspended') ctx.resume();
     } catch (e) {

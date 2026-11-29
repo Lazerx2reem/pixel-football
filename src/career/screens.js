@@ -21,6 +21,7 @@ import * as M from './model.js';
 import * as F from './flow.js';
 import { tieWinner } from './schedule.js';
 import { EXTRAS, ACADEMY_POT, potStars, academyCost } from './extras.js';
+import { keyLabel } from '../keys.js';
 
 export const POS3 = ['GK', 'DF', 'FW'];
 export const SLOT3 = ['GK', 'DF', 'DF', 'FW', 'FW'];
@@ -338,7 +339,7 @@ function drawWizType(r, u) {
   const sel = u.wiz.mode === 'manager' ? 0 : 1;
   const opts = [
     ['MANAGER', 'TAKE ANY CLUB. PICK THE FIVE AND THE TACTIC,', 'BUY AND SELL, MEET THE BOARD OBJECTIVE.', 'PLAY MATCHES WITH THE WHOLE TEAM OR QUICK-SIM.'],
-    ['PRO', 'CREATE A 17-YEAR-OLD FORWARD OR DEFENDER AT A', 'SMALL CLUB. YOU CONTROL ONLY HIM: SPACE CALLS', 'FOR THE BALL. EARN XP, SPEND SKILL POINTS.'],
+    ['PRO', 'CREATE A 17-YEAR-OLD FORWARD OR DEFENDER AT A', 'SMALL CLUB. YOU CONTROL ONLY HIM: ' + keyLabel(0, 'pass') + ' CALLS', 'FOR THE BALL. EARN XP, SPEND SKILL POINTS.'],
   ];
   for (let i = 0; i < 2; i++) {
     const y = 44 + i * 78;
@@ -630,9 +631,9 @@ function drawPrematch(r, u, t) {
   }
   // footer info
   const youRow = u.state.mode === 'manager'
-    ? 'YOU CONTROL THE WHOLE TEAM - SPACE SWITCHES PLAYER'
-    : 'YOU CONTROL ONLY ' + F.dispName(ps.players[ps.proId]) + ' - SPACE CALLS FOR IT';
-  labelC(r, youRow, CX, 162, C.PALE, 1);
+    ? 'YOU CONTROL THE WHOLE TEAM - ' + keyLabel(0, 'pass') + ' SWITCHES PLAYER'
+    : 'YOU CONTROL ONLY ' + F.dispName(ps.players[ps.proId]) + ' - ' + keyLabel(0, 'pass') + ' CALLS FOR IT';
+  labelFit(r, youRow, 10, 162, SW - 20, C.PALE, 1);
   // tactics: 'TACTIC BALANCED  -  CAS ATTACKING'
   const me = sp.human === 0 ? sp.home : sp.away, opp = sp.human === 0 ? sp.away : sp.home;
   const tMe = TACTICS[ps.clubs[me].tactic] || '-', tOpp = TACTICS[ps.clubs[opp].tactic] || '-';

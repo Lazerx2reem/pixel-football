@@ -17,6 +17,9 @@ browsers block ES modules on `file://`. To play a friend on another computer, st
 
 ## Controls
 
+The keyboard keys below are the defaults; **EXTRAS → SETTINGS → CONTROLS** changes them (see
+Changing the keys). The gamepad buttons and the touch controls are fixed.
+
 | | Player 1 | Player 2 (2 players: versus or together) | Gamepad |
 |---|---|---|---|
 | Move | `W` `A` `S` `D` (arrows too in 1-player) | Arrow keys | Left stick or d-pad |
@@ -86,7 +89,31 @@ browsers block ES modules on `file://`. To play a friend on another computer, st
 | `F` | fullscreen |
 | `` ` `` | frame-time overlay |
 
-Sound starts on your first key press (browsers do not allow it sooner).
+Sound starts on your first key press (browsers do not allow it sooner). The music, effects
+and crowd have their own volumes in SETTINGS.
+
+A gamepad rumbles (where the browser supports it): briefly when your player kicks the ball,
+a bit more when he wins it with a tackle or a steal, and for longer when your side scores.
+**SETTINGS → VIBRATION: OFF** turns it off.
+
+### Changing the keys
+
+**EXTRAS → SETTINGS → CONTROLS** lists the eight actions (UP, DOWN, LEFT, RIGHT, PASS, SHOOT,
+SPRINT, SKILL) with a column for player 1 and one for player 2. `↑` `↓` `←` `→` choose a key,
+`Enter` on it waits for the next key you press (`Esc` cancels), and that key is bound at once
+and saved (`floodlight-fives.keys.v1`). Every hint in the game (the title screen, training,
+the team and cup screens) then shows your keys.
+
+- The menu and global keys cannot be used: `Esc`, `Enter`, `Backspace`, `M`, `T`, `F`, `Q`,
+  `P` and `` ` `` (the screen says what each one does). Neither can keys such as `Tab`,
+  `Caps Lock`, `Ctrl`, `Alt` or the function keys.
+- A key another action already uses (either player's) **swaps**: the other action takes the
+  old key, and the screen says so (*SWAPPED: P1 SKILL IS NOW K*).
+- The second keys in the table (`C`, `V`, `B`, right `Shift`, and the arrows for player 1 in
+  a 1-player match) work while that action keeps its default key and no other action uses them.
+- **RESET TO DEFAULTS** puts every key back. A damaged entry loads as the defaults.
+- The menus always use the arrows / `W` `A` `S` `D`, `Enter` / `Space` / `J` and `Esc`, whatever
+  the bindings.
 
 ### Touch controls (phones and tablets)
 
@@ -220,8 +247,9 @@ the career's results; the career save is never touched.
 ## Settings
 
 **EXTRAS → SETTINGS**: `↑` `↓` choose, `←` `→` or `Enter` change, saved at once
-(`floodlight-fives.settings.v1`). If the browser blocks storage the change still applies
-until the page is closed, and the screen says COULD NOT SAVE (STORAGE BLOCKED).
+(`floodlight-fives.settings.v1`). The list scrolls: seven rows show at a time, and a small
+arrow above or below says there are more. If the browser blocks storage the change still
+applies until the page is closed, and the screen says COULD NOT SAVE (STORAGE BLOCKED).
 
 | Setting | | Default |
 |---|---|---|
@@ -231,6 +259,14 @@ until the page is closed, and the screen says COULD NOT SAVE (STORAGE BLOCKED).
 | SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls) | OFF |
 | REPLAYS | a replay after every goal (see Goal replays) | ON |
 | WEATHER | the weather a friendly's match-up screen starts on (see Weather) | RANDOM |
+| MUSIC | music volume, OFF and 1-10 (the title and menu music comes in a later update) | 6 |
+| EFFECTS | kicks, whistles, saves and the goal tune, OFF and 1-10 | 8 |
+| CROWD | the crowd in the stands, OFF and 1-10 | 8 |
+| VIBRATION | gamepad rumble on kicks, tackles and goals | ON |
+| CONTROLS | opens the key bindings (see Changing the keys) | |
+
+The volumes go up about 3 dB a step (8 is the game's usual mix, 10 twice as loud, OFF
+silent); `←` `→` stop at OFF and 10, `Enter` steps up and wraps round. `M` still mutes all of it.
 
 The title screen's DIFFICULTY is kept in the same entry.
 
@@ -272,7 +308,9 @@ from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
   (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER and TIME rows.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
-**EXTRAS** on the title screen opens TRAINING, RECORDS, ACHIEVEMENTS and SETTINGS (see above and below).
+**EXTRAS** on the title screen opens TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS,
+SETTINGS and SAVES (see above and below). CHALLENGES and SAVES are greyed out: they come in a
+later update.
 
 **TEAMS** on the title screen opens the same picker; `Enter` on a club opens its squad:
 
@@ -470,10 +508,13 @@ src/
   procgen.js     all art, drawn in code as palette indices; atlas layout
   scene.js       camera, draw order, lights
   ui.js          HUD, menus, bitmap text
-  input.js       keyboard and gamepad
+  input.js       keyboard and gamepad: the key table built from the bindings, key capture for
+                 the CONTROLS screen, gamepad rumble
+  keys.js        key bindings: the defaults, names, refusals and swaps, saving with a strict
+                 validator, the key names every hint shows
   touch.js       touch controls: the stick and buttons (a pad for player 1), menu taps and
                  swipes, the hidden text field for names
-  audio.js       WebAudio synthesis: kick, whistle, crowd, goal jingle
+  audio.js       WebAudio synthesis: kick, whistle, crowd, goal jingle; the music, effects and crowd volumes
   stats.js       match stats for the result screen (possession, passes, player of the match)
   commentary.js  the commentary ticker: every line built at kick-off, picked per event
   records.js     records and achievements: what counts, saving with a strict validator
@@ -503,7 +544,7 @@ src/
     teams.js     the user's edits (names, codes, line-ups, tactics), saving, match setup
     ui.js        team screens' input and navigation
     screens.js   team screens' drawing
-  extras/        EXTRAS: records, achievements and settings screens
+  extras/        EXTRAS: records, achievements, settings and controls screens
     ui.js        input and navigation
     screens.js   drawing
   tournament/    the SUMMER CUP
@@ -541,6 +582,7 @@ tools/
   replay_test.mjs      goal replays: frame layout, ring, interpolation, a real goal replayed
   playtest_extras.mjs  headless browser run: EXTRAS screens, stats page, commentary, records
   playtest_pwa.mjs     manifest, icons, service worker, offline start, precache list
+  playtest_controls.mjs the CONTROLS screen and key bindings: rebinding, refusals, swaps, hints, matches, rumble
   tournament_test.mjs  SUMMER CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
   playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
@@ -599,6 +641,7 @@ npm run test:tournament-ui       # the SUMMER CUP screens and cup matches in hea
 npm run test:training            # training logic: tutorial steps, drill scoring, under a second
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
+npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
 npm run test:ws                  # the online server's WebSocket framing, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
@@ -606,10 +649,10 @@ npm run icons                    # re-render icons/ (only when the art changes)
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/` and `.playtest/training/`.
+`.playtest/tournament/`, `.playtest/training/` and `.playtest/controls/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

@@ -5,7 +5,8 @@
 import { DT, MAX_STEPS_PER_FRAME, TEAM_INFO, REPLAY } from './config.js';
 import { Renderer } from './renderer.js';
 import { Scene } from './scene.js';
-import { Input, UI } from './input.js';
+import { Input, UI, RUMBLE } from './input.js';
+import { loadKeys } from './keys.js';
 import { Sfx } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, matchOver } from './sim/match.js';
@@ -115,8 +116,16 @@ async function boot() {
   // Settings are read once here (never written at boot); EXTRAS -> SETTINGS hands back changes.
   // The title's DIFFICULTY row is a stored setting too (app.diff is the live copy): a change
   // there is saved at once, and the SETTINGS screen hands back its object with it kept.
+  // The sound levels and VIBRATION follow the settings (here, and at every change); the players'
+  // keys are read once here too (EXTRAS -> SETTINGS -> CONTROLS hands changes to the input).
   let settings = loadSettings(storage);
-  const extrasUi = createExtrasUi({ input, sfx, storage, onSettings: (s) => { s.difficulty = app.diff; settings = s; } });
+  function applySettings(s) {
+    sfx.setVolumes(s.music, s.effects, s.crowd);
+    input.vibration = s.vibration === true;
+  }
+  applySettings(settings);
+  input.setBindings(loadKeys(storage));
+  const extrasUi = createExtrasUi({ input, sfx, storage, onSettings: (s) => { s.difficulty = app.diff; settings = s; applySettings(s); } });
   // ONLINE (src/online/): the connection, the lobby screens, the host's snapshot and the guest's
   // input messages (made once, here).
   const net = createNet();
@@ -693,6 +702,12 @@ async function boot() {
     if (type > 0 && type < 16) guestEvCount[type]++;
     if (type === EV.GOAL || type === EV.POST || type === EV.PEN) scene.onEvent(type, a, x, y);
     if (lt === -2) return;
+    // rumble: the guest plays team 1 (its kicks and steals: the player it drives; its goals)
+    if (rumbleOn()) {
+      const m = app.match, t1 = m.teams[1];
+      if (type === EV.GOAL && a === 1) input.rumble(0, RUMBLE.GOAL);
+      else if ((type === EV.KICK || type === EV.STEAL) && lt >= 5 && lt < 10 && m.players[lt] === t1.players[t1.selected]) input.rumble(0, type === EV.KICK ? RUMBLE.KICK : RUMBLE.TACKLE);
+    }
     switch (type) {
       case EV.KICK: sfx.kick(a); break;
       case EV.WHISTLE: sfx.whistle(1, false); break;
@@ -790,13 +805,46 @@ async function boot() {
     app.screen = SCREEN.CAREER;
   }
 
+  // ---- gamepad rumble (VIBRATION) ---------------------------------------------
+  // The player input slot k (0 P1, 1 P2) drives in match m (null: none), and the players they
+  // drove before this tick's stepMatch (a pass moves control to the receiver in the same tick:
+  // the kicker is still found). Only while a pad is connected and VIBRATION is on.
+  const selPre = [null, null];
+  function drivenBy(m, k) {
+    const s = input.slots[k];
+    for (let t = 0; t < 2; t++) {
+      const tm = m.teams[t];
+      if (tm.ctrl === s) return tm.players[tm.selected];
+      if (tm.h2.ctrl === s) return tm.players[tm.h2.selected];
+    }
+    return null;
+  }
+  function rumbleOn() { return input.vibration && input.pads > 0; }
+  // A kick, tackle or steal: the pad of the human driving player p (the ball's last toucher).
+  function rumbleFor(m, p, kind) {
+    if (p === null) return;
+    for (let k = 0; k < 2; k++) if (selPre[k] === p || drivenBy(m, k) === p) { input.rumble(k, kind); return; }
+  }
+  // A goal: the pads of the humans on the scoring side (team index a).
+  function rumbleGoal(m, a) {
+    for (let k = 0; k < 2; k++) {
+      const p = drivenBy(m, k);
+      if (p !== null && p.team.idx === a) input.rumble(k, RUMBLE.GOAL);
+    }
+  }
+
   // ---- sim tick --------------------------------------------------------------
   function dispatch(m) {
-    const ev = m.ev, loud = app.screen === SCREEN.MATCH;
+    const ev = m.ev, loud = app.screen === SCREEN.MATCH, rb = rumbleOn();
     for (let i = 0; i < ev.n; i++) {
       const type = ev.type[i], a = ev.a[i];
       scene.onEvent(type, a, ev.x[i], ev.y[i]);
       if (!loud) continue;
+      if (rb) {
+        if (type === EV.KICK) rumbleFor(m, m.ball.lastTouch, RUMBLE.KICK);
+        else if (type === EV.STEAL) rumbleFor(m, m.ball.lastTouch, RUMBLE.TACKLE);
+        else if (type === EV.GOAL) rumbleGoal(m, a);
+      }
       // a goal in a human match (never the attract match; shoot-out kicks are EV.PEN)
       if (type === EV.GOAL && app.mode !== 'demo' && !app.training && settings.replays === true && !app.noReplays) app.replayDue = true;
       switch (type) {
@@ -824,6 +872,7 @@ async function boot() {
     input.tick();
     // ONLINE host: team 1's slot is the guest's (the latest message; presses latched by counter)
     if (app.online === ROLE.HOST) net.remote.apply(input.slots[1]);
+    if (rumbleOn()) { selPre[0] = drivenBy(m, 0); selPre[1] = drivenBy(m, 1); }
     stepMatch(m);
     if (app.training) {
       // the drill's logic reads this tick's events before they are dispatched
@@ -891,6 +940,8 @@ async function boot() {
   // ---- per-frame UI handling ------------------------------------------------
   function handleUi() {
     const m = app.match;
+    // the key capture (CONTROLS) never outlives the EXTRAS screens
+    if (input.capture && app.screen !== SCREEN.EXTRAS) input.capture = false;
     if (app.replay) {
       // any key or pad button ends it; the UI edges that press made are dropped with it
       if (input.presses !== app.replayPress) endReplay();
@@ -1365,6 +1416,13 @@ async function boot() {
       stats,
       commentary,
       get settings() { return settings; },
+      // Sound: the levels, the bus gains they ask for and the nodes' gains now (null before the
+      // sound starts), muted
+      audio() {
+        const n = (g) => (g ? g.gain.value : null);
+        return { vol: Object.assign({}, sfx.vol), want: Object.assign({}, sfx.gains), muted: sfx.muted, ctx: !!sfx.ctx,
+          music: n(sfx.music), sfx: n(sfx.sfx), crowd: n(sfx.crowd), master: n(sfx.master) };
+      },
       // Goal replays: the replay object (src/replay.js), whether one plays, how many started,
       // and `off` (no replays whatever the setting; a page can also set window.__pfReplaysOff
       // = true before it loads, e.g. from addInitScript, so reloads keep them off).

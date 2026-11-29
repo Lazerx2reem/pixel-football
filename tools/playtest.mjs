@@ -1117,7 +1117,7 @@ try {
     await page.evaluate(() => { __pf.settings.drawPens = false; __pf.title(); });
     await sleep(300);
     await toExtras();
-    await press('ArrowDown', 2);        // RECORDS (TRAINING, ONLINE come first)
+    await press('ArrowDown', 3);        // RECORDS (TRAINING, CHALLENGES, ONLINE come first)
     await press('Enter');
     await sleep(300);
     await page.screenshot({ path: resolve(OUT, '15-records.png') });
@@ -1472,7 +1472,7 @@ try {
     await sleep(300);
     await toExtras();
     // (a key can land a frame late on this machine: move until the row is reached)
-    for (let i = 0; i < 6 && await page.evaluate(() => __pf.extras.ui.sel) !== 4; i++) await press('ArrowDown');
+    for (let i = 0; i < 8 && await page.evaluate(() => __pf.extras.ui.sel) !== 5; i++) await press('ArrowDown');
     await press('Enter');
     for (let i = 0; i < 8 && await page.evaluate(() => __pf.extras.ui.setSel) !== 4; i++) await press('ArrowDown');
     await sleep(300);

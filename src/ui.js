@@ -11,6 +11,7 @@ import { C } from './palette.js';
 import { ST } from './sim/defs.js';
 import { PK, PK_HIST } from './sim/pens.js';
 import { UI } from './input.js';
+import { titleHelp } from './keys.js';
 
 const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_QUIT = UI.QUIT, UI_MUTE = UI.MUTE, UI_FX = UI.FX;
 
@@ -722,8 +723,10 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
     labelC(r, 'TAP A ROW TO CHOOSE, AGAIN TO GO', cx, 150, C.PALE, 1);
     labelC(r, 'PLAY: LEFT STICK - RIGHT BUTTONS', cx, 159, C.PALE, 1);
   } else {
-    labelC(r, 'WASD/ARROWS MOVE - SPACE PASS/SWITCH', cx, 150, C.PALE, 1);
-    labelC(r, 'J SHOOT - K SPRINT/TACKLE - L SKILL', cx, 159, C.PALE, 1);
+    // player 1's keys (src/keys.js: the bindings; the lines are built once per change)
+    const help = titleHelp();
+    labelFit(r, help[0], 47, 150, 226, C.PALE, 1);
+    labelFit(r, help[1], 47, 159, 226, C.PALE, 1);
   }
   label(r, muted ? (TOUCH ? 'SOUND OFF' : 'M SOUND OFF') : (TOUCH ? 'SOUND ON' : 'M SOUND ON'), 3, 171, C.STEEL, 1);
   const f = fx ? (TOUCH ? 'CRT ON' : 'T CRT ON') : (TOUCH ? 'CRT OFF' : 'T CRT OFF');
