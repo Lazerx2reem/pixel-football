@@ -648,5 +648,6 @@ prompts, costs and the log of every generation.
 - No fouls or offside, and restarts are simple resets, by design.
 - Online play is for two players, and needs the host's computer running `npm run server`; a
   friend outside your Wi-Fi needs port forwarding or hosting (see Online).
-- Career mode leaves out injuries, cards, contracts, loans and substitutions during a
-  match. One save slot.
+- Career mode has injuries, suspensions (from bookings drawn after each match, not shown
+  as cards on the pitch), contracts and a youth academy, but no loans and no substitutions
+  during a match. One save slot.

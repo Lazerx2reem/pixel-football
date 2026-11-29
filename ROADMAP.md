@@ -6,9 +6,16 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 - every decision the user made when asked;
 - the rules each phase must follow.
 
-The original plan is in `~/.claude/plans/quizzical-launching-lighthouse-of-538e67e4-98e9-4018-8999-9b2ebc75cd6e.md`. Where the two disagree, this file is newer and wins.
+The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
-## Where we are (Dec 2026)
+## Where we are (4 Dec 2026)
+**Status: Phases 1-5 are DONE and verified (3-5 not play-tested yet). PHASE 6 IS IN PROGRESS** (the user's picks, 4 Dec; see "Phase 6" below). It is built as a chain, each step verified before the next; it stops only to confirm the GitHub push and at the end for a play-test.
+
+- **Git:** everything through Phase 5 is committed and pushed (`main` = `origin/main` at bb424f3; the user committed it). From Phase 6 on: a local commit after each verified step; push only with the user's OK.
+- **Current numbers:** fingerprint 54 cases; sw.js VERSION v14; 21 achievements; 20 test suites (table below).
+- **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
+
+### Phase 1 and the first play-test fixes
 - **Phase 1 is DONE:** match stats page, commentary ticker, records + 16 achievements, installable app (PWA), and the EXTRAS menu with RECORDS / ACHIEVEMENTS / SETTINGS.
 - **Fixes from the user's play-test, DONE:**
   1. **Difficulty:** 5 levels (ROOKIE, EASY, NORMAL, HARD, EXPERT) for club matches.
@@ -23,29 +30,105 @@ The original plan is in `~/.claude/plans/quizzical-launching-lighthouse-of-538e6
   3. **Menus at 80% size:** every menu screen (career, teams, extras) draws on a 400×225 canvas (`renderer.beginMenu()`, `MENU_W/MENU_H` in config.js, `SW/SH` in career/screens.js), laid out again with more room.
      - Title, matches and in-match panels stay 320×180.
      - The user chose "full-screen, more room" over a framed window.
-- **Phase 2 is DONE (3 Dec 2026) and play-tested (with the feel fix): "much much better". Phase 3 STARTED 3 Dec.**
-  - Phase 3 specs: `docs/specs/phase3-2-coop.md`, `phase3-1-tournament.md`, `phase3-3-training.md` (they win over the notes below). **Order changed: 3.2 co-op FIRST** (the tournament must offer co-op), then 3.1 tournament, then 3.3 training.
-  - **3.2 co-op: DONE and verified (3 Dec).** 2 PLAYERS -> VERSUS / TOGETHER VS CPU. createMatch `ctrl0b`; P2's per-human state in `team.h2` (makeHuman); `team.ctrl2/selected2` are accessors; switch timers are a `swf` Float64Array (boxing fix). Records mode `coop` + CO-OP row; achievement TEAM PLAYERS (19 total). Fingerprint 54 (49 + 5 co-op). npm test 87, teams-ui 102, extras 88, records 46. sw.js v8. Deviations: P1 passing to P2's player keeps both selections; an AI pass moves no selection until the receiver takes the ball; co-op refused in lock mode. The co-op allocation check (best ~21-29 B/frame vs 32) is near its limit and failed once at 71: treat like the other flaky allocation checks, re-run once. The teams-ui "both keyboards" check now retries if auto-switch changes a selection mid-window.
-  - **3.1 tournament: DONE and verified (3 Dec).** src/tournament/{logic,ui,screens}.js; title has 7 rows (spacing 8 px; TOURNAMENT between CAREER and TEAMS; TEAMS = 5, EXTRAS = 6); SCREEN.TOURNAMENT = 5; `app.cupHalf` test hook; achievement TOURNAMENT WINNERS (20). test:tournament 15, test:tournament-ui (8151) 35, records 47. sw.js v9. Decisions: vs the CPU the human club is always engine team 0 (results stored in fixture order); remaining CPU fixtures simulate after the result panel; early-left results show in ORANGE. Play-test notes: title rows are tight at 8 px; champion footer says ENTER and ESC - CUP MENU (redundant).
-  - **Co-op allocation check: FIXED (test only).** No game allocation: the check left `app.profile` on (performance.now heap numbers) and its warm-up never latched sprint (V8 deopt in humanCmd's tackle branch during the windows). Warm-ups are now 5 matches (co-op and 1P), profiler off for the co-op windows. Co-op now ~6-12 B/frame.
-  - **3.3 training: DONE and verified (3 Dec). PHASE 3 DONE.** src/training/{logic,ui,screens}.js; createMatch `drill` (m.drill), `p.off` (parked at -400,-400), drill.hold, drill.kicks; scene.marks; input.lastPad. TRAINING is the FIRST EXTRAS row (RECORDS/ACHIEVEMENTS/SETTINGS moved down). SCREEN.TRAINING = 6. Records `drills` field + GRADUATE (21 achievements). test:training 11, test:training-ui (8153) 26, extras 90, records 51. sw.js v10. Play-test notes: shooting gallery may be easy (bot ~30 goals/60 s); in passing gates the mate can be off screen; GRADUATE needs all 9 steps (skips don't count). The drill allocation check failed once at 205 B/frame in a full sequential run, then passed at 13: watch it.
-- **Phase 4 career extras: DONE and verified (3 Dec, overnight).** New src/career/extras.js (constants/helpers). Injuries (1.5%/match, up to 4x when tired, 1-4 rounds), bookings from tackles (4%/tackle, 3 -> 1-match ban; red 0.3% -> 2), out players covered from the bench with news; `swapLineup` refuses INJURED/SUSPENDED; `bestFive` ignores availability (teams unaffected). Contracts (manager): renew 15% of value or release, CPU auto-renews. Academy: 3 prospects each summer, levels 1-3 (150K/300K), hub ACADEMY screen. Ledger fees/academy in the money invariant. Save v2 under the same key, v1 upgraded before the strict check. career_test 43 (`--extras` runs only Phase 4 checks), career-ui 158, save-reject 55. playtest_extras career seed 9101 -> 9104. sw.js v11. Calibrate unchanged (it runs engine matches only; career balance effect of injuries not measured). Play-test notes: review footer can show the previous page's message; a GK can cover at FW when the bench is out. The agent left a stray empty file outside the project: /var/folders/wk/x6rw3qpx345gkpq84s6mkwyc0000gn/smoke.mjs (user told; not deleted).
+
+### Phase 2: on the pitch (DONE 3 Dec, play-tested)
+Built one Opus agent at a time (they all touch match.js/main.js): 2.1 → 2.2 → 2.3 → 2.4.
+- **2.1 shoot-outs: DONE and verified (2 Dec).** All suites pass. New: `npm run calibrate:pens` (6 bands), engine check (m), career check (pens), npm test 52 checks, career-ui 134, extras 78, records 40. sw.js VERSION v2. The npm test checks "title: 60 fps" and "no per-frame allocations (club match)" are occasionally flaky on this machine; re-run once before investigating.
+- **2.2 moves: DONE and verified (2 Dec).** SKILL = `L` / `;` / pad Y (Y no longer sprints; sprint = LB/RB/RT; user told). Chip, through-ball, one-two; achievement SCORE A CHIP (18 total). New KICK.chip*/through*/giveGo* constants. engine check (n), npm test 56, records 42, sw.js v3. Feel notes for the user's play-test: long chips need more charge; the one-two return leads a straight runner by ~12 px (raise the lead if it feels off).
+- **2.3 replays: DONE and verified (3 Dec).** src/replay.js (79-float frame layout, exported for phase 5), REPLAYS setting (default ON), `npm run test:replay` (13), npm test 68, extras 80, sw.js v4. Browser tests turn replays off via `window.__pfReplaysOff` (addInitScript). A replay is ~9.3 s (4.4 s real speed + 4.9 s slow at 0.35x), skippable; ask the user if it feels long.
+- **2.4 weather: DONE and verified (3 Dec).** src/weather.js; createMatch `weather` option (m.grip / m.speed / m.windX/Y, neutral 1/1/0/0); RAIN grip 0.78 speed 0.97, SNOW grip 1.45 speed 0.93, WINDY 30 px/s² seeded. NIGHT/DUSK/DAY light. Match-up screen rows KICK OFF / WEATHER / TIME; WEATHER setting (default RANDOM); career played matches use pickWeather(seed); CPU sims, demo and calibrations always CLEAR NIGHT. Browser tests set `window.__pfWeatherOff`. sw.js v5. DUSK barely changes the grass (palette greens); tell the user if they ask.
+- **Play-test feedback after Phase 2 (3 Dec):** "opponents don't give me space; passing feels weird" (keyboard, NORMAL, clear, current build; all four passing complaints ticked). The user chose all four fixes as the new default: CPU jockeys instead of gluing, faster human passes, the receiver runs onto the ball, smarter pass target + calmer auto-switch. Spec: `docs/specs/feel-1-space-and-passing.md` (opt-in createMatch `feel`, on for every human match; set in main.js only). **DONE and verified (3 Dec). User play-tested: "much much better"; go ahead with Phase 3.** FEEL block in config.js; `npm run measure:feel` (scripted passing bot, feel off/on per level). NORMAL: space 20->29 px, steals/min 4.4->2.4, pass completion 69->86%, auto-switches/min 15->6. Stand-off ~30 ROOKIE / 22 NORMAL / 16 EXPERT px. Trade-off: a dribble-only bot got worse (NORMAL GD +2.6 -> -0.2); if the user says dribbling feels blocked, lower FEEL.standK. Fingerprint 49 cases (44 + 5 feel). npm test 77, career-ui 138, teams-ui 88, sw.js v6. LEVELS unchanged.
+- Earlier: the user could not see ROOKIE etc. because the offline cache served an old copy (sw.js VERSION was not bumped when the 5 levels were added). Now always bump VERSION.
+
+### Phase 3: new modes (DONE 3 Dec, overnight; not play-tested)
+Order changed: 3.2 co-op first (the tournament offers co-op), then 3.1, then 3.3.
+- **3.2 co-op: DONE and verified (3 Dec).** 2 PLAYERS -> VERSUS / TOGETHER VS CPU. createMatch `ctrl0b`; P2's per-human state in `team.h2` (makeHuman); `team.ctrl2/selected2` are accessors; switch timers are a `swf` Float64Array (boxing fix). Records mode `coop` + CO-OP row; achievement TEAM PLAYERS (19 total). Fingerprint 54 (49 + 5 co-op). npm test 87, teams-ui 102, extras 88, records 46. sw.js v8. Deviations: P1 passing to P2's player keeps both selections; an AI pass moves no selection until the receiver takes the ball; co-op refused in lock mode. The co-op allocation check (best ~21-29 B/frame vs 32) is near its limit and failed once at 71: treat like the other flaky allocation checks, re-run once. The teams-ui "both keyboards" check now retries if auto-switch changes a selection mid-window.
+- **Co-op allocation check: FIXED (test only).** No game allocation: the check left `app.profile` on (performance.now heap numbers) and its warm-up never latched sprint (V8 deopt in humanCmd's tackle branch during the windows). Warm-ups are now 5 matches (co-op and 1P), profiler off for the co-op windows. Co-op now ~6-12 B/frame.
+- **3.1 tournament: DONE and verified (3 Dec).** src/tournament/{logic,ui,screens}.js; title has 7 rows (spacing 8 px; TOURNAMENT between CAREER and TEAMS; TEAMS = 5, EXTRAS = 6); SCREEN.TOURNAMENT = 5; `app.cupHalf` test hook; achievement TOURNAMENT WINNERS (20). test:tournament 15, test:tournament-ui (8151) 35, records 47. sw.js v9. Decisions: vs the CPU the human club is always engine team 0 (results stored in fixture order); remaining CPU fixtures simulate after the result panel; early-left results show in ORANGE. Play-test notes: title rows are tight at 8 px; champion footer says ENTER and ESC - CUP MENU (redundant).
+- **3.3 training: DONE and verified (3 Dec).** src/training/{logic,ui,screens}.js; createMatch `drill` (m.drill), `p.off` (parked at -400,-400), drill.hold, drill.kicks; scene.marks; input.lastPad. TRAINING is the FIRST EXTRAS row (RECORDS/ACHIEVEMENTS/SETTINGS moved down). SCREEN.TRAINING = 6. Records `drills` field + GRADUATE (21 achievements). test:training 11, test:training-ui (8153) 26, extras 90, records 51. sw.js v10. Play-test notes: shooting gallery may be easy (bot ~30 goals/60 s); in passing gates the mate can be off screen; GRADUATE needs all 9 steps (skips don't count). The drill allocation check failed once at 205 B/frame in a full sequential run, then passed at 13: watch it.
+
+### Phase 4: career extras (DONE 3 Dec, overnight; not play-tested)
+- New src/career/extras.js (constants/helpers). Injuries (1.5%/match, up to 4x when tired, 1-4 rounds), bookings from tackles (4%/tackle, 3 -> 1-match ban; red 0.3% -> 2), out players covered from the bench with news; `swapLineup` refuses INJURED/SUSPENDED; `bestFive` ignores availability (teams unaffected). Contracts (manager): renew 15% of value or release, CPU auto-renews. Academy: 3 prospects each summer, levels 1-3 (150K/300K), hub ACADEMY screen. Ledger fees/academy in the money invariant. Save v2 under the same key, v1 upgraded before the strict check. career_test 43 (`--extras` runs only Phase 4 checks), career-ui 158, save-reject 55. playtest_extras career seed 9101 -> 9104. sw.js v11. Calibrate unchanged (it runs engine matches only; career balance effect of injuries not measured). Play-test notes: review footer can show the previous page's message; a GK can cover at FW when the bench is out. The agent left a stray empty temp file outside the project (user told; path in local memory; not deleted).
+
+### Phase 5: reach (DONE 4 Dec, overnight; not play-tested)
 - **5.1 touch: DONE and verified (3 Dec, overnight).** src/touch.js: hidden until the first touch, hidden again by a key or pad press (`input.padPresses`). The controls fill `input.touchPad`, merged into slot 0. They are drawn after `present()` via `renderer.beginOverlay` and sit in the letterbox bars when a bar is ≥ BW+4 view px wide, otherwise in the pitch's bottom corners. Tap-to-select through hit regions registered while drawing (`hitRow`/`hitPick`/`hitText`/`hitKey` in src/ui.js); footer prompts are tappable; `< BACK` plate in menu headers; swipes everywhere. Hidden `<input>` for names. index.html viewport meta updated. test:touch (8155) 36. I widened the buttons from 38 to 42 px (SPRINT fills the button edge to edge). sw.js v13. Full list of which screens got tap rows vs swipe-only is in the spec's "Decisions taken (5.1)".
-- **5.2 online: DONE and verified (4 Dec, overnight). PHASE 5 DONE. The overnight queue is finished: waiting for the user's play-test of Phases 3, 4 and 5.**
+- **5.2 online: DONE and verified (4 Dec, overnight).**
   - Server: `server/server.mjs` + `server/ws.mjs` (~20 KB, zero deps). `npm run server` = 0.0.0.0:8090 and prints the Wi-Fi addresses; options `--host` / `--port`. Whitelisted static files; cross-origin refused; limits of 64 sockets, 30 s lobby, 256 KB messages.
   - Game: `src/online/{net,ui,screens,snap}.js`. ONLINE is the 2nd EXTRAS row (TRAINING, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS). Host-authoritative: 30 Hz Float32 snapshots (the replay frame + 23 extras + events); the guest renders 0.1 s behind. Host-only pause; OPPONENT LEFT; online matches not recorded; no shoot-outs or stats page online.
   - Tests: test:online 40 (server on 127.0.0.1:8157 only; refuses any other host), test:ws 39. sw.js v14.
   - Never bound beyond loopback overnight. The user decides about the macOS incoming-connections prompt on first real use.
-  - **Overnight run (3 Dec, user asleep):** the user asked for Phase 3 AND Phase 4 to run in the background, one after another: 3.2 → 3.1 → 3.3 → Phase 4, each verified before the next. The user said they have **no saved career**, so the save v2 change is safe for them (still keep the v1 upgrade path). No play-test stop between Phase 3 and 4 this time; stop after Phase 4 and show both. No commits. The user then added: "might as well schedule the next stuff if it gets done quickly", so Phase 5 follows Phase 4: 5.1 touch, then 5.2 online (spec `docs/specs/phase5-reach.md`; the online server is tested on 127.0.0.1 only and never bound to the LAN overnight; the macOS incoming-connections prompt is the user's call). Phase 4 spec: `docs/specs/phase4-career-extras.md`. "Later" items (CPU skill moves rewriting the fingerprint, easing career difficulty) are NOT queued: ask first.
-  - Build specs for each feature are in `docs/specs/phase2-1-shootouts.md`, `phase2-2-moves.md`, `phase2-3-replays.md`, `phase2-4-weather.md`. Where a spec and this file differ, the spec wins (it was written against the code).
-  - Built in order, one Opus agent at a time (they all touch match.js/main.js): 2.1 → 2.2 → 2.3 → 2.4.
-  - **2.1 shoot-outs: DONE and verified (2 Dec).** All suites pass. New: `npm run calibrate:pens` (6 bands), engine check (m), career check (pens), npm test 52 checks, career-ui 134, extras 78, records 40. sw.js VERSION v2. The npm test checks "title: 60 fps" and "no per-frame allocations (club match)" are occasionally flaky on this machine; re-run once before investigating.
-  - **2.2 moves: DONE and verified (2 Dec).** SKILL = `L` / `;` / pad Y (Y no longer sprints; sprint = LB/RB/RT; user told). Chip, through-ball, one-two; achievement SCORE A CHIP (18 total). New KICK.chip*/through*/giveGo* constants. engine check (n), npm test 56, records 42, sw.js v3. Feel notes for the user's play-test: long chips need more charge; the one-two return leads a straight runner by ~12 px (raise the lead if it feels off).
-  - **2.3 replays: DONE and verified (3 Dec).** src/replay.js (79-float frame layout, exported for phase 5), REPLAYS setting (default ON), `npm run test:replay` (13), npm test 68, extras 80, sw.js v4. Browser tests turn replays off via `window.__pfReplaysOff` (addInitScript). A replay is ~9.3 s (4.4 s real speed + 4.9 s slow at 0.35x), skippable; ask the user if it feels long.
-  - **2.4 weather: DONE and verified (3 Dec).** src/weather.js; createMatch `weather` option (m.grip / m.speed / m.windX/Y, neutral 1/1/0/0); RAIN grip 0.78 speed 0.97, SNOW grip 1.45 speed 0.93, WINDY 30 px/s² seeded. NIGHT/DUSK/DAY light. Match-up screen rows KICK OFF / WEATHER / TIME; WEATHER setting (default RANDOM); career played matches use pickWeather(seed); CPU sims, demo and calibrations always CLEAR NIGHT. Browser tests set `window.__pfWeatherOff`. sw.js v5. DUSK barely changes the grass (palette greens); tell the user if they ask.
-- **Play-test feedback after Phase 2 (3 Dec):** "opponents don't give me space; passing feels weird" (keyboard, NORMAL, clear, current build; all four passing complaints ticked). The user chose all four fixes as the new default: CPU jockeys instead of gluing, faster human passes, the receiver runs onto the ball, smarter pass target + calmer auto-switch. Spec: `docs/specs/feel-1-space-and-passing.md` (opt-in createMatch `feel`, on for every human match; set in main.js only). **DONE and verified (3 Dec). User play-tested: "much much better"; go ahead with Phase 3.** FEEL block in config.js; `npm run measure:feel` (scripted passing bot, feel off/on per level). NORMAL: space 20->29 px, steals/min 4.4->2.4, pass completion 69->86%, auto-switches/min 15->6. Stand-off ~30 ROOKIE / 22 NORMAL / 16 EXPERT px. Trade-off: a dribble-only bot got worse (NORMAL GD +2.6 -> -0.2); if the user says dribbling feels blocked, lower FEEL.standK. Fingerprint 49 cases (44 + 5 feel). npm test 77, career-ui 138, teams-ui 88, sw.js v6. LEVELS unchanged.
-  - Earlier: the user could not see ROOKIE etc. because the offline cache served an old copy (sw.js VERSION was not bumped when the 5 levels were added). Now always bump VERSION.
-- Git: everything up to the README commit (d150deb) is committed; ALL of Phase 2, ROADMAP.md and docs/ are uncommitted. Commit only when the user asks.
+
+### How the overnight run was agreed
+- **Overnight run (3 Dec, user asleep):** the user asked for Phase 3 AND Phase 4 to run in the background, one after another: 3.2 → 3.1 → 3.3 → Phase 4, each verified before the next. The user said they have **no saved career**, so the save v2 change is safe for them (still keep the v1 upgrade path). No play-test stop between Phase 3 and 4 this time; stop after Phase 4 and show both. No commits. The user then added: "might as well schedule the next stuff if it gets done quickly", so Phase 5 follows Phase 4: 5.1 touch, then 5.2 online (spec `docs/specs/phase5-reach.md`; the online server is tested on 127.0.0.1 only and never bound to the LAN overnight; the macOS incoming-connections prompt is the user's call). Phase 4 spec: `docs/specs/phase4-career-extras.md`. "Later" items (CPU skill moves rewriting the fingerprint, easing career difficulty) are NOT queued: ask first.
+- Before each next agent started, I verified the step myself: every suite run one at a time, the fingerprint, the sim diff and the screenshots.
+
+### Play-test notes (things to ask the user about or fix)
+- **Career balance with injuries/bans:** `calibrate` only plays single engine matches, so the effect over a season is unmeasured. If the user finds career harder, measure whole simulated seasons.
+- **Shooting gallery** may be too easy (a scripted bot scores ~30 in 60 s).
+- **Passing gates:** the mate can be off screen.
+- **Title menu:** 7 rows at 8 px spacing are tight.
+- **Champion screen footer** says ENTER - CUP MENU and ESC - CUP MENU (redundant).
+- **Career review footer** can show the previous page's status message.
+- **A GK can cover at FW** when the rest of the bench is injured or banned.
+- **Online:** no shoot-outs or stats page; online matches are not recorded. The first real `npm run server` may trigger the macOS incoming-connections prompt (the user's choice).
+- **Replay length** (~9.3 s) and **auto-switch eagerness** were never confirmed by the user.
+- **Stray file outside the project:** an empty `smoke.mjs` in the system temp folder, left by a Phase 4 agent (path in local memory). The user was told; delete only if they say so.
+- **Flaky checks:** "title: 60 fps" and the per-frame allocation checks (1P, co-op, shoot-out, drill, online host). Re-run once before investigating. The drill one once read 205 B/frame, then 13.
+
+## Phase 6: the user's picks (4 Dec 2026, IN PROGRESS)
+The user asked "what new things can we add/improve?" and picked these from a menu, answering follow-up questions. Each step gets a spec `docs/specs/phase6-N-<name>.md` (the spec wins over this list), one Opus agent, my verification, then a local commit. **Push only with the user's OK, at the end.**
+
+**Steps in order:**
+0. Housekeeping:
+   - roadmap/README fixes;
+   - grill-with-docs skill installed (personal, with its `grilling` + `domain-modeling` dependencies);
+   - **GitHub Pages build.** Pages is enabled on main/root at https://lazerx2reem.github.io/pixel-football/ but had never built (404). The user confirms the push first.
+1. Settings, controls and menu re-layout:
+   - EXTRAS goes to 7 rows: TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES;
+   - SETTINGS scrolls;
+   - MUSIC / EFFECTS / CROWD volumes and VIBRATION;
+   - CONTROLS screen: rebind P1 + P2 keys (`floodlight-fives.keys.v1`); every on-screen key hint follows the bindings.
+2. Save export/import as a downloaded/uploaded .json file (EXTRAS → SAVES). Every key is checked by its own decoder; a bad file changes nothing.
+3. Career balance: simulate whole seasons with and without Phase 4's injuries/bans. If career got harder:
+   - tune the rates down;
+   - give career the 5 club difficulty levels (ROOKIE-EXPERT).
+   - This is an intentional balance change, reported.
+4. Indoor cage pitch:
+   - opt-in `cage`: the ball rebounds at any height and nothing goes out;
+   - a PITCH row (GRASS/CAGE) on the friendly match-up screen only;
+   - indoors means CLEAR weather.
+5. Fouls and free kicks:
+   - lenient, **ON by default** (FOULS setting);
+   - free kicks, and a penalty for a foul in the area (single-kick path in pens.js);
+   - every human match, off in CPU sims and training;
+   - career's simulated bookings unchanged.
+6. In-match tactics, fatigue and subs:
+   - every match vs the CPU (1P, co-op, career, cup); the CPU uses them too;
+   - opt-in `stamina` / `bench`; up to 3 subs;
+   - pause menu RESUME / TACTIC / SUBS.
+7. Music and celebrations:
+   - procedural chiptune, title + menus only (MUSIC volume);
+   - goal celebrations from existing frames (opt-in `celebrate`).
+8. Challenge mode:
+   - about 12 scenarios with 1-3 stars, plus a daily challenge seeded by the date;
+   - opt-in `start` (score / half / time);
+   - records field `challenges`.
+9. Online:
+   - co-op vs the CPU over Wi-Fi;
+   - shoot-outs and in-match penalties online;
+   - a protocol version check between builds.
+   - NOT the stats page, NOT records.
+10. Final verification and ROADMAP/memory update. **Ask the user before pushing**, then rebuild Pages and smoke-test the live site.
+
+**Not picked (do not do unless asked):** the play-test fix list (except the README Limits line), CPU skill moves, kit designer, CI, tidying main.js.
+
+**Facts from planning:**
+- **The pitch already has boards.** Only lofted balls go out (`collideWorld`, `crossGoalLine`).
+- **Players are external art,** so celebrations reuse the existing frames (no paid art).
+- **Subs need a slot-occupancy log.** pstat, glog and records are keyed by `gi`.
+- **New event types must be < 16** (main.js `guestEvCount`).
+- **The shared `AI[...]` profile objects must never be mutated** (match.js:231).
+- **GitHub Pages publishes everything in the repo root,** including docs/, tools/, server/ and ROADMAP.md. Keep local paths and personal details out of tracked files.
 
 ## Working rules (apply to every phase)
 - **Process:**
@@ -56,7 +139,7 @@ The original plan is in `~/.claude/plans/quizzical-launching-lighthouse-of-538e6
   - Write a detailed spec for a phase, then build it, using an agent if large; **agents run on Opus only, never Sonnet**.
   - Verify the agent's work yourself: run the suites and look at screenshots.
 - **The engine must give identical results unless a feature is switched on.** Every engine change is opt-in: a new createMatch option, a new input-slot field, or a per-match multiplier that is exactly 1 by default.
-  - `node tools/sim_fingerprint.mjs` currently has **49 cases** (34 original + 6 auto-switch + 4 weather + 5 feel). All must stay identical.
+  - `node tools/sim_fingerprint.mjs` currently has **54 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op). All must stay identical.
   - Add new cases only after confirming the existing ones are unchanged, then `--write`.
   - `node tools/sim_matches.mjs` output must equal `tools/sim_reference.txt`, except the us/tick line.
   - The career calibration (`npm run calibrate`) and `calibrate:difficulty` must keep passing.
@@ -77,28 +160,40 @@ The original plan is in `~/.claude/plans/quizzical-launching-lighthouse-of-538e6
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 77 |
-| `npm run test:engine` | engine checks (a)–(o) | all pass |
+| `npm test` (port 8137) | main browser playtest | 87 |
+| `npm run test:engine` | engine checks (a)–(r) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 13 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
-| `npm run test:career` | career logic | 38 |
+| `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 43 |
 | `npm run calibrate` | career balance bands | PASS |
 | `npm run calibrate:difficulty` | 5 club levels evenly spaced | PASS |
-| `npm run test:records` | records/achievements | 42 |
-| `npm run test:career-ui` (8139) | career screens | 138 |
-| `npm run test:teams-ui` (8145) | club screens | 88 |
-| `npm run test:extras` (8149) | extras, stats, commentary | 84 |
+| `npm run test:records` | records/achievements | 51 |
+| `npm run test:tournament` | cup logic | 15 |
+| `npm run test:training` | drill and tutorial logic | 11 |
+| `npm run test:ws` | WebSocket framing | 39 |
+| `npm run test:career-ui` (8139) | career screens | 158 |
+| `npm run test:teams-ui` (8145) | club screens, co-op menus | 102 |
+| `npm run test:extras` (8149) | extras, stats, commentary | 90 |
 | `npm run test:pwa` (8147) | installable app, offline | 12 |
+| `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
+| `npm run test:training-ui` (8153) | tutorial and drills | 26 |
+| `npm run test:touch` (8155) | touch controls (phone contexts) | 36 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only | 40 |
 | `npm run icons` (8148) | regenerates icons | – |
+| `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 
-Ports 8137, 8139, 8145, 8147, 8148 and 8149 are taken. Give new browser suites new ports (e.g. 8151+).
+- **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157 and 8158. Give new browser suites new ports (8159+).
+- **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).
+- **Full verification:** run every suite one at a time, plus `node tools/sim_fingerprint.mjs` and the `sim_matches` diff. A script for this lives in the session scratchpad (`verify.sh`); the scratchpad may be cleared.
 
 ## Current menu layout (for reference)
-- **Title rows:** 1 PLAYER, 2 PLAYERS, DIFFICULTY (5 levels, remembered), CAREER, TEAMS, EXTRAS.
-- **EXTRAS:** RECORDS, ACHIEVEMENTS, SETTINGS. Rows are defined in `EXTRAS_ROWS` in src/extras/ui.js.
+- **Title rows (7, spacing 8 px):** 1 PLAYER, 2 PLAYERS (then VERSUS / TOGETHER VS CPU), DIFFICULTY (5 levels, remembered), CAREER, TOURNAMENT, TEAMS, EXTRAS.
+- **EXTRAS:** TRAINING, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS. Rows are defined in `EXTRAS_ROWS` in src/extras/ui.js. Any playtest that walks these rows must follow this order.
 - **SETTINGS (6 rows, the screen is full):** COMMENTARY, STATS PAGE, AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER. The difficulty is stored here too. A 7th row needs a re-layout or scrolling.
-- **Achievements** (18, in src/records.js; Phase 2 added SHOOT-OUT WIN and SCORE A CHIP): FIRST WIN, HAT-TRICK, CLEAN SHEET, THRASHING, GIANT KILLER, COMEBACK, HARD WIN, TEN WINS, FIFTY GOALS, PLAYMAKER, DERBY DAY, MIRROR MATCH, TOP OF THE CLUB, CAREER DEBUT, LEAGUE CHAMPIONS, CUP WINNERS. Later phases append to the list.
+- **SCREEN values in main.js:** TOURNAMENT = 5, TRAINING = 6 (online has its own screens too).
+- **Achievements (21, in src/records.js):** FIRST WIN, HAT-TRICK, CLEAN SHEET, THRASHING, GIANT KILLER, COMEBACK, HARD WIN, TEN WINS, FIFTY GOALS, PLAYMAKER, DERBY DAY, MIRROR MATCH, TOP OF THE CLUB, CAREER DEBUT, LEAGUE CHAMPIONS, CUP WINNERS, SHOOT-OUT WIN, SCORE A CHIP, TEAM PLAYERS, TOURNAMENT WINNERS, GRADUATE. Later phases append to the list.
+- **Record modes:** 1p, 2p, coop, career (online is not recorded; training drills keep best scores in `drills`).
 
 ---
 
@@ -188,7 +283,7 @@ Four features, in this order: shoot-outs, new moves, replays, weather.
 
 ---
 
-## Phase 3: new modes
+## Phase 3: new modes (DONE; original plan notes, the specs describe what was built)
 ### 3.1 Club tournament: "SUMMER CUP"
 - **Title menu:** a new TOURNAMENT row. Update every playtest that walks the title rows.
 - **Format:**
@@ -235,7 +330,7 @@ Four features, in this order: shoot-outs, new moves, replays, weather.
 
 ---
 
-## Phase 4: career extras (save format v2)
+## Phase 4: career extras (save format v2) (DONE; original plan notes)
 - **Determinism.** All randomness goes through `withRng` (flow.js ~52-58), so careers stay deterministic.
 - **Injuries:**
   - After each round, each player who played has a small chance of injury. The chance rises at low fitness. An injured player misses 1-4 rounds.
@@ -264,7 +359,7 @@ Four features, in this order: shoot-outs, new moves, replays, weather.
 
 ---
 
-## Phase 5: reach
+## Phase 5: reach (DONE; original plan notes)
 ### 5.1 Touch controls
 - **Code:** new `src/touch.js`. The controls appear only once a touch is seen.
 - **On-screen controls:** a virtual stick on the left; PASS, SHOOT, SPRINT and SKILL buttons on the right. They are drawn in the letterbox bars when there is room, and over the pitch corners otherwise.
