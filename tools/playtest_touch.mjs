@@ -277,6 +277,24 @@ async function phone(browser) {
     const w0 = await page.evaluate(() => ({ row: __pf.teams.ui.vsRow, wx: __pf.teams.ui.weather }));
     await R.tapKey(UI.RIGHT);
     const w1 = await page.evaluate(() => __pf.teams.ui.weather);
+    // PITCH (the fourth row): CAGE locks WEATHER and TIME (no tap regions), GRASS brings them back
+    const rowsN = async () => (await R.hits()).filter((h) => h.kind !== 3 && h.a === 0).length;
+    await R.tapRow(3);
+    const p0 = await page.evaluate(() => ({ row: __pf.teams.ui.vsRow, pitch: __pf.teams.ui.pitch }));
+    await R.tapKey(UI.RIGHT);
+    await R.frames(4);
+    const p1 = await page.evaluate(() => __pf.teams.ui.pitch), n1 = await rowsN();
+    await R.pal('match-up-cage');
+    await R.tapRow(0);
+    const p2 = await page.evaluate(() => __pf.teams.ui.vsRow);
+    await R.tapRow(1);
+    const p3 = await page.evaluate(() => __pf.teams.ui.vsRow);
+    await R.tapKey(UI.LEFT);
+    await R.frames(4);
+    const p4 = await page.evaluate(() => __pf.teams.ui.pitch), n4 = await rowsN();
+    check('match-up: a tap on PITCH selects it, > picks the CAGE (WEATHER and TIME locked: 2 tap rows, taps skip them), < back to GRASS (4 rows)',
+      p0.row === 3 && p0.pitch === 0 && p1 === 1 && n1 === 2 && p2 === 0 && p3 === 3 && p4 === 0 && n4 === 4,
+      `${JSON.stringify(p0)} -> ${p1} rows ${n1}; kickoff ${p2}, pitch ${p3}; ${p4} rows ${n4}`);
     await R.tapRow(0);
     await R.tapRow('sel');
     await R.frames(5);

@@ -5,7 +5,7 @@
 //                           (the CPU-run team-mates), weather: the WEATHER setting the match-up
 //                           starts on
 //     update()              once per frame on SCREEN.ONLINE -> null | 'extras' | 'title' |
-//                           { host: { home, away, weather, time, diff } }  (host: kick off)
+//                           { host: { home, away, weather, time, diff, cage } }  (host: kick off)
 //                           { guest: <the host's start message> }          (guest: kick off)
 //     draw(r, clock)        once per frame on SCREEN.ONLINE
 //     left(lost)            show OPPONENT LEFT (or CONNECTION LOST), then the title
@@ -17,18 +17,19 @@
 // Lobby messages (JSON, passed on by the server):
 //   host -> guest  { t: 'hello', edits }            the host's clubs (src/teams/teams.js text)
 //                  { t: 'pick', id }                the host's club
-//                  { t: 'vs', weather, time }       the match-up's choices (on every change)
-//                  { t: 'start', mid, home, away, diff, seed, weather, time, half }   (main.js)
+//                  { t: 'vs', weather, time, pitch }   the match-up's choices (on every change)
+//                  { t: 'start', mid, home, away, diff, seed, weather, time, half, cage }   (main.js;
+//                                                   cage true: weather CLEAR, time INDOOR)
 //   guest -> host  { t: 'pick', id }                the guest's club
 // The host picks first (the guest waits), then the guest, then both see the match-up; only the
-// host changes the weather / time and kicks off. ESC anywhere in the lobby leaves (the other
+// host changes the weather / time / pitch and kicks off. ESC anywhere in the lobby leaves (the other
 // player sees OPPONENT LEFT). Drawing is in screens.js (the picks and the match-up are the team
 // screens' own: src/teams/screens.js drawPick / drawVs with kind 'online').
 
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import * as T from '../teams/teams.js';
-import { WX_CHOICES, TIME_CHOICES, VS_ROWS } from '../teams/screens.js';
+import { WX_CHOICES, TIME_CHOICES, PITCH_CHOICES, VS_ROWS, vsStep } from '../teams/screens.js';
 import { ROLE } from './net.js';
 import { drawOnline } from './screens.js';
 
@@ -52,6 +53,7 @@ export function createOnlineUi(opts) {
     kind: 'online', guest: false, // for the team screens' drawPick / drawVs
     edits: null, diff: T.DEFAULT_LEVEL, role: 0, league: 0, row: 0, picks: [-1, -1],
     last: [0, 1], vs: null, vsRow: 0, weather: 0, time: 0, wxDef: -1,
+    pitch: 0,                     // PITCH_CHOICES index (the host's; the guest's copy follows it)
     wait: '', lost: false, leftAt: 0,
     net, msg: '', msgTint: 0, msgUntil: 0, now: 0,
   };
@@ -177,31 +179,33 @@ export function createOnlineUi(opts) {
     u.vsRow = 0;
     go('vs');
   }
-  function sendVs() { net.send({ t: 'vs', weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time] }); }
+  function sendVs() { net.send({ t: 'vs', weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time], pitch: PITCH_CHOICES[u.pitch] }); }
   function updVs(k) {
     if (k.back) { blip(false); leave(); return null; }
     if (u.guest) {
       for (let m = take('vs'); m; m = take('vs')) {
-        const w = WX_CHOICES.indexOf(m.weather), t = TIME_CHOICES.indexOf(m.time);
+        const w = WX_CHOICES.indexOf(m.weather), t = TIME_CHOICES.indexOf(m.time), p = PITCH_CHOICES.indexOf(m.pitch);
         if (w >= 0) u.weather = w;
         if (t >= 0) u.time = t;
+        u.pitch = p >= 0 ? p : 0;
       }
       const s = take('start');
       if (s) return { guest: s };
       return null;
     }
-    u.vsRow = step(u.vsRow, VS_ROWS.length, k);
+    if (k.up || k.down) { u.vsRow = vsStep(u, k); blip(false); }
     const row = VS_ROWS[u.vsRow];
     if (row !== 'kickoff' && (k.left || k.right)) {
       const d = k.left ? -1 : 1;
       if (row === 'weather') u.weather = (u.weather + d + WX_CHOICES.length) % WX_CHOICES.length;
-      else u.time = (u.time + d + TIME_CHOICES.length) % TIME_CHOICES.length;
+      else if (row === 'time') u.time = (u.time + d + TIME_CHOICES.length) % TIME_CHOICES.length;
+      else u.pitch = (u.pitch + d + PITCH_CHOICES.length) % PITCH_CHOICES.length;
       blip(false);
       sendVs();
     }
     if (!k.ok) return null;
     blip(true);
-    return { host: { home: u.picks[0], away: u.picks[1], weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time], diff: u.diff } };
+    return { host: { home: u.picks[0], away: u.picks[1], weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time], diff: u.diff, cage: u.pitch === 1 } };
   }
 
   // ---- the other player left ------------------------------------------------------------------

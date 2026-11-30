@@ -108,8 +108,10 @@ export function drawPick(r, u) {
 }
 
 // ---- vs -------------------------------------------------------------------------------------
-// The two club boxes (y 22..137), then the rows KICK OFF / WEATHER / TIME (y 143, 154, 165;
-// UP/DOWN), the controls at 180 and 191, the footer prompt.
+// The two club boxes (y 22..131), then the rows KICK OFF / WEATHER / TIME / PITCH (y 135, 146,
+// 157, 168; UP/DOWN), the controls at 180 and 191, the footer prompt. PITCH CAGE (the indoor
+// cage, docs/specs/phase6-4-cage.md) locks WEATHER and TIME: they show INDOOR, UP/DOWN skip them
+// and they take no taps (vsLocked); the choices made there are kept for GRASS.
 const WX_HINT = {
   RANDOM: 'PICKED AT KICK-OFF', CLEAR: 'A DRY PITCH', RAIN: 'WET - THE BALL SKIDS ON',
   SNOW: 'THE BALL DIES - SLOWER RUNS', WINDY: 'THE WIND MOVES HIGH BALLS',
@@ -117,12 +119,28 @@ const WX_HINT = {
 const TIME_HINT = {
   RANDOM: 'PICKED AT KICK-OFF', NIGHT: 'UNDER THE FLOODLIGHTS', DUSK: 'SUNSET - LIGHTS ON', DAY: 'DAYLIGHT - LIGHTS OFF',
 };
-const VS_Y = [143, 154, 165];
-// The match-up screen's rows and the weather / time of day choices (src/weather.js names, and
-// RANDOM: picked from the match seed at kick-off). ui.js imports these.
-export const VS_ROWS = ['kickoff', 'weather', 'time'];
+const PITCH_HINT = { GRASS: 'OUTDOORS - THROW-INS, CORNERS', CAGE: 'INDOORS - THE WALLS KEEP IT IN' };
+const INDOOR_HINT = { weather: 'NO RAIN, SNOW OR WIND INSIDE', time: 'UNDER THE HALL LIGHTS' };
+const VS_Y = [135, 146, 157, 168];
+const VS_NAME = { weather: 'WEATHER', time: 'TIME', pitch: 'PITCH' };
+// The match-up screen's rows, the weather / time of day choices (src/weather.js names, and
+// RANDOM: picked from the match seed at kick-off) and the pitches (GRASS, or the indoor CAGE).
+// ui.js (and src/online/ui.js) import these.
+export const VS_ROWS = ['kickoff', 'weather', 'time', 'pitch'];
 export const WX_CHOICES = ['RANDOM', 'CLEAR', 'RAIN', 'SNOW', 'WINDY'];
 export const TIME_CHOICES = ['RANDOM', 'NIGHT', 'DUSK', 'DAY'];
+export const PITCH_CHOICES = ['GRASS', 'CAGE'];
+
+// Row i of the match-up is locked: WEATHER and TIME with the CAGE chosen (indoors).
+export function vsLocked(u, i) { return u.pitch === 1 && (VS_ROWS[i] === 'weather' || VS_ROWS[i] === 'time'); }
+// UP/DOWN on the match-up (k: the keys taken this frame): the next row that is not locked.
+export function vsStep(u, k) {
+  const n = VS_ROWS.length, d = k.up ? n - 1 : k.down ? 1 : 0;
+  if (d === 0) return u.vsRow;
+  let i = (u.vsRow + d) % n;
+  while (vsLocked(u, i)) i = (i + d) % n;
+  return i;
+}
 
 // ONLINE (src/online/screens.js; u.kind 'online'): HOST v GUEST, no squads; the guest's copy
 // (u.guest) has no selected row and waits for the host to kick off.
@@ -134,7 +152,7 @@ export function drawVs(r, u, t) {
   for (let side = 0; side < 2; side++) {
     const c = u.vs.clubs[side], x = side ? 204 : 8;
     const who = online ? (side ? 'GUEST' : 'HOST') : two ? (side ? 'P2' : 'P1') : side ? 'CPU' : coop ? 'P1 + P2' : 'YOU';
-    box(r, x, 22, 188, 116, null);
+    box(r, x, 22, 188, 110, null);
     kitIcon(r, sp.kits[side * 5 + 1], x + 8, 28);
     kitIcon(r, sp.kits[side * 5], x + 21, 28);
     label(r, c.name, x + 38, 27, sp.info[side].chip, 1);
@@ -150,32 +168,34 @@ export function drawVs(r, u, t) {
       const so = slotOverall(p, i);
       labelR(r, String(so), x + 180, y, so < overall(p) - 3 ? C.SALMON : attrTint(so));
     }
-    hline(r, x + 5, 119, 178, C.NAVY);
-    label(r, 'TACTIC', x + 8, 124, C.STEEL, 1);
-    label(r, TACTICS[sp.tactics[side]], x + 62, 124, tacticTint(sp.tactics[side]), 1);
+    hline(r, x + 5, 118, 178, C.NAVY);
+    label(r, 'TACTIC', x + 8, 121, C.STEEL, 1);
+    label(r, TACTICS[sp.tactics[side]], x + 62, 121, tacticTint(sp.tactics[side]), 1);
     // the away side in its second kit (a mirror match, or a clash of colours)
-    if (side === 1 && second) labelR(r, 'SECOND KIT', x + 180, 124, C.PALE);
+    if (side === 1 && second) labelR(r, 'SECOND KIT', x + 180, 121, C.PALE);
   }
-  // rows: KICK OFF, WEATHER, TIME
-  const wx = WX_CHOICES[u.weather], tm = TIME_CHOICES[u.time];
+  // rows: KICK OFF, WEATHER, TIME, PITCH (a locked row: INDOOR, no arrows, no tap region)
+  const wx = WX_CHOICES[u.weather], tm = TIME_CHOICES[u.time], pt = PITCH_CHOICES[u.pitch] || 'GRASS';
   for (let i = 0; i < VS_ROWS.length; i++) {
-    const y = VS_Y[i], on = !guest && u.vsRow === i;
-    if (!guest) hitRow(8, y - 2, SW - 16, 11, on, 0);
+    const y = VS_Y[i], on = !guest && u.vsRow === i, row = VS_ROWS[i], lock = vsLocked(u, i);
+    if (!guest && !lock) hitRow(8, y - 2, SW - 16, 11, on, 0);
     // the selected value row's arrows: LEFT / RIGHT
     if (on && i > 0) { hitKey(88, y - 3, 22, 13, UI.LEFT); hitKey(162, y - 3, 22, 13, UI.RIGHT); }
-    if (on) { bar(r, 8, y, SW - 16, undefined, 11); label(r, '>', 12, y, C.YELLOW, 1); }
+    if (on) { bar(r, 8, y, SW - 16, undefined, 10); label(r, '>', 12, y, C.YELLOW, 1); }
     if (i === 0) {
       label(r, 'KICK OFF', 22, y, on ? C.WHITE : C.CHALK, 1);
       if (guest) labelR(r, 'THE HOST CHOOSES', MR, y, C.STEEL);
       else if (!online) labelR(r, two ? 'LEFT/RIGHT - SQUADS' : 'LEFT - SQUAD', MR, y, on ? C.PALE : C.STEEL);
       continue;
     }
-    const v = i === 1 ? wx : tm;
-    label(r, i === 1 ? 'WEATHER' : 'TIME', 22, y, on ? C.WHITE : C.CHALK, 1);
-    label(r, '<', 96, y, on ? C.YELLOW : C.STEEL, 1);
-    labelC(r, v, 136, y, v === 'RANDOM' ? C.PALE : C.G5, 1);
-    label(r, '>', 170, y, on ? C.YELLOW : C.STEEL, 1);
-    label(r, (i === 1 ? WX_HINT : TIME_HINT)[v], 190, y, on ? C.PALE : C.STEEL, 1);
+    const v = lock ? 'INDOOR' : row === 'weather' ? wx : row === 'time' ? tm : pt;
+    label(r, VS_NAME[row], 22, y, on ? C.WHITE : lock ? C.STEEL : C.CHALK, 1);
+    if (!lock) {
+      label(r, '<', 96, y, on ? C.YELLOW : C.STEEL, 1);
+      label(r, '>', 170, y, on ? C.YELLOW : C.STEEL, 1);
+    }
+    labelC(r, v, 136, y, lock || v === 'RANDOM' ? C.PALE : v === 'CAGE' ? C.CYAN : C.G5, 1);
+    label(r, lock ? INDOOR_HINT[row] : (row === 'weather' ? WX_HINT : row === 'time' ? TIME_HINT : PITCH_HINT)[v], 190, y, on ? C.PALE : C.STEEL, 1);
   }
   if (online) {
     const mv = keyLabel(0, 'move'), rest = keyLabel(0, 'pass') + ' ' + keyLabel(0, 'shoot') + ' ' + keyLabel(0, 'sprint') + ' ' + keyLabel(0, 'skill');
@@ -196,7 +216,7 @@ export function drawVs(r, u, t) {
   } else if (!(u.msg && u.now < u.msgUntil)) {
     label(r, 'ENTER - KICK OFF', ML, FY, Math.floor(t * 2) & 1 ? C.WHITE : C.CHALK, 1);
     hitPrompt('ENTER - KICK OFF', ML, FY);
-    label(r, u.vsRow === 0 ? 'UP/DOWN - WEATHER AND TIME' : 'LEFT/RIGHT - CHANGE', 124, FY, C.PALE, 1);
+    label(r, u.vsRow !== 0 ? 'LEFT/RIGHT - CHANGE' : u.pitch === 1 ? 'UP/DOWN - PITCH' : 'UP/DOWN - WEATHER, TIME, PITCH', 124, FY, C.PALE, 1);
   }
 }
 
