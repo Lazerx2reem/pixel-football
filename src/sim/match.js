@@ -208,6 +208,12 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        keeper too) unless on the ball or running onto a human's pass. kicks: a
 //                        shoot-out (penalty practice) is kicks each, then over (no sudden death).
 //                        Players not in the drill are p.off (setOff).
+//   cage       bool      the indoor cage (docs/specs/phase6-4-cage.md): the ball rebounds off the
+//                        touchline and end walls at any height (BALL.wallRest; z and vz are
+//                        kept, so a lofted ball drops back into play), and a ball over the bar
+//                        rebounds off the net above the goal (BALL.cageNetRest) instead of going
+//                        out: no throw-ins, corners or goal kicks (never ballOut, EV.OUT or a
+//                        DEAD ball). Players are clamped inside the lines as on grass. m.cage.
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
@@ -259,6 +265,7 @@ export function createMatch(opts) {
     // Weather (opt-in `weather`): per-match multipliers, exactly neutral by default.
     grip: D, speed: D, windX: D, windY: D,
     feel: !!opts.feel,              // opt-in `feel` (see above)
+    cage: !!opts.cage,              // opt-in `cage` (see above)
     drill: opts.drill ? makeDrill(opts.drill) : null,     // opt-in `drill` (see above)
   };
   m.grip = 1; m.speed = 1; m.windX = 0; m.windY = 0;
@@ -909,6 +916,13 @@ function crossGoalLine(m, b, gx, end, live) {
     b.x = gx - end * 0.6;
     b.vx = -b.vx * BALL.postRest; b.vz *= 0.5;
     emit(m, EV.POST, Math.abs(b.vx), b.x, b.y);
+  } else if (m.cage) {
+    // Cage: the net hung above the goal, in the plane of the goal line, from the bar up. The
+    // ball stays in front of the line (never over the goal's roof), keeping its height and
+    // vertical speed, and drops back into play.
+    b.x = gx - end * 0.6;
+    if (b.vx * end > 35) emit(m, EV.BOUNCE, Math.abs(b.vx) * 0.5, b.x, b.y);
+    b.vx = -b.vx * BALL.cageNetRest; b.vy *= 0.94;
   } else if (live) {
     ballOut(m, end);
   } else {
@@ -957,28 +971,30 @@ function collideWorld(m, b) {
     if (b.vy * s < 0) b.vy = -b.vy * 0.3;
   }
 
-  // Boards: rebound if low enough, otherwise it is out of the cage.
+  // Boards: rebound if low enough, otherwise it is out of the cage. The cage (m.cage): its walls
+  // go up to the roof, so every ball rebounds (z and vz kept, as off the boards).
   const wy0 = y0 - WALL_PAD + r, wy1 = y1 + WALL_PAD - r;
   const wx0 = x0 - WALL_PAD + r, wx1 = x1 + WALL_PAD - r;
+  const cage = m.cage;
   if (b.y < wy0) {
-    if (b.z < BOARD_H) {
+    if (b.z < BOARD_H || cage) {
       b.y = wy0;
       if (b.vy < 0) { if (b.vy < -35) emit(m, EV.BOUNCE, -b.vy, b.x, b.y); b.vy = -b.vy * BALL.wallRest; b.vx *= 0.94; }
     } else if (b.y < wy0 - 2) { if (live) ballOut(m, 0); else b.out = true; }
   } else if (b.y > wy1) {
-    if (b.z < BOARD_H) {
+    if (b.z < BOARD_H || cage) {
       b.y = wy1;
       if (b.vy > 0) { if (b.vy > 35) emit(m, EV.BOUNCE, b.vy, b.x, b.y); b.vy = -b.vy * BALL.wallRest; b.vx *= 0.94; }
     } else if (b.y > wy1 + 2) { if (live) ballOut(m, 0); else b.out = true; }
   }
   if (b.out) return;
   if (b.x < wx0) {
-    if (b.z < BOARD_H) {
+    if (b.z < BOARD_H || cage) {
       b.x = wx0;
       if (b.vx < 0) { if (b.vx < -35) emit(m, EV.BOUNCE, -b.vx, b.x, b.y); b.vx = -b.vx * BALL.wallRest; b.vy *= 0.94; }
     } else if (b.x < wx0 - 2) { if (live) ballOut(m, -1); else b.out = true; }
   } else if (b.x > wx1) {
-    if (b.z < BOARD_H) {
+    if (b.z < BOARD_H || cage) {
       b.x = wx1;
       if (b.vx > 0) { if (b.vx > 35) emit(m, EV.BOUNCE, b.vx, b.x, b.y); b.vx = -b.vx * BALL.wallRest; b.vy *= 0.94; }
     } else if (b.x > wx1 + 2) { if (live) ballOut(m, 1); else b.out = true; }

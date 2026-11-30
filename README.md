@@ -119,7 +119,8 @@ Touch is player 1 only: in a 2-player or co-op match, player 2 uses the keyboard
 Kick-off, goals, a short celebration, half-time with a change of ends, full time, result
 screen, rematch. The pitch is boarded like an indoor five-a-side court: the ball bounces
 off the boards and the posts. If it clears them, play restarts with a simple reset: the
-other team gets the ball at the touchline or in the corner, or the keeper restarts.
+other team gets the ball at the touchline or in the corner, or the keeper restarts. In the
+indoor cage (see The cage) nothing goes out: the walls send it back at any height.
 Five difficulty levels on the title screen, saved between visits: ROOKIE, EASY, NORMAL
 (the default), HARD and EXPERT. They are evenly spaced; EXPERT is about as hard as the old
 HARD, and NORMAL sits between the old EASY and NORMAL. Higher levels react and decide
@@ -169,13 +170,29 @@ Friendlies and career matches you play have weather and a time of day:
 | DAY | daylight, floodlights off, stronger mowing stripes |
 
 - **1 PLAYER / 2 PLAYERS**: the match-up screen has WEATHER and TIME rows: `↑` `↓` move
-  between KICK OFF, WEATHER and TIME, `←` `→` change the value. RANDOM (the default) is
+  between KICK OFF, WEATHER, TIME and PITCH, `←` `→` change the value. RANDOM (the default) is
   picked at kick-off. The choice is kept for the session and by the rematch (RANDOM picks
   again). **SETTINGS → WEATHER** sets the weather the match-up screen starts on.
 - **Career**: each match you play has its own weather and time, fixed by the fixture. The
   other fixtures, quick sims and simulated results are always played clear, at night, so the
   career balance does not change.
 - The title screen's attract match is always clear, at night.
+
+## The cage
+
+A friendly can be played indoors. On the match-up screen of **1 PLAYER** and **2 PLAYERS**
+(versus or together) the **PITCH** row picks **GRASS** (the default, the outdoor pitch as
+always) or **CAGE**: an indoor five-a-side cage in a sports hall, with artificial turf, mesh
+fences all round, kickboards and a front fence you watch the match through. The cage is
+always dry and under the hall lights, so WEATHER and TIME show **INDOOR** and are skipped
+while it is picked (picking GRASS brings back what they were). The choice is kept for the
+session and by the rematch. Online, the host picks it like the weather.
+
+In the cage the ball never goes out. It rebounds off the walls at any height, as it does off
+the boards on grass, and a ball over the bar comes back softly off the net above the goal, so
+there are no throw-ins, corners or goal kicks: play just goes on. Goals, players, the AI
+and everything else are the same. Career, the SUMMER CUP, training and the title screen's
+attract match are always on grass.
 
 ## Commentary
 
@@ -268,8 +285,8 @@ from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
   Picking the same club twice is allowed: the away side wears its second kit.
 - **Match-up**: both line-ups as they will play, with strength and tactic (and the
   difficulty from the title screen in 1-player and together), and the WEATHER and TIME rows (see Weather
-  and time of day). `Enter` kicks off. On the KICK OFF row `←` opens the squad of your team
-  (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER and TIME rows.
+  and time of day) and the PITCH row (see The cage). `Enter` kicks off. On the KICK OFF row `←` opens the squad of your team
+  (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER, TIME and PITCH rows.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
 **EXTRAS** on the title screen opens TRAINING, RECORDS, ACHIEVEMENTS and SETTINGS (see above and below).
@@ -419,7 +436,7 @@ Floodlight Fives server listening on 0.0.0.0:8090
 2. The friend opens the second address on their own device, picks **EXTRAS → ONLINE → JOIN A
    MATCH** and types the code.
 3. The host picks a club, then the friend picks one. Both see the match-up; the host chooses
-   the weather and time of day and kicks off.
+   the weather, the time of day and the pitch (grass or the cage) and kicks off.
 
 - **Playing.** The host's computer runs the match. The friend's screen shows it about a tenth
   of a second behind and sends the friend's keys back, so each of you plays with player 1's
@@ -467,8 +484,8 @@ src/
   main.js        boot, fixed-timestep loop, screens
   gl.js          WebGL2 helpers
   renderer.js    sprite batch, framebuffers, post-process and present shaders
-  procgen.js     all art, drawn in code as palette indices; atlas layout
-  scene.js       camera, draw order, lights
+  procgen.js     all art, drawn in code as palette indices; atlas layout; the cage pitch
+  scene.js       camera, draw order, lights; the cage's front fence
   ui.js          HUD, menus, bitmap text
   input.js       keyboard and gamepad
   touch.js       touch controls: the stick and buttons (a pad for player 1), menu taps and
@@ -480,6 +497,7 @@ src/
   settings.js    the settings and their saving
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
+                 (and the cage's: always CLEAR, the INDOOR hall light)
   online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server,
                  snap.js the host's snapshots (the replay frame layout + HUD + events, 30 a
                  second, binary) and the guest's input, ui.js / screens.js the lobby
@@ -527,7 +545,7 @@ tools/
   sim_fingerprint.mjs  bit-exact regression of 1-player, 2-player and demo matches
   difficulty_calibrate.mjs  plays the 5 club-match levels against the old 3 and checks the bands
   pens_calibrate.mjs   shoot-out conversion and save rates against their bands
-  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills
+  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
@@ -580,7 +598,7 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (49 cases)
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (57 cases)
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
