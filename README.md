@@ -89,8 +89,9 @@ Changing the keys). The gamepad buttons and the touch controls are fixed.
 | `F` | fullscreen |
 | `` ` `` | frame-time overlay |
 
-Sound starts on your first key press (browsers do not allow it sooner). The music, effects
-and crowd have their own volumes in SETTINGS.
+Sound starts on your first key press (browsers do not allow it sooner). The title and the
+menus have their own chiptune music, made in code like every other sound; matches and drills
+have none. The music, effects and crowd have their own volumes in SETTINGS.
 
 A gamepad rumbles (where the browser supports it): briefly when your player kicks the ball,
 a bit more when he wins it with a tackle or a steal, and for longer when your side scores.
@@ -259,7 +260,7 @@ applies until the page is closed, and the screen says COULD NOT SAVE (STORAGE BL
 | SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls) | OFF |
 | REPLAYS | a replay after every goal (see Goal replays) | ON |
 | WEATHER | the weather a friendly's match-up screen starts on (see Weather) | RANDOM |
-| MUSIC | music volume, OFF and 1-10 (the title and menu music comes in a later update) | 6 |
+| MUSIC | the title and menu music, OFF and 1-10 (OFF: none is played) | 6 |
 | EFFECTS | kicks, whistles, saves and the goal tune, OFF and 1-10 | 8 |
 | CROWD | the crowd in the stands, OFF and 1-10 | 8 |
 | VIBRATION | gamepad rumble on kicks, tackles and goals | ON |
@@ -517,7 +518,9 @@ src/
                  validator, the key names every hint shows
   touch.js       touch controls: the stick and buttons (a pad for player 1), menu taps and
                  swipes, the hidden text field for names
-  audio.js       WebAudio synthesis: kick, whistle, crowd, goal jingle; the music, effects and crowd volumes
+  audio.js       WebAudio synthesis: kick, whistle, crowd, goal jingle; the music, effects and crowd volumes;
+                 plays the music (which piece, crossfades, fades into a match)
+  music.js       the title and menu music: two chiptune scores (a small tracker format) and their renderer
   stats.js       match stats for the result screen (possession, passes, player of the match)
   commentary.js  the commentary ticker: every line built at kick-off, picked per event
   records.js     records and achievements: what counts, saving with a strict validator
@@ -587,6 +590,7 @@ tools/
   playtest_extras.mjs  headless browser run: EXTRAS screens, stats page, commentary, records
   playtest_pwa.mjs     manifest, icons, service worker, offline start, precache list
   playtest_controls.mjs the CONTROLS screen and key bindings: rebinding, refusals, swaps, hints, matches, rumble
+  playtest_music.mjs   the title and menu music: the scores, rendering, which piece plays where, fades, MUSIC OFF
   tournament_test.mjs  SUMMER CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
   playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
@@ -647,6 +651,7 @@ npm run test:training            # training logic: tutorial steps, drill scoring
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
+npm run test:music               # the title and menu music; writes .playtest/music/title.wav and menus.wav
 npm run test:ws                  # the online server's WebSocket framing, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
@@ -654,10 +659,10 @@ npm run icons                    # re-render icons/ (only when the art changes)
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8165 `test:music`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/` and `.playtest/controls/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/` and `.playtest/music/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

@@ -7,7 +7,7 @@ import { Renderer } from './renderer.js';
 import { Scene } from './scene.js';
 import { Input, UI, RUMBLE } from './input.js';
 import { loadKeys } from './keys.js';
-import { Sfx } from './audio.js';
+import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, matchOver } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
@@ -1325,6 +1325,10 @@ async function boot() {
       scene.alpha = app.replay ? replay.alpha : app.paused ? 1 : T[ACC] / DT;
     }
     if (app.online === ROLE.HOST && app.screen === SCREEN.MATCH) hostSend();
+    // The music this screen wants (src/audio.js only acts on a change): the title piece on the
+    // title, the menu piece on every menu screen (TRAINING's menu, the online lobby included),
+    // silence in a match or a drill (SCREEN.MATCH: its pause, replay and result panels too).
+    sfx.setMusic(app.screen === SCREEN.TITLE ? TRACK.TITLE : app.screen === SCREEN.MATCH ? TRACK.NONE : TRACK.MENU);
     render();
 
     input.endFrame();
@@ -1423,6 +1427,10 @@ async function boot() {
         return { vol: Object.assign({}, sfx.vol), want: Object.assign({}, sfx.gains), muted: sfx.muted, ctx: !!sfx.ctx,
           music: n(sfx.music), sfx: n(sfx.sfx), crowd: n(sfx.crowd), master: n(sfx.master) };
       },
+      // The music (src/audio.js musicState): the wanted and playing track, per piece whether it
+      // is rendered (length, rate, render stats), its track gain, source, fade and start count
+      music: () => sfx.musicState(),
+      TRACK,
       // Goal replays: the replay object (src/replay.js), whether one plays, how many started,
       // and `off` (no replays whatever the setting; a page can also set window.__pfReplaysOff
       // = true before it loads, e.g. from addInitScript, so reloads keep them off).
