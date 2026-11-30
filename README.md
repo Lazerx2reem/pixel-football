@@ -77,6 +77,13 @@ Changing the keys). The gamepad buttons and the touch controls are fixed.
   goal: `↑` `↓` move along the line, **pass** or **shoot** with `↑` or `↓` held dives that
   way (once the taker has started; once per kick). In a career Pro match you take only your
   own kick and never keep goal.
+- **Fouls** (**SETTINGS → FOULS**, ON by default; every match you play, never online): a late
+  tackle on the player with the ball can be a foul: a slide that misses the ball and takes the
+  man, a slide that wins it through him from behind, or a challenge from behind. Referees are
+  lenient: from behind is often a foul, from the front seldom. A foul gives the other side a
+  **free kick** where it happened; in the fouling side's own D it is a **penalty**, taken at
+  that goal with the shoot-out's controls (the clock stops until it is struck, and the ball is
+  live after a save). The match stats count each side's fouls.
 
 | Key | |
 |---|---|
@@ -93,7 +100,7 @@ Sound starts on your first key press (browsers do not allow it sooner). The musi
 and crowd have their own volumes in SETTINGS.
 
 A gamepad rumbles (where the browser supports it): briefly when your player kicks the ball,
-a bit more when he wins it with a tackle or a steal, and for longer when your side scores.
+a bit more when he wins it with a tackle or a steal or is fouled, and for longer when your side scores.
 **SETTINGS → VIBRATION: OFF** turns it off.
 
 ### Changing the keys
@@ -280,6 +287,7 @@ applies until the page is closed, and the screen says COULD NOT SAVE (STORAGE BL
 | EFFECTS | kicks, whistles, saves and the goal tune, OFF and 1-10 | 8 |
 | CROWD | the crowd in the stands, OFF and 1-10 | 8 |
 | VIBRATION | gamepad rumble on kicks, tackles and goals | ON |
+| FOULS | free kicks and penalties for late tackles (see Controls); never online | ON |
 | CONTROLS | opens the key bindings (see Changing the keys) | |
 
 The volumes go up about 3 dB a step (8 is the game's usual mix, 10 twice as loud, OFF
@@ -547,7 +555,8 @@ src/
                  second, binary) and the guest's input, ui.js / screens.js the lobby
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
     match.js     rules, players, ball physics
-    pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting)
+    pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting) and a
+                 penalty in a match (opt-in: the FOULS setting)
     ai.js        formations, steering, pass/shoot/tackle scoring, keepers
     defs.js      shared constants and helpers
     rng.js       seeded random numbers
@@ -589,7 +598,8 @@ tools/
   sim_fingerprint.mjs  bit-exact regression of 1-player, 2-player and demo matches
   difficulty_calibrate.mjs  plays the 5 club-match levels against the old 3 and checks the bands
   pens_calibrate.mjs   shoot-out conversion and save rates against their bands
-  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage
+  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage, fouls
+  fouls_measure.mjs    fouls, free kicks and penalties per match, CPU v CPU and a dribbling human (npm run measure:fouls)
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
@@ -644,7 +654,7 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (57 cases)
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (62 cases)
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
@@ -652,6 +662,7 @@ npm run calibrate                # career model bands, about 30 seconds on 10 co
 npm run measure:career           # 3-season manager careers with and without injuries/bans (no bands), about 5 minutes on 10 cores
 npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seconds on 10 cores
 npm run calibrate:pens           # shoot-out conversion and save rates, a few seconds
+npm run measure:fouls            # fouls and penalties per match (no bands), about a minute
 npm run test:career-ui           # every career screen in headless Chromium, a few minutes
 npm run test:teams               # club teams logic
 npm run test:teams-ui            # the team screens and club matches in headless Chromium
