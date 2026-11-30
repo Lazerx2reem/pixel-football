@@ -204,30 +204,40 @@ export class Sfx {
   // Referee's pea whistle: two close tones with a fast warble.
   whistle(blasts, long) {
     if (!this.ctx) return;
-    const ctx = this.ctx;
-    let t = ctx.currentTime;
+    let t = this.ctx.currentTime;
     for (let i = 0; i < blasts; i++) {
       const dur = long && i === blasts - 1 ? 0.7 : 0.22;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.2, t + 0.015);
-      g.gain.setValueAtTime(0.2, t + dur - 0.04);
-      g.gain.linearRampToValueAtTime(0.0001, t + dur);
-      const am = ctx.createGain();
-      am.gain.value = 0.7;
-      const lfo = ctx.createOscillator();
-      lfo.type = 'square'; lfo.frequency.value = 34;
-      const lg = ctx.createGain(); lg.gain.value = 0.3;
-      lfo.connect(lg); lg.connect(am.gain);
-      for (const f of [2150, 2420]) {
-        const o = ctx.createOscillator();
-        o.type = 'sine'; o.frequency.value = f;
-        o.connect(am); o.start(t); o.stop(t + dur + 0.02);
-      }
-      am.connect(g); g.connect(this.sfx);
-      lfo.start(t); lfo.stop(t + dur + 0.02);
+      this._blast(t, dur, 2150, 2420, 0.2, 0.015, 34);
       t += dur + 0.12;
     }
+  }
+
+  // A foul (EV.FOUL): one sharp blast, higher, louder and harder at the start, warbling faster.
+  foul() {
+    if (!this.ctx) return;
+    this._blast(this.ctx.currentTime, 0.34, 2480, 2790, 0.26, 0.004, 46);
+  }
+
+  _blast(t, dur, f0, f1, peak, attack, warble) {
+    const ctx = this.ctx;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+    g.gain.setValueAtTime(peak, t + dur - 0.04);
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    const am = ctx.createGain();
+    am.gain.value = 0.7;
+    const lfo = ctx.createOscillator();
+    lfo.type = 'square'; lfo.frequency.value = warble;
+    const lg = ctx.createGain(); lg.gain.value = 0.3;
+    lfo.connect(lg); lg.connect(am.gain);
+    for (let k = 0; k < 2; k++) {
+      const o = ctx.createOscillator();
+      o.type = 'sine'; o.frequency.value = k === 0 ? f0 : f1;
+      o.connect(am); o.start(t); o.stop(t + dur + 0.02);
+    }
+    am.connect(g); g.connect(this.sfx);
+    lfo.start(t); lfo.stop(t + dur + 0.02);
   }
 
   goal() {

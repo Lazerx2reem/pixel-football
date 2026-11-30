@@ -4,7 +4,9 @@ import { FIELD, AREA_R } from '../config.js';
 
 // Match states
 // PENS: a penalty shoot-out after a level FULLTIME (opt-in createMatch option `pens`; src/sim/pens.js).
-export const ST = { KICKOFF: 0, PLAY: 1, GOAL: 2, DEAD: 3, HALFTIME: 4, FULLTIME: 5, PENS: 6 };
+// PENALTY: a penalty in a match, after a foul in the fouler's own area (opt-in createMatch option
+// `fouls`; pens.js startPenalty / stepPenalty): the set piece until the kick, then PLAY again.
+export const ST = { KICKOFF: 0, PLAY: 1, GOAL: 2, DEAD: 3, HALFTIME: 4, FULLTIME: 5, PENS: 6, PENALTY: 7 };
 // Player states
 export const PS = { NORMAL: 0, SLIDE: 1, RECOVER: 2, STUN: 3, DIVE: 4, CELEBRATE: 5 };
 // Events the simulation emits for audio / effects
@@ -12,7 +14,8 @@ export const EV = {
   KICK: 1, WHISTLE: 2, GOAL: 3, BOUNCE: 4, POST: 5, TACKLE: 6, SAVE: 7,
   STEAL: 8, SWITCH: 9, HALF: 10, FULL: 11, OUT: 12,
   PEN: 13,   // a shoot-out kick decided: a = 1 scored / 0 missed, x = kicking team index
-};
+  FOUL: 14,  // a foul given (opt-in `fouls`): a = the fouler's gi, x / y = the spot (the fouled carrier)
+};         // (types stay below 16: main.js guestEvCount)
 // AI carrier actions
 export const ACT = { NONE: 0, PASS: 1, SHOOT: 2 };
 // Per-player match statistics: m.pstat[gi * PSTAT_N + PSTAT.X] (write-only for the sim)

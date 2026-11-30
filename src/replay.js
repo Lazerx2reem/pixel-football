@@ -43,7 +43,9 @@
 // The replay: the real-speed part runs from REPLAY.before ticks before the goal (never from
 // before the last stoppage: a previous goal, half time) to REPLAY.after ticks after it; then
 // the slow-motion part (REPLAY.slow x) from REPLAY.slowBefore before the goal to
-// REPLAY.slowAfter after it.
+// REPLAY.slowAfter after it. A goal from a penalty kick in a match (fouls: ST.PENALTY, the set
+// piece, is a stoppage too) replays its run-up: from PEN_LEAD frames before the whistle that
+// starts it, never from the placing of the players or from before the foul.
 
 import { REPLAY, SIM_HZ } from './config.js';
 import { ST, EV } from './sim/defs.js';
@@ -58,6 +60,7 @@ export const F_STATE = BALL + B_FLOATS;                      // 76
 export const F_SCORE0 = F_STATE + 1, F_SCORE1 = F_STATE + 2;
 export const FRAME_FLOATS = F_STATE + 3;                     // 79
 export const EV_PER_TICK = 4;
+const PEN_LEAD = 15;               // a penalty kick's replay: frames of its set piece before the whistle
 export const SNAP = 24;            // px: a bigger jump between two frames is a restart, not a run
 
 export function writeFrame(buf, off, m) {
@@ -176,6 +179,7 @@ export function createReplay() {
     // never from before the last stoppage (a previous goal's celebration, half time)
     for (let i = g - 1; i >= a0; i--) {
       const s = buf[off(i) + F_STATE];
+      if (s === ST.PENALTY) { a0 = penaltyStart(i, a0); break; }
       if (s !== ST.KICKOFF && s !== ST.PLAY && s !== ST.DEAD) { a0 = i + 1; break; }
     }
     if (g - a0 < REPLAY.minTicks) return false;
@@ -188,6 +192,26 @@ export function createReplay() {
     rp.part = 0;
     enter(a0, sink);
     return true;
+  }
+
+  // Frame i (the last of a penalty's set piece, ST.PENALTY) back to the whistle of its run-up,
+  // then PEN_LEAD set-piece frames more; never past lo or out of the set piece.
+  function penaltyStart(i, lo) {
+    let j = i;
+    while (j > lo && !whistled(j) && buf[off(j - 1) + F_STATE] === ST.PENALTY) j--;
+    if (!whistled(j)) return j;
+    let k = j;
+    while (k > lo && j - k < PEN_LEAD && buf[off(k - 1) + F_STATE] === ST.PENALTY) k--;
+    return k;
+  }
+  function whistled(i) {
+    const e0 = (i % TICKS) * EV_PER_TICK;
+    for (let j = 0; j < EV_PER_TICK; j++) {
+      const t = evs[e0 + j];
+      if (t === 0) break;
+      if (t === EV.WHISTLE) return true;
+    }
+    return false;
   }
 
   // A part starts at frame `start`: the camera cuts to it.

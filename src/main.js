@@ -9,7 +9,7 @@ import { Input, UI, RUMBLE } from './input.js';
 import { loadKeys } from './keys.js';
 import { Sfx } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
-import { createMatch, stepMatch, matchOver } from './sim/match.js';
+import { createMatch, stepMatch, matchOver, stageFoul } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
 import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi } from './ui.js';
 import { Touch, TOUCH } from './touch.js';
@@ -347,6 +347,8 @@ async function boot() {
     if (mode !== 'demo') o.feel = true;
     // SHOOT-OUTS setting: a drawn friendly goes to penalties (never the attract match).
     if ((mode === '1p' || mode === '2p' || coop) && settings.drawPens === true) o.pens = true;
+    // FOULS setting: free kicks and penalties (never the attract match, training or online).
+    if ((mode === '1p' || mode === '2p' || coop) && settings.fouls === true) o.fouls = true;
     if (opts && opts.halfSeconds) o.halfSeconds = opts.halfSeconds;
     if (opts && opts.skills) o.skills = opts.skills;
     // Weather only when asked for (tests: opts.weather / opts.time names); the attract match
@@ -427,6 +429,7 @@ async function boot() {
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], settings.autoSwitch === true);
     o.feel = true;                                      // space on the ball and passing (config FEEL)
     if (settings.drawPens === true) o.pens = true;      // SHOOT-OUTS setting
+    if (settings.fouls === true) o.fouls = true;        // FOULS setting
     if (app.teams.cage) o.cage = true;                  // PITCH CAGE: the indoor cage
     o.weather = app.teams.cage ? cageConditions(spec.seed) : weatherFor(app.teams.weather, app.teams.time, spec.seed);
     applyConditions(o.weather);
@@ -460,6 +463,7 @@ async function boot() {
     o.feel = true;      // space on the ball and passing (config FEEL; the CPU fixtures never have it)
     // Cup ties the user plays: a level score goes to a played shoot-out (committed at match over).
     o.pens = spec.kind !== 'L';
+    if (settings.fouls === true) o.fouls = true;        // FOULS setting (the CPU fixtures never)
     // The weather of a played fixture: seeded from it (the CPU fixtures stay CLEAR NIGHT).
     const pw = pickWeather(spec.seed);
     o.weather = weatherFor(pw.weather, pw.time, spec.seed);
@@ -514,6 +518,7 @@ async function boot() {
     const o = Teams.matchOpts(spec, s0, s1, settings.autoSwitch === true);
     o.feel = true;                                      // space on the ball and passing (config FEEL)
     if (x.ko) o.pens = true;                            // a level knockout: a played shoot-out
+    if (settings.fouls === true) o.fouls = true;        // FOULS setting (the simulated ties never)
     if (app.cupHalf > 0) o.halfSeconds = app.cupHalf;   // tests
     o.weather = weatherFor('RANDOM', 'RANDOM', spec.seed);   // pickWeather(seed) (tests: CLEAR NIGHT)
     applyConditions(o.weather);
@@ -860,6 +865,7 @@ async function boot() {
         if (type === EV.KICK) rumbleFor(m, m.ball.lastTouch, RUMBLE.KICK);
         else if (type === EV.STEAL) rumbleFor(m, m.ball.lastTouch, RUMBLE.TACKLE);
         else if (type === EV.GOAL) rumbleGoal(m, a);
+        else if (type === EV.FOUL) rumbleFor(m, m.ball.lastTouch, RUMBLE.TACKLE);   // the fouled carrier
       }
       // a goal in a human match (never the attract match; shoot-out kicks are EV.PEN)
       if (type === EV.GOAL && app.mode !== 'demo' && !app.training && settings.replays === true && !app.noReplays) app.replayDue = true;
@@ -877,6 +883,7 @@ async function boot() {
         case EV.FULL: sfx.whistle(3, true); break;
         case EV.OUT: sfx.whistle(1, false); break;
         case EV.PEN: if (a === 1) sfx.goal(); break;      // a miss: the save / post already sounded
+        case EV.FOUL: sfx.foul(); break;
         default: break;
       }
     }
@@ -1251,7 +1258,8 @@ async function boot() {
       const career = app.mode === 'career';
       // the ticker first, so the HUD (markers, edge arrows) stays on top of it
       // (not under the touch buttons on the pitch's corners)
-      app.ticker = !result && !pens && !held && settings.commentary && commentary.active && !(touch.visible && !touch.bars);
+      // (not in a penalty's set piece either: the taker line and hints sit there)
+      app.ticker = !result && !pens && cur.state !== ST.PENALTY && !held && settings.commentary && commentary.active && !(touch.visible && !touch.bars);
       if (app.ticker) commentary.draw(renderer);
       drawHud(renderer, cur, scene, !held, career ? app.side : app.hudSide);
       if (result) {
@@ -1432,6 +1440,22 @@ async function boot() {
       stats,
       commentary,
       get settings() { return settings; },
+      // FOULS (a match with fouls on): the other side slides into the back of side ti's player on
+      // the ball (ti 1: team 1, else team 0; src/sim/match.js stageFoul; pen: inside the fouling
+      // side's area) until a foul is given, a real roll each try. True then (the match is DEAD
+      // with m.restart.kind 1 free kick / 2 penalty).
+      forceFoul(pen, ti) {
+        const m = app.match;
+        if (!m || m.fouls === null) return false;
+        for (let tries = 0; tries < 40; tries++) {
+          for (let k = 0; k < 900 && m.state !== ST.PLAY; k++) tick();
+          if (m.state !== ST.PLAY) return false;
+          stageFoul(m, pen === true, ti === 1 ? 1 : 0);
+          for (let k = 0; k < 20 && m.state === ST.PLAY; k++) tick();
+          if (m.state === ST.DEAD && m.restart.kind !== 0) { scene.snap(m, focusOf(m)); return true; }
+        }
+        return false;
+      },
       // Sound: the levels, the bus gains they ask for and the nodes' gains now (null before the
       // sound starts), muted
       audio() {
