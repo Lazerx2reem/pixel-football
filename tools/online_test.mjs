@@ -19,7 +19,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frameRecord, frameSummary } from './frame_check.mjs';
@@ -250,7 +250,7 @@ try {
     check('static: / and /index.html (text/html), a module and a nested module (text/javascript), sw.js, the atlas',
       idx.s === 200 && idx.ct.startsWith('text/html') && idx.body.includes('id="game"') && idx2.s === 200 &&
       mod.s === 200 && mod.ct.startsWith('text/javascript') && mod.body.includes('createOnlineUi') && sub.s === 200 &&
-      sw.s === 200 && sw.body.includes("VERSION = 'v15'") && atlas.status === 200 && atlas.headers.get('content-type') === 'image/png',
+      sw.s === 200 && sw.body === readFileSync(resolve(ROOT, 'sw.js'), 'utf8') && atlas.status === 200 && atlas.headers.get('content-type') === 'image/png',
       `${idx.s} ${idx.ct}; ${mod.s} ${mod.ct}; sw ${sw.s}; atlas ${atlas.status}`);
     const hidden = [];
     for (const p of ['/server/server.mjs', '/server/ws.mjs', '/package.json', '/tools/online_test.mjs', '/ROADMAP.md', '/docs/specs/phase5-reach.md', '/node_modules/playwright/package.json', '/.gitignore', '/assets/ASSETS.md']) {
