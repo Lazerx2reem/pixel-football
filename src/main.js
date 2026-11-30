@@ -8,7 +8,7 @@ import { Scene } from './scene.js';
 import { Input, UI, RUMBLE } from './input.js';
 import { loadKeys } from './keys.js';
 import { Sfx } from './audio.js';
-import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, KIT } from './procgen.js';
+import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, matchOver } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
 import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi } from './ui.js';
@@ -28,7 +28,7 @@ import { createCommentary } from './commentary.js';
 import { loadSettings, storeSettings } from './settings.js';
 import * as Records from './records.js';
 import { createReplay } from './replay.js';
-import { conditions, pickWeather, pitchKey, WEATHER, TIMES } from './weather.js';
+import { conditions, cageConditions, pickWeather, pitchKey, WEATHER, TIMES, INDOOR } from './weather.js';
 import { createNet, ROLE } from './online/net.js';
 import { createOnlineUi } from './online/ui.js';
 import { drawHostPaused, drawGuestMenu } from './online/screens.js';
@@ -195,7 +195,7 @@ async function boot() {
     pens0: -1, pens1: -1, // the shoot-out shown when level at full time (career: the report's;
                           // 1P / 2P: the one played, m.pensScore)
     committed: false,     // career: this match's result is in the career (playRound + save)
-    teams: null,          // club match (1P/2P): { home, away, humans, diff, weather, time } for the rematch, else null
+    teams: null,          // club match (1P/2P): { home, away, humans, diff, weather, time, cage } for the rematch, else null
     teamSpec: null,       // club match: the matchSpec it was started from
     careerSpec: null,     // career match: the fixture spec (club ids, difficulty) for records
     recorded: false,      // this match is in the records (first full-time frame, once)
@@ -272,7 +272,8 @@ async function boot() {
   // At every kick-off: the scene's light and particles, and the pitch texture for the look
   // (built the first time it is needed, then kept; the plain pitch for CLEAR at NIGHT / DUSK).
   // External art: the weather is applied over it (weatherPitch transforms whatever pitch the
-  // boot left in pitchCanvas).
+  // boot left in pitchCanvas). The indoor cage (c.cage, key 'C') is its own code-drawn pitch
+  // (cagePitch), external art or not: the cage, its fences and the hall match the engine's walls.
   function applyConditions(c) {
     app.cond = c;
     scene.setConditions(c);
@@ -283,7 +284,8 @@ async function boot() {
     let img = pitchLooks.get(key);
     if (!img) {
       img = new ImageData(pitchBase.width, pitchBase.height);
-      weatherPitch(pitchBase.data, img.data, c);
+      if (c.cage) cagePitch(img.data);
+      else weatherPitch(pitchBase.data, img.data, c);
       pitchLooks.set(key, img);
     }
     if (pitchWork === null) {
@@ -348,8 +350,12 @@ async function boot() {
     if (opts && opts.halfSeconds) o.halfSeconds = opts.halfSeconds;
     if (opts && opts.skills) o.skills = opts.skills;
     // Weather only when asked for (tests: opts.weather / opts.time names); the attract match
-    // and a plain start are CLEAR NIGHT, with no option passed to the engine.
-    const cond = mode !== 'demo' && opts && opts.weather ? weatherFor(opts.weather, opts.time || 'NIGHT', o.seed) : null;
+    // and a plain start are CLEAR NIGHT, with no option passed to the engine. Tests may ask for
+    // the indoor cage (opts.cage; never the attract match): CLEAR under the hall's lights.
+    const cage = mode !== 'demo' && !!(opts && opts.cage === true);
+    if (cage) o.cage = true;
+    const cond = cage ? cageConditions(o.seed)
+      : mode !== 'demo' && opts && opts.weather ? weatherFor(opts.weather, opts.time || 'NIGHT', o.seed) : null;
     if (cond) o.weather = cond;
     applyConditions(cond);
     app.match = createMatch(o);
@@ -386,9 +392,10 @@ async function boot() {
     app.screen = SCREEN.TRAINING;
   }
 
-  // A club match (1P/2P/co-op) from the team pickers: setup = { home, away, humans, weather?, time? }
+  // A club match (1P/2P/co-op) from the team pickers: setup = { home, away, humans, weather?, time?, cage? }
   // (humans [2, 0]: co-op, both humans on the home club)
-  // (weather / time: the match-up screen's choices, RANDOM included; missing = CLEAR NIGHT). Everything
+  // (weather / time: the match-up screen's choices, RANDOM included; missing = CLEAR NIGHT; cage:
+  // PITCH CAGE, the indoor cage - createMatch cage, CLEAR under the hall's lights). Everything
   // the match needs (spec, kits, options) is built here, once, at kick-off. The kits are
   // painted when they are not already (a rematch keeps them).
   function startTeamsMatch(setup) {
@@ -411,6 +418,7 @@ async function boot() {
     app.teams = {
       home: spec.home, away: spec.away, humans: [spec.humans[0], spec.humans[1]], diff: spec.difficulty,
       weather: setup.weather || 'CLEAR', time: setup.time || 'NIGHT',      // the rematch keeps the choice
+      cage: setup.cage === true,
     };
     app.teamSpec = spec; app.careerSpec = null;
     app.screen = SCREEN.MATCH;
@@ -419,7 +427,8 @@ async function boot() {
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], settings.autoSwitch === true);
     o.feel = true;                                      // space on the ball and passing (config FEEL)
     if (settings.drawPens === true) o.pens = true;      // SHOOT-OUTS setting
-    o.weather = weatherFor(app.teams.weather, app.teams.time, spec.seed);
+    if (app.teams.cage) o.cage = true;                  // PITCH CAGE: the indoor cage
+    o.weather = app.teams.cage ? cageConditions(spec.seed) : weatherFor(app.teams.weather, app.teams.time, spec.seed);
     applyConditions(o.weather);
     app.match = createMatch(o);
     kickoff(app.match);
@@ -557,9 +566,9 @@ async function boot() {
     app.guestMenu = false; app.hostPaused = false; guestRp.active = false;
   }
 
-  // The host kicks off (setup: the match-up's { home, away, weather, time, diff }). The guest is
-  // told everything it needs to build the same match to show: the clubs, the level, the seed,
-  // the weather and time of day as picked here, the half length.
+  // The host kicks off (setup: the match-up's { home, away, weather, time, diff, cage }). The guest
+  // is told everything it needs to build the same match to show: the clubs, the level, the seed,
+  // the weather and time of day as picked here (the cage: CLEAR, INDOOR), the half length, the cage.
   function startOnlineHost(setup) {
     const seed = nextSeed();
     const spec = Teams.matchSpec(onlineUi.edits, setup.home, setup.away, [true, true], setup.diff, seed);
@@ -570,7 +579,9 @@ async function boot() {
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], settings.autoSwitch === true);
     o.feel = true;                                      // space on the ball and passing (config FEEL)
     if (app.onlineHalf > 0) o.halfSeconds = app.onlineHalf;
-    o.weather = weatherFor(setup.weather, setup.time, seed);
+    const cage = setup.cage === true;
+    if (cage) o.cage = true;
+    o.weather = cage ? cageConditions(seed) : weatherFor(setup.weather, setup.time, seed);
     applyConditions(o.weather);
     app.match = createMatch(o);
     kickoff(app.match);
@@ -585,7 +596,7 @@ async function boot() {
     T[OT] = 0; T[OS] = 1;                               // the first snapshot goes with the first frame
     net.send({
       t: 'start', mid: app.onlineMid, home: spec.home, away: spec.away, diff: spec.difficulty, seed,
-      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0,
+      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0, cage,
     });
     scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
@@ -593,11 +604,15 @@ async function boot() {
 
   // The guest's copy of the match the host started (s: the host's 'start' message). The match
   // object is built like the host's (names, kits, HUD) but never stepped: every frame fills it
-  // from the snapshots. A malformed message leaves the room.
+  // from the snapshots. A malformed message leaves the room. cage (true, false or absent): the
+  // indoor cage, then always CLEAR / INDOOR (the guest only needs its look).
   function startOnlineGuest(s) {
     const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+    const cage = !!s && s.cage === true;
     const ok = s && int(s.home, 0, 15) && int(s.away, 0, 15) && int(s.diff, 0, Teams.LEVELS.length - 1) &&
-      int(s.seed, 1, 0x7fffffff) && int(s.mid, 1, 1e9) && WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0 &&
+      int(s.seed, 1, 0x7fffffff) && int(s.mid, 1, 1e9) &&
+      (s.cage === undefined || s.cage === false || cage) &&
+      (cage ? s.weather === 'CLEAR' && s.time === INDOOR : WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0) &&
       typeof s.half === 'number' && s.half >= 0 && s.half <= 3600;
     const edits = onlineUi.edits || Teams.defaultEdits();
     const spec = ok ? Teams.matchSpec(edits, s.home, s.away, [true, true], s.diff, s.seed) : null;
@@ -607,7 +622,8 @@ async function boot() {
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], false);
     o.feel = true;
     if (s.half > 0) o.halfSeconds = s.half;
-    o.weather = conditions(s.weather, s.time, s.seed);
+    if (cage) o.cage = true;
+    o.weather = cage ? cageConditions(s.seed) : conditions(s.weather, s.time, s.seed);
     applyConditions(o.weather);
     app.match = createMatch(o);
     kickoff(app.match);

@@ -1,6 +1,6 @@
 // Engine checks: the career-mode hooks (spec section 2.6), auto-switch (l), shoot-outs (m),
-// the human skill moves (n), weather (o), the feel option (p), co-op (q) and the training
-// drills (r: the opt-in `drill` and p.off).
+// the human skill moves (n), weather (o), the feel option (p), co-op (q), the training
+// drills (r: the opt-in `drill` and p.off) and the indoor cage (s: the opt-in `cage`).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -13,7 +13,7 @@ import { rollPrediction } from '../src/sim/ai.js';
 import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
 import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
 import { ST, PS, EV, ACT, PSTAT, PSTAT_N, oppGoalX } from '../src/sim/defs.js';
-import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL } from '../src/config.js';
+import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL } from '../src/config.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const t0 = Date.now();
@@ -102,8 +102,9 @@ const row = (m, gi, k) => m.pstat[gi * PSTAT_N + k];
 {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
-  // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on and 5 co-op, appended
-  report('a', r.status === 0 && /^54\/54 cases identical/.test(line), `fingerprint: ${line}`);
+  // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op and
+  // 3 cage, appended
+  report('a', r.status === 0 && /^57\/57 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
@@ -1995,6 +1996,173 @@ function drivePro(m, team, pro, slot, st) {
       `penalty practice (kicks 10): ${m.pk.taken[0]} + ${m.pk.taken[1]} kicks, ${pens} PEN events, ${m.pensScore[0]}-${m.pensScore[1]}, then full time (${m.state === ST.FULLTIME})`);
   }
   report('r', ok, `drills: ${R.join('; ')}`);
+}
+
+// ---- (s) the indoor cage: the opt-in `cage` (docs/specs/phase6-4-cage.md) ---------------------
+// Left out, false or undefined: identical. On: a lofted ball at every wall (both touchlines, both
+// end walls, over either bar) rebounds and stays in play, keeping its height and vertical speed
+// (the same throws on grass go out); goals count as on grass; whole matches never go out (no
+// EV.OUT, no DEAD ball, the ball always inside the walls) though plenty of balls hit the walls
+// high; shoot-outs finish; deterministic.
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(`${c ? '' : 'NOT '}${msg}`); if (!c) ok = false; };
+  const r = BALL.radius;
+  const wx0 = FIELD.x0 - WALL_PAD + r, wx1 = FIELD.x1 + WALL_PAD - r;
+  const wy0 = FIELD.y0 - WALL_PAD + r, wy1 = FIELD.y1 + WALL_PAD - r;
+  const pads = (seed, slots) => slots.map((slot, k) => ({ s: seed * (k * 6 + 1) + k, hold: 0, slot }));
+  const drivePads = (ps) => {
+    for (const pd of ps) {
+      const s = pd.slot;
+      s.passPressed = false; s.shootPressed = false; s.sprintPressed = false; s.skillPressed = false;
+      if (pd.hold-- > 0) continue;
+      pd.s = (Math.imul(pd.s, 1103515245) + 12345) >>> 0;
+      pd.hold = 6 + (pd.s >>> 27);
+      const ang = ((pd.s >>> 8) & 1023) / 1024 * Math.PI * 2;
+      s.mx = Math.cos(ang); s.my = Math.sin(ang);
+      const pass = ((pd.s >>> 18) & 7) < 2, shoot = ((pd.s >>> 21) & 7) < 2, skill = ((pd.s >>> 24) & 7) < 2;
+      s.passPressed = pass && !s.pass; s.pass = pass;
+      s.shootPressed = shoot && !s.shoot; s.shoot = shoot;
+      s.skillPressed = skill && !s.skill; s.skill = skill;
+    }
+  };
+
+  // -- 1 left out / false / undefined: identical whole matches (demo, and 2P with scripted pads)
+  {
+    let same = 0, n = 0;
+    for (const mode of ['demo', '2p']) {
+      const hs = [];
+      for (const extra of [{}, { cage: false }, { cage: undefined }]) {
+        const a = makeInputSlot(), b = makeInputSlot(), ps = pads(7707, [a, b]);
+        const m = createMatch({ mode, difficulty: 'normal', seed: 7707, ctrl0: a, ctrl1: b, feel: mode !== 'demo', ...extra });
+        hs.push(play(m, { skip: true, each() { if (mode !== 'demo') drivePads(ps); } }));
+        if (m.cage !== false) hs.push(-1);
+      }
+      n += 2; if (hs.length === 3 && hs[0] === hs[1]) same++; if (hs.length === 3 && hs[0] === hs[2]) same++;
+    }
+    need(same === n, `option left out = false = undefined (${same}/${n} whole matches identical, m.cage false)`);
+  }
+
+  // -- 2 a lofted ball at every wall, stepped by updateBall alone in live play: the cage keeps it
+  //    (rebound, inside the walls, z and vz as in free flight through the bounce); grass puts it out
+  const throwAt = (cage, x, y, vx, vy, z, vz) => {
+    const m = createMatch({ mode: 'demo', seed: 3, cage });
+    const b = m.ball;
+    m.state = ST.PLAY;
+    b.owner = null; b.x = b.px = x; b.y = b.py = y; b.z = b.pz = z; b.vx = vx; b.vy = vy; b.vz = vz; b.spin = 0;
+    const o = { out: 0, dead: false, flipped: false, inside: true, vzOk: true, zAt: -1, goal: false, back: 0 };
+    for (let t = 0; t < 150 && !o.dead; t++) {
+      m.ev.n = 0;
+      const vx0 = b.vx, vy0 = b.vy, vzFree = b.z > 0 || b.vz !== 0 ? b.vz - BALL.gravity * DT : b.vz;
+      updateBall(m, DT);
+      for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.OUT) o.out++;
+      if (m.state === ST.DEAD || b.out) o.dead = true;
+      if (m.state === ST.GOAL) o.goal = true;
+      if (!o.flipped && (Math.sign(b.vx) !== Math.sign(vx0) && vx0 !== 0 || Math.sign(b.vy) !== Math.sign(vy0) && vy0 !== 0)) {
+        o.flipped = true; o.zAt = b.z;
+        if (b.z > 0 && Math.abs(b.vz - vzFree) > 1e-9) o.vzOk = false;
+        o.back = Math.hypot(b.vx, b.vy) / Math.hypot(vx0, vy0);
+      }
+      if (b.inGoal === 0 && (b.x < wx0 - 1e-9 || b.x > wx1 + 1e-9 || b.y < wy0 - 1e-9 || b.y > wy1 + 1e-9)) o.inside = false;
+    }
+    return o;
+  };
+  const CX = FIELD.cx, CY = FIELD.cy;
+  const shots = [
+    // name, x, y, vx, vy, z, vz (each reaches its wall well above BOARD_H)
+    ['top touchline', CX + 30, FIELD.y0 + 24, 40, -230, 24, 70],
+    ['bottom touchline', CX - 50, FIELD.y1 - 24, -30, 230, 24, 70],
+    ['left end wall', FIELD.x0 + 26, FIELD.y0 + 40, -240, 0, 24, 70],
+    ['right end wall', FIELD.x1 - 26, FIELD.y1 - 40, 240, 10, 24, 70],
+    ['over the left bar', FIELD.x0 + 26, CY + 6, -260, 0, 26, 60],
+    ['over the right bar', FIELD.x1 - 26, CY - 8, 260, -20, 26, 60],
+  ];
+  {
+    const res = [];
+    let good = 0, grassOut = 0;
+    for (const [name, x, y, vx, vy, z, vz] of shots) {
+      const c = throwAt(true, x, y, vx, vy, z, vz), g = throwAt(false, x, y, vx, vy, z, vz);
+      const okC = c.flipped && c.out === 0 && !c.dead && !c.goal && c.inside && c.vzOk && c.zAt >= BOARD_H;
+      if (okC) good++;
+      if (g.dead && g.out === 1) grassOut++;
+      res.push(`${name} z ${c.zAt.toFixed(1)} back x${c.back.toFixed(2)}${okC ? '' : ' BAD'}`);
+    }
+    need(good === shots.length && grassOut === shots.length,
+      `lofted balls rebound in the cage ${good}/${shots.length} (${res.join(', ')}); the same throws go out on grass ${grassOut}/${shots.length}`);
+  }
+
+  // -- 3 goals count as on grass: a low shot into each net, and one under the bar
+  {
+    let both = 0;
+    const tries = [[FIELD.x0 + 20, CY + 4, -250, 0, 3, 10], [FIELD.x1 - 20, CY - 10, 250, 0, 0.01, 0], [FIELD.x0 + 22, CY - 12, -240, 0, 12, 20]];
+    for (const [x, y, vx, vy, z, vz] of tries) {
+      const run = (cage) => {
+        const m = createMatch({ mode: 'demo', seed: 4, cage });
+        const b = m.ball;
+        m.state = ST.PLAY;
+        b.owner = null; b.x = b.px = x; b.y = b.py = y; b.z = b.pz = z; b.vx = vx; b.vy = vy; b.vz = vz; b.spin = 0;
+        for (let t = 0; t < 60 && m.state === ST.PLAY; t++) { m.ev.n = 0; updateBall(m, DT); }
+        return `${m.state}:${m.score.join('-')}:${b.inGoal}`;
+      };
+      const c = run(true), g = run(false);
+      if (c === g && c.startsWith(`${ST.GOAL}:`)) both++;
+    }
+    need(both === tries.length, `goals count as on grass (${both}/${tries.length} shots score the same)`);
+  }
+
+  // -- 4 whole matches with the cage: 2P with two scripted pads (chips and lofted passes), a
+  //    co-op match and a demo; never out, always inside the walls, high balls kept; deterministic
+  {
+    let outs = 0, dead = 0, outside = 0, high = 0, ticks = 0, goals = 0, goalEv = 0;
+    const hs = [], grassOut = [];
+    const cfg = [
+      { mode: '2p', seed: 6601 }, { mode: '2p', seed: 6602 }, { mode: '1p', seed: 6603, coop: true }, { mode: 'demo', seed: 6604 }, { mode: '2p', seed: 6601 },
+    ];
+    for (const c of cfg) {
+      for (const cage of [true, false]) {
+        const a = makeInputSlot(), b = makeInputSlot(), ps = pads(c.seed, c.mode === 'demo' ? [] : [a, b]);
+        const o = { mode: c.mode, difficulty: 'normal', seed: c.seed, ctrl0: a, feel: c.mode !== 'demo', cage };
+        if (c.mode === '2p') o.ctrl1 = b;
+        if (c.coop) o.ctrl0b = b;
+        const m = createMatch(o);
+        let n = 0, lastVx = 0, lastVy = 0;
+        const h = play(m, {
+          skip: true,
+          each(mm) { drivePads(ps); lastVx = mm.ball.vx; lastVy = mm.ball.vy; },
+          after(mm) {
+            const bl = mm.ball;
+            for (let k = 0; k < mm.ev.n; k++) {
+              if (mm.ev.type[k] === EV.OUT) n++;
+              if (cage && mm.ev.type[k] === EV.GOAL) goalEv++;
+            }
+            if (!cage) return;
+            ticks++;
+            if (mm.state === ST.DEAD || bl.out) dead++;
+            if (bl.inGoal === 0 && bl.owner === null && (bl.x < wx0 - 1e-9 || bl.x > wx1 + 1e-9 || bl.y < wy0 - 1e-9 || bl.y > wy1 + 1e-9)) outside++;
+            if (bl.owner === null && bl.z >= BOARD_H && ((bl.vx * lastVx < 0 && (bl.x <= FIELD.x0 + 1 || bl.x >= FIELD.x1 - 1)) || (bl.vy * lastVy < 0 && (bl.y <= FIELD.y0 || bl.y >= FIELD.y1)))) high++;
+          },
+        });
+        if (cage) { outs += n; hs.push(h); goals += m.score[0] + m.score[1]; } else grassOut.push(n);
+      }
+    }
+    const goOut = grassOut.reduce((x, y) => x + y, 0);
+    need(outs === 0 && dead === 0 && outside === 0 && high >= 10 && hs[0] === hs[4] && hs[0] !== hs[1] && goals === goalEv && goals > 0 && goOut >= 10,
+      `${cfg.length} whole cage matches (${ticks} ticks; 2P x2 + repeat, co-op, demo): EV.OUT ${outs}, DEAD ball ${dead}, beyond a wall ${outside}; ${high} high rebounds (z >= ${BOARD_H}) off the walls / the net above a goal; ${goals} goals = ${goalEv} GOAL events; the repeat identical (${hs[0] === hs[4]}); on grass the same pads put it out ${goOut} times`);
+  }
+
+  // -- 5 a shoot-out in the cage finishes (a high miss rebounds off the net: still a miss)
+  {
+    const m = createMatch({ mode: 'demo', difficulty: 'normal', seed: 77, pens: true, cage: true });
+    startPens(m);
+    let g = 0, pens = 0, outs = 0;
+    while (!matchOver(m) && g++ < 60 * 600) {
+      stepMatch(m);
+      for (let i = 0; i < m.ev.n; i++) { if (m.ev.type[i] === EV.PEN) pens++; if (m.ev.type[i] === EV.OUT) outs++; }
+    }
+    need(m.pensDone && pens >= 6 && outs === 0, `a cage shoot-out finishes (${m.pensScore.join('-')} after ${pens} kicks, EV.OUT ${outs})`);
+  }
+  report('s', ok && nanSeen === 0, `cage: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
