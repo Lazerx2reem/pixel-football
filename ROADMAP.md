@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-5 are DONE and verified (3-5 not play-tested yet). PHASE 6 IS IN PROGRESS** (the user's picks, 4 Dec; see "Phase 6" below). It is built as a chain, each step verified before the next; it stops only to confirm the GitHub push and at the end for a play-test.
 
 - **Git:** everything through Phase 5 is committed and pushed (`main` = `origin/main` at bb424f3; the user committed it). From Phase 6 on: a local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 54 cases; sw.js VERSION v14; 21 achievements; 20 test suites (table below).
+- **Current numbers:** fingerprint 54 cases; sw.js VERSION v16 on main (v14 is live on Pages); 21 achievements; 21 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ### Phase 1 and the first play-test fixes
@@ -88,11 +88,14 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - SETTINGS scrolls;
    - MUSIC / EFFECTS / CROWD volumes and VIBRATION;
    - CONTROLS screen: rebind P1 + P2 keys (`floodlight-fives.keys.v1`); every on-screen key hint follows the bindings.
+   - **DONE and verified (4 Dec).** Commit 1683bee. test:extras 104, test:controls (8159) 32. Decisions in the spec.
+1b. **Easier default keys** (added 4 Dec, testers found the keys hard on the hand). The user decided: ENTER shoots for P1 in 1-player play (not in 2-player modes, where Enter is among P2's keys); SHIFT sprints for P1 (left Shift always, right Shift too in 1-player); J and K keep working; no other helpers (no sprint toggle, easy shooting or auto sprint). Command was rejected because Cmd+W closes the tab. Spec docs/specs/phase6-1b-easier-keys.md.
 2. Save export/import as a downloaded/uploaded .json file (EXTRAS → SAVES). Every key is checked by its own decoder; a bad file changes nothing.
 3. Career balance: simulate whole seasons with and without Phase 4's injuries/bans. If career got harder:
    - tune the rates down;
    - give career the 5 club difficulty levels (ROOKIE-EXPERT).
    - This is an intentional balance change, reported.
+   - **DONE and verified (4 Dec): no change needed.** 540 simulated seasons per variant: with injuries/bans vs without, +0.16 ± 0.26 points, −0.09 places, +3.0 pp objectives, inside the noise band. New `npm run measure:career` (tools/career_season_sim.mjs); test:career 44. Commit 99ac968, merged in df8a347.
 4. Indoor cage pitch:
    - opt-in `cage`: the ball rebounds at any height and nothing goes out;
    - a PITCH row (GRASS/CAGE) on the friendly match-up screen only;
@@ -120,10 +123,12 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - NOT the stats page, NOT records.
 10. Final verification and ROADMAP/memory update. **Ask the user before pushing**, then rebuild Pages and smoke-test the live site.
 
-**Parallel lanes (the user chose 3, 4 Dec):**
-- **UI lane,** in the main folder on `main`: 1 → 2 → 7 music → 8.
-- **Career lane,** worktree `.worktrees/career` on branch `phase6-career`: 3.
-- **Engine lane,** worktree `.worktrees/engine` on branch `phase6-engine`: 4 → 5 → 6 → 7 celebrations.
+**Parallel lanes (the user chose 3, 4 Dec):** every lane is a worktree; `main` only receives merges.
+- **UI lane,** `.worktrees/ui` on `phase6-ui`: 2 → 8.
+- **Keys lane,** `.worktrees/keys` on `phase6-keys`: 1b (the user's request mid-run; merged first).
+- **Audio lane** (the career worktree after step 3), `.worktrees/career` on `phase6-music`: 7a music.
+- **Engine lane,** `.worktrees/engine` on `phase6-engine`: 4 → 5 → 6a (fatigue, tactics, pause menu) → 6b (subs) → 7b celebrations.
+- `.worktrees/verify` is a detached checkout of main where I run the full verification.
 - Then 9 online last.
 
 How the lanes work:
@@ -176,7 +181,7 @@ How the lanes work:
 | `npm run test:replay` | replay ring and frame layout | 13 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
-| `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 43 |
+| `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 44 |
 | `npm run calibrate` | career balance bands | PASS |
 | `npm run calibrate:difficulty` | 5 club levels evenly spaced | PASS |
 | `npm run test:records` | records/achievements | 51 |
@@ -185,16 +190,18 @@ How the lanes work:
 | `npm run test:ws` | WebSocket framing | 39 |
 | `npm run test:career-ui` (8139) | career screens | 158 |
 | `npm run test:teams-ui` (8145) | club screens, co-op menus | 102 |
-| `npm run test:extras` (8149) | extras, stats, commentary | 90 |
+| `npm run test:extras` (8149) | extras, stats, commentary, settings | 104 |
 | `npm run test:pwa` (8147) | installable app, offline | 12 |
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 36 |
 | `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only | 40 |
+| `npm run test:controls` (8159) | key rebinding, hints, rumble | 32 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
+| `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |
 
-- **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157 and 8158. Give new browser suites new ports (8159+).
+- **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158 and 8159. Reserved for Phase 6: 8161 test:saves, 8163 test:challenge-ui, 8165 test:music.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).
 - **Full verification:** run every suite one at a time, plus `node tools/sim_fingerprint.mjs` and the `sim_matches` diff. A script for this lives in the session scratchpad (`verify.sh`); the scratchpad may be cleared.
 
