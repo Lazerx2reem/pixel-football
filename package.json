@@ -16,6 +16,7 @@
     "calibrate:difficulty": "node tools/difficulty_calibrate.mjs",
     "calibrate:pens": "node tools/pens_calibrate.mjs",
     "measure:feel": "node tools/feel_measure.mjs",
+    "measure:career": "node tools/career_season_sim.mjs",
     "test:records": "node tools/records_test.mjs",
     "test:replay": "node tools/replay_test.mjs",
     "test:extras": "node tools/playtest_extras.mjs",

@@ -14,6 +14,8 @@
 //   potStars(pot) -> 1..5        a prospect's potential as stars
 //   ACADEMY_POT[level]           [lo, hi] potential range of the intake at levels 1..3
 //   academyCost(level) -> $K     the upgrade from `level` to level + 1 (0 at the top level)
+//   withExtras(over, fn) -> fn() test hook (tools only): runs fn with some EXTRAS values
+//                                replaced, then puts every one back, even when fn throws
 
 export const EXTRAS = {
   // injuries: per match played, x1 at fitness >= TIRED (70) up to x injTiredMax at injFitLo
@@ -56,4 +58,20 @@ export function potStars(pot) {
 export function academyCost(level) {
   const c = EXTRAS.upgradeCost[level - 1];
   return Number.isInteger(c) ? c : 0;
+}
+
+// Test hook for the balance tools (tools/career_season_sim.mjs): EXTRAS keys only; nothing
+// is left changed afterwards. The game never calls it.
+export function withExtras(over, fn) {
+  const o = over || {}, saved = {};
+  for (const k of Object.keys(o)) {
+    if (!Object.prototype.hasOwnProperty.call(EXTRAS, k)) throw new Error(`withExtras: no EXTRAS.${k}`);
+    saved[k] = EXTRAS[k];
+  }
+  try {
+    Object.assign(EXTRAS, o);
+    return fn();
+  } finally {
+    Object.assign(EXTRAS, saved);
+  }
 }
