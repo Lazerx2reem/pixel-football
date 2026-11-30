@@ -4,6 +4,8 @@
 //
 // API:
 //   SAVE_KEY = 'floodlight-fives.career.v1'   (the key stays; the stored object's v is 2)
+//   UNSEEN_KEY = 'floodlight-fives.career.unseen'   '1' while a committed match's report has
+//                                     not been shown (src/career/ui.js); kept beside the save
 //   SAVE_V = 2
 //   encode(state) -> string
 //   decode(string) -> state | null    full validation; `table` is recomputed from `results`
@@ -20,6 +22,7 @@ import { MONEY_MAX, NEWS_MAX, NEWS_LEN, REPORT_NEWS_MAX, validSurname } from './
 import { EXTRAS, initialCon } from './extras.js';
 
 export const SAVE_KEY = 'floodlight-fives.career.v1';
+export const UNSEEN_KEY = 'floodlight-fives.career.unseen';
 export const SAVE_V = 2;
 
 export function encode(state) { return JSON.stringify(state); }

@@ -237,16 +237,21 @@ async function runSuite(browser, run, cs) {
     R.check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
       rowsN === 'TRAINING,CHALLENGES,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === 0,
       `${rowsN}; in ${JSON.stringify(trIn)}; out ${trOut.app}/${trOut.screen}/${trOut.sel}`);
-    // CHALLENGES and SAVES: placeholders, dimmer (SLATE text, the others PALE); ENTER says COMING
-    // SOON and stays on the menu; the seven rows and the help line do not overlap
+    // CHALLENGES: a placeholder, dimmer (SLATE text, the others PALE); ENTER says COMING SOON and
+    // stays on the menu. SAVES (Phase 6.2) opens its own screen (tools/playtest_saves.mjs), ESC
+    // back on SAVES; the seven rows and the help line do not overlap
     const soon = [];
-    for (const row of [1, 6]) {
-      await R.press('ArrowDown', (row - (await R.ex()).sel + 7) % 7);
-      await R.press('Enter');
-      const e = await R.ex();
-      if (row === 6) await R.pal('extras-saves-soon');
-      soon.push({ sel: e.sel, screen: e.screen, app: e.app, msg: e.msg });
-    }
+    await R.press('ArrowDown', (1 - (await R.ex()).sel + 7) % 7);
+    await R.press('Enter');
+    let e = await R.ex();
+    await R.pal('extras-challenges-soon');
+    soon.push({ sel: e.sel, screen: e.screen, app: e.app, msg: e.msg });
+    await R.press('ArrowDown', 5);
+    await R.press('Enter');
+    e = await R.ex();
+    await R.pal('extras-saves');
+    await R.press('Escape');
+    const savesOut = await R.ex();
     await R.press('ArrowDown', (5 - (await R.ex()).sel + 7) % 7);       // the cursor off them: their tint
     const tints = await page.evaluate(async () => {
       const { PAL_U8, C } = await import('./src/palette.js');
@@ -267,10 +272,11 @@ async function runSuite(browser, run, cs) {
       const flip = count('RECORDS', true).pale > count('RECORDS', false).pale;
       return { saves: count('SAVES', flip), chal: count('CHALLENGES', flip), rec: count('RECORDS', flip) };
     });
-    R.check('EXTRAS: CHALLENGES and SAVES are placeholders: ENTER says COMING SOON and stays on the menu; their text is dimmer (SLATE) than the others (PALE)',
-      soon.every((x) => x.app === 4 && x.screen === 'menu' && x.msg === 'COMING SOON') && soon[0].sel === 1 && soon[1].sel === 6 &&
-      tints.saves && tints.saves.slate > 5 && tints.saves.pale === 0 && tints.chal.slate > 5 && tints.chal.pale === 0 && tints.rec.pale > 5,
-      `${JSON.stringify(soon)} ${JSON.stringify([tints.saves, tints.chal, tints.rec])}`);
+    R.check('EXTRAS: CHALLENGES is a placeholder (ENTER says COMING SOON and stays on the menu; its text dimmer, SLATE, than the others, PALE); SAVES opens the SAVES screen, ESC back on SAVES',
+      soon.every((x) => x.app === 4 && x.screen === 'menu' && x.msg === 'COMING SOON') && soon[0].sel === 1 &&
+      e.app === 4 && e.screen === 'saves' && savesOut.screen === 'menu' && savesOut.sel === 6 &&
+      tints.saves && tints.saves.pale > 5 && tints.saves.slate === 0 && tints.chal.slate > 5 && tints.chal.pale === 0 && tints.rec.pale > 5,
+      `${JSON.stringify(soon)} ${e.screen}/${savesOut.screen}/${savesOut.sel} ${JSON.stringify([tints.saves, tints.chal, tints.rec])}`);
     const s1 = await R.extras(3);
     await R.pal('records-empty');
     await R.press('Escape');

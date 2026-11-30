@@ -20,6 +20,7 @@ import { createTeamsUi } from './teams/ui.js';
 import * as Teams from './teams/teams.js';
 import { TEAM_CLUBS } from './teams/data.js';
 import { createExtrasUi } from './extras/ui.js';
+import { createFiles } from './extras/files.js';
 import { createTournamentUi } from './tournament/ui.js';
 import { createTrainingUi } from './training/ui.js';
 import { drillOpts } from './training/logic.js';
@@ -125,7 +126,9 @@ async function boot() {
   }
   applySettings(settings);
   input.setBindings(loadKeys(storage));
-  const extrasUi = createExtrasUi({ input, sfx, storage, onSettings: (s) => { s.difficulty = app.diff; settings = s; applySettings(s); } });
+  // EXTRAS -> SAVES downloads and reads save files through the browser side (src/extras/files.js).
+  const extrasUi = createExtrasUi({ input, sfx, storage, files: createFiles(window),
+    onSettings: (s) => { s.difficulty = app.diff; settings = s; applySettings(s); } });
   // ONLINE (src/online/): the connection, the lobby screens, the host's snapshot and the guest's
   // input messages (made once, here).
   const net = createNet();
@@ -940,8 +943,9 @@ async function boot() {
   // ---- per-frame UI handling ------------------------------------------------
   function handleUi() {
     const m = app.match;
-    // the key capture (CONTROLS) never outlives the EXTRAS screens
+    // the key capture (CONTROLS) and the press-time hook (SAVES) never outlive the EXTRAS screens
     if (input.capture && app.screen !== SCREEN.EXTRAS) input.capture = false;
+    if (input.onActivate !== null && app.screen !== SCREEN.EXTRAS) input.onActivate = null;
     if (app.replay) {
       // any key or pad button ends it; the UI edges that press made are dropped with it
       if (input.presses !== app.replayPress) endReplay();

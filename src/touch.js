@@ -26,7 +26,9 @@
 // 16), left / right LEFT / RIGHT. A screen that registers no rows takes a tap anywhere as ENTER. The menus'
 // header has a BACK button (ESC; career/screens.js frame()). A tap on a name field focuses a
 // hidden <input> so the phone's keyboard opens; what is typed there goes into input.chars, the
-// same text path as typed keys.
+// same text path as typed keys. A screen that has to act inside the tap's own event (SAVES:
+// IMPORT opens the file chooser) sets input.onActivate: a menu tap is offered to it in
+// touchend first, and is not queued when it acts.
 //
 // Allocation-free per frame (typed arrays, whole numbers); the event handlers may allocate.
 
@@ -252,7 +254,10 @@ export class Touch {
         // inside the touch's own event)
         const h = this._pick(x, y);
         if (h >= 0 && HIT.kind[h] === HIT_TEXT && this.input.textMode) this._focusText();
-        this._queue(Q_TAP, 0, x, y);
+        // a screen that acts inside the touch's own event (SAVES: a tap on IMPORT opens the
+        // file chooser) takes the tap now; it is not queued
+        if (this.input.onActivate !== null && this.input.onActivate(x, y)) this.taps++;
+        else this._queue(Q_TAP, 0, x, y);
       }
       this.tid[k] = -1;
       this.role[k] = R_FREE;
