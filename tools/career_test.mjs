@@ -21,7 +21,7 @@ import {
 } from '../src/career/schedule.js';
 import * as F from '../src/career/flow.js';
 import { encode, decode, load, store, SAVE_KEY } from '../src/career/save.js';
-import { EXTRAS, ACADEMY_POT, potStars, initialCon, injuryChance, academyCost } from '../src/career/extras.js';
+import { EXTRAS, ACADEMY_POT, potStars, initialCon, injuryChance, academyCost, withExtras } from '../src/career/extras.js';
 import { Rng } from '../src/sim/rng.js';
 
 const T0 = Date.now();
@@ -1311,6 +1311,35 @@ function injuryBanChecks() {
     `${errs.length ? ': ' + [...new Set(errs)].slice(0, 4).join('; ') : ''}`);
 }
 
+// The balance tools' test hook (tools/career_season_sim.mjs): withExtras replaces EXTRAS values
+// only while fn runs and puts every one back, also when fn throws; unknown keys are refused;
+// with the injury and booking rates at 0 a whole season has no injury and no ban.
+function extrasHookChecks() {
+  const errs = [], before = JSON.stringify(EXTRAS);
+  let inside = -1, injuries = 0, bans = 0;
+  const r = withExtras({ injBase: 0, bookPerTackle: 0, redPerMatch: 0 }, () => {
+    inside = EXTRAS.injBase + EXTRAS.bookPerTackle + EXTRAS.redPerMatch;
+    const s = mgrCareer(91, 2), P = s.players;
+    while (s.phase === 'season') {
+      const b = P.map(p => [p.inj, p.ban]);
+      F.playRound(s, null);
+      P.forEach((p, i) => { if (b[i] && p.inj > Math.max(0, b[i][0] - 1)) injuries++; if (b[i] && p.ban > b[i][1]) bans++; });
+    }
+    return 7;
+  });
+  if (r !== 7 || inside !== 0) errs.push(`inside ${inside}, returned ${r}`);
+  if (JSON.stringify(EXTRAS) !== before) errs.push('not restored');
+  if (injuries || bans) errs.push(`${injuries} injuries / ${bans} bans with the rates at 0`);
+  let threw = false;
+  try { withExtras({ injBase: 0.5 }, () => { throw new Error('boom'); }); } catch (e) { threw = e.message === 'boom'; }
+  if (!threw || JSON.stringify(EXTRAS) !== before) errs.push('not restored after a throw');
+  let refused = false;
+  try { withExtras({ injBase: 0.5, nope: 1 }, () => 0); } catch (e) { refused = true; }
+  if (!refused || JSON.stringify(EXTRAS) !== before) errs.push('unknown key accepted or EXTRAS changed');
+  check('extras-hook', errs.length === 0, `withExtras: values replaced only while fn runs, restored after a return and a throw, unknown keys refused; ` +
+    `a season at rates 0 has no injury or ban${errs.length ? ': ' + errs.join('; ') : ''}`);
+}
+
 // Fewer than five can play; the swap refusals; the per-match cover and its news.
 function availabilityChecks() {
   const errs = [], notes = [];
@@ -1557,7 +1586,7 @@ function v1Checks() {
 // ---- main ---------------------------------------------------------------------------------------
 const ONLY_EXTRAS = process.argv.includes('--extras');
 if (ONLY_EXTRAS) {
-  injuryBanChecks(); availabilityChecks(); contractChecks(); academyChecks(); v1Checks();
+  injuryBanChecks(); extrasHookChecks(); availabilityChecks(); contractChecks(); academyChecks(); v1Checks();
   console.log(`${failed ? 'FAILED' : 'OK'}: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
@@ -1609,6 +1638,7 @@ reasonChecks();
 proArcChecks();
 pensChecks();
 injuryBanChecks();
+extrasHookChecks();
 availabilityChecks();
 contractChecks();
 academyChecks();

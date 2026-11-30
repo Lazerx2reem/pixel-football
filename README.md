@@ -320,6 +320,9 @@ automatically after every change; CONTINUE picks it up, NEW CAREER replaces it.
   served in matches and carry into the next season. The squad screen tags them `INJ n` and
   `BAN n`; they cannot be put in the five. If one is in your five at kick-off, the best
   available bench player covers for that match, and the report says so.
+  Every club gets them, so they do not make a career harder: over whole simulated seasons
+  (`npm run measure:career`) your club's points, finish and objectives come out the same as
+  without them.
 - **Contracts (manager).** Every player has 1 to 4 seasons left (`CON` on the squad
   screen). At the end of a season those whose contract runs out ask for a renewal fee
   (15% of their value): RENEW (2 to 3 more seasons) or RELEASE (he becomes a free agent;
@@ -531,6 +534,7 @@ tools/
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
+  career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
   ws_test.mjs          the online server's WebSocket framing (npm run test:ws)
   online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
   playtest_career.mjs  headless browser run through every career screen
@@ -585,6 +589,7 @@ npm run test:engine              # engine career hooks, auto-switch, shoot-outs,
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
 npm run calibrate                # career model bands, about 30 seconds on 10 cores
+npm run measure:career           # 3-season manager careers with and without injuries/bans (no bands), about 5 minutes on 10 cores
 npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seconds on 10 cores
 npm run calibrate:pens           # shoot-out conversion and save rates, a few seconds
 npm run test:career-ui           # every career screen in headless Chromium, a few minutes
