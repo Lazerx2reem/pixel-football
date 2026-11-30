@@ -3,7 +3,7 @@
 // for everything from the atlas. Nothing here allocates per frame.
 
 import {
-  VIEW_W, VIEW_H, WORLD_W, WORLD_H, FIELD, WALL_PAD, GOAL, LIGHTING, TOWERS, TOWER_H, CAMERA, DT,
+  VIEW_W, VIEW_H, WORLD_W, WORLD_H, FIELD, WALL_PAD, GOAL, LIGHTING, TOWERS, TOWER_H, CAMERA, DT, CAGE,
 } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { ST, EV } from './sim/defs.js';
@@ -21,6 +21,12 @@ const KEEP_SIDE = 40, KEEP_TOP = 60, KEEP_BOTTOM = 12;   // keepFocus margins (f
 // Weather particles wrap around a span a little bigger than the view, anchored to the world.
 const PART_W = VIEW_W + 32, PART_H = VIEW_H + 32;
 const WHITE_SX = SPR.WHITE[0], WHITE_SY = SPR.WHITE[1];
+// The cage's front fence (_fence): the cage's outer edges (the end walls' outer faces), the near
+// kickboard's top, and the mesh / rail alphas (module constants: a fractional argument read from
+// an object field would be boxed on every call).
+const CAGE_XL = FIELD.x0 - WALL_PAD - 3, CAGE_XR = FIELD.x1 + WALL_PAD + 3, CAGE_BY = FIELD.y1 + WALL_PAD;
+const MESH_A = CAGE.meshAlpha, RAIL_A = CAGE.railAlpha;
+const FENCE_SX = SPR.FENCE[0], FENCE_SY = SPR.FENCE[1];
 // Training ground-mark kinds (Scene.marks.k)
 export const MARK = { CONE: 1, CONE_ON: 2, CONE_OFF: 3, SPOT: 4, DOT: 5, SIDE: 6 };
 
@@ -66,6 +72,9 @@ export class Scene {
     this.driftX = 0.5; this.fallY = 0.5;              // their velocity (view px / s)
     this.driftX = 0; this.fallY = 0;
     this.ballTint = -1;                               // palette tint of the ball sprite, or -1
+    // The indoor cage (conditions.cage, src/weather.js cageConditions): no stands or floodlight
+    // towers (the hall is on the cage pitch texture), and the front fence over the play.
+    this.cage = false;
     // Training (src/training/): the drill's ground marks (cones, the target spot, a gate's line),
     // or null. { n, x: Float32Array, y, k: Uint8Array } in world px, kinds MARK (export), drawn
     // on the grass under the players; the drill logic keeps it up to date.
@@ -116,6 +125,7 @@ export class Scene {
     this.pCount = c ? Math.min(c.count, MAX_PARTICLES) : 0;
     this.driftX = c ? c.driftX : 0; this.fallY = c ? c.fallY : 0;
     this.ballTint = c ? c.ballTint : -1;
+    this.cage = !!(c && c.cage);
   }
 
   _target(m, focus) {
@@ -232,9 +242,10 @@ export class Scene {
     r.flush(this.pitch);
 
     this._crowd(camX, camY);
-    this._towers(camX, camY);
+    if (!this.cage) this._towers(camX, camY);
     this._entities(m, camX, camY);
     if (this.pCount > 0) this._particles(camX, camY);
+    if (this.cage) this._fence(camX, camY);
     r.flush(this.atlas);
 
     // ---- lights (the match's ambient and floodlight factors: setConditions) ----
@@ -295,12 +306,26 @@ export class Scene {
     }
   }
 
+  // The stands (not in the cage: its hall is on the pitch texture), camera flashes, and the
+  // backs of heads along the bottom edge (in the cage: people watching through the front fence).
   _crowd(camX, camY) {
-    const r = this.r;
-    const S = SPR.CROWD, B = SPR.CROWD_BACK;
+    const r = this.r, B = SPR.CROWD_BACK;
     const fps = 2.2 + this.excite * 6;
     const beat = Math.floor(this.time * fps);
     const tx0 = Math.floor(camX / 16), tx1 = Math.floor((camX + VIEW_W - 1) / 16);
+    if (!this.cage) this._stands(camX, camY, beat, tx0, tx1);
+    // Foreground: backs of heads along the bottom edge.
+    const by = WORLD_H - 18;
+    if (by < camY + VIEW_H) {
+      const f = Math.floor(this.time * (1.2 + this.excite * 4));
+      for (let tx = tx0; tx <= tx1; tx++) {
+        r.add(B[0], B[1] + ((f + tx) & 1) * 16, 16, 16, tx * 16 - camX, by - camY + ((tx * 7) & 3), 16, 16, -1, 1);
+      }
+    }
+  }
+
+  _stands(camX, camY, beat, tx0, tx1) {
+    const r = this.r, S = SPR.CROWD;
     // Top stand: three rows behind the boards.
     for (let row = 0; row < 3; row++) {
       const wy = STAND_TOP + row * 16;
@@ -328,14 +353,31 @@ export class Scene {
       if (this.sparkT[i] <= 0) continue;
       r.add(F[0], F[1], 3, 3, Math.round(this.sparkX[i]) - camX, Math.round(this.sparkY[i]) - camY, 3, 3, -1, 1);
     }
-    // Foreground: backs of heads along the bottom edge.
-    const by = WORLD_H - 18;
-    if (by < camY + VIEW_H) {
-      const f = Math.floor(this.time * (1.2 + this.excite * 4));
-      for (let tx = tx0; tx <= tx1; tx++) {
-        r.add(B[0], B[1] + ((f + tx) & 1) * 16, 16, 16, tx * 16 - camX, by - camY + ((tx * 7) & 3), 16, 16, -1, 1);
-      }
+  }
+
+  // The cage's front fence, over the near kickboard and the play just inside it, so the players
+  // read as inside the cage: a subtle diamond mesh (SPR.FENCE, a white mask tinted SILVER at
+  // MESH_A) in 16 px tiles anchored to the world (it never crawls), a top rail and posts every
+  // CAGE.postStep px from the left end wall (the kickboard's own) plus the right corner, at
+  // RAIL_A. Palette tints, whole pixels; lit like the rest. Only what the view shows.
+  _fence(camX, camY) {
+    const r = this.r, h = CAGE.frontH, y = CAGE_BY - h - camY;
+    if (y >= VIEW_H || CAGE_BY + 6 - camY < 0) return;
+    const a = camX > CAGE_XL ? camX : CAGE_XL, b = camX + VIEW_W < CAGE_XR ? camX + VIEW_W : CAGE_XR;
+    for (let tx = CAGE_XL + ((a - CAGE_XL) >> 4) * 16; tx < b; tx += 16) {
+      const w = CAGE_XR - tx < 16 ? CAGE_XR - tx : 16;
+      r.add(FENCE_SX, FENCE_SY, w, h, tx - camX, y, w, h, C.INK, MESH_A);
     }
+    r.add(WHITE_SX, WHITE_SY, 1, 1, a - camX, y, b - a, 1, C.CHALK, RAIL_A);
+    const s = CAGE.postStep;
+    for (let px = CAGE_XL + Math.floor((a - CAGE_XL) / s) * s; px < b; px += s) this._post(px - camX, y, h);
+    if (CAGE_XR - 2 >= a && CAGE_XR - 2 < b) this._post(CAGE_XR - 2 - camX, y, h);
+  }
+
+  _post(x, y, h) {
+    const r = this.r;
+    r.add(WHITE_SX, WHITE_SY, 1, 1, x, y, 1, h + 6, C.SILVER, RAIL_A);
+    r.add(WHITE_SX, WHITE_SY, 1, 1, x + 1, y + 1, 1, h + 5, C.SLATE, RAIL_A);
   }
 
   _towers(camX, camY) {
