@@ -1,15 +1,17 @@
 // EXTRAS: a small menu off the title (TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS,
 // SETTINGS, SAVES), each a screen (TRAINING and ONLINE are their own: src/training/ui.js and
-// src/online/ui.js, opened by main.js when update() says 'training' / 'online'). CHALLENGES and
-// SAVES are placeholders (soon: true): drawn dimmer, ENTER says COMING SOON.
+// src/online/ui.js, opened by main.js when update() says 'training' / 'online'). CHALLENGES is
+// a placeholder (soon: true): drawn dimmer, ENTER says COMING SOON.
 //
-//   createExtrasUi({ input, sfx, storage, onSettings }) -> {
+//   createExtrasUi({ input, sfx, storage, onSettings, files }) -> {
 //     open()            the EXTRAS menu (loads settings and records; writes nothing)
 //     update()          once per frame on SCREEN.EXTRAS -> null | 'title' | 'training' | 'online'
 //     draw(r, clock)    once per frame on SCREEN.EXTRAS, after scene.draw(match, 1)
-//     screen            'menu' | 'records' | 'achievements' | 'settings' | 'controls'
+//     screen            'menu' | 'records' | 'achievements' | 'settings' | 'controls' | 'saves'
+//                       | 'import'
 //     ui                the UI context (cursors, messages) for drawing and tests
 //     settings          the settings now (src/settings.js format)
+//     files             the browser side of SAVES (src/extras/files.js; null: none)
 //   }
 //
 // Navigation: UP/DOWN/LEFT/RIGHT/OK/BACK only. BACK on a screen goes back to the menu, on
@@ -24,6 +26,18 @@
 // swaps with that action. Every change is saved at once (floodlight-fives.keys.v1) and goes to
 // the game at once (input.setBindings). BACK returns to SETTINGS.
 //
+// SAVES (src/saves.js, docs/specs/phase6-2-saves.md): EXPORT SAVE FILE downloads every stored
+// key as one .json file; IMPORT SAVE FILE opens the file chooser, which a browser only allows
+// inside the user's own event: while SAVES is open, input.onActivate is set, so ENTER (SPACE,
+// J) on IMPORT and a tap on the IMPORT row open it from the keydown / touchend itself. A pad's
+// A cannot (it is not a user event): it says PRESS ENTER OR TAP IMPORT TO CHOOSE A FILE. A
+// .json file dropped on the page while SAVES is open is taken too. The file is checked key by
+// key (readSave); a refused file changes nothing and says why. Otherwise the confirm screen
+// ('import') lists what each item does (REPLACE, DAMAGED - SKIPPED, NOT IN FILE - KEPT) with
+// CANCEL selected first (BACK is CANCEL); IMPORT AND RESTART writes the keys that passed
+// (writeSave: all or nothing) and reloads the page. Under the rows, ON THIS BROWSER says what is
+// stored now (read when SAVES opens and after each action, never per frame).
+//
 // Adding an entry (a later phase): append to EXTRAS_ROWS and give its id an entry in UPD
 // below and in screens.js DRAW. A settings row is added in src/settings.js alone.
 
@@ -32,7 +46,8 @@ import { C } from '../palette.js';
 import { SETTINGS_SCREEN, loadSettings, storeSettings, cycleSetting } from '../settings.js';
 import { loadRecords, ACHIEVEMENTS } from '../records.js';
 import { NA, ACTION_NAMES, currentKeys, storeKeys, bindKey, resetKeys, sameKeys, defaultKeys, keyName } from '../keys.js';
-import { drawExtras } from './screens.js';
+import { buildSave, readSave, writeSave, onBrowser, WHY } from '../saves.js';
+import { drawExtras, savesRowAt } from './screens.js';
 
 const MSG_TIME = 2.5;
 export const ACH_VISIBLE = 8;          // achievements on screen at once
@@ -47,14 +62,25 @@ export const EXTRAS_ROWS = [
   { id: 'records', label: 'RECORDS', help: 'RESULTS, BEST WINS AND TOP SCORERS' },
   { id: 'achievements', label: 'ACHIEVEMENTS', help: 'WHAT YOU HAVE UNLOCKED, AND WHAT IS LEFT' },
   { id: 'settings', label: 'SETTINGS', help: 'MATCH OPTIONS, SOUND, VIBRATION AND CONTROLS' },
-  { id: 'saves', label: 'SAVES', help: 'EXPORT AND IMPORT YOUR SAVES - COMING SOON', soon: true },
+  { id: 'saves', label: 'SAVES', help: 'MOVE YOUR SAVES TO ANOTHER BROWSER, OR BACK THEM UP' },
 ];
+
+// SAVES: the two rows (help: the line under them), and the confirm screen's two choices.
+export const SAVES_ROWS = [
+  { id: 'export', label: 'EXPORT SAVE FILE', help: 'DOWNLOAD EVERYTHING BELOW AS ONE .JSON FILE' },
+  { id: 'import', label: 'IMPORT SAVE FILE', help: 'LOAD A SAVE FILE - YOU SEE WHAT IT CHANGES FIRST' },
+];
+export const SAVES_EXPORT = 0, SAVES_IMPORT = 1;
+export const IMPORT_ROWS = ['IMPORT AND RESTART', 'CANCEL'];
+export const IMPORT_GO = 0, IMPORT_CANCEL = 1;
+const SAVES_MSG_TIME = 6;        // a SAVES result stays up longer: it says what happened to a file
 
 function now() { return typeof performance !== 'undefined' ? performance.now() / 1000 : 0; }
 
 export function createExtrasUi(opts) {
   const input = opts.input, sfx = opts.sfx, storage = opts.storage || null;
   const onSettings = typeof opts.onSettings === 'function' ? opts.onSettings : null;
+  const files = opts.files || null;
 
   const u = {
     screen: 'menu', sel: 0, settings: null, records: null, rows: EXTRAS_ROWS, achVisible: ACH_VISIBLE,
@@ -62,11 +88,15 @@ export function createExtrasUi(opts) {
     // CONTROLS: the bindings shown (src/keys.js format), the cursor (row: an action, RESET or
     // BACK; col: 0 P1, 1 P2), waiting for a key (the capture is on)
     keys: null, ctlRow: 0, ctlCol: 0, waiting: false,
+    // SAVES: the cursor, what is stored now (onBrowser), a file being read; the confirm screen:
+    // the checked file (readSave), its name, the cursor; restarting after an import
+    saveRows: SAVES_ROWS, saveSel: 0, saveInfo: null, reading: false,
+    plan: null, planName: '', planWhen: '', planCount: '', planSel: IMPORT_CANCEL, importRows: IMPORT_ROWS, restarting: false,
     msg: '', msgTint: 0, msgUntil: 0, now: 0,
   };
 
   function blip(hi) { if (sfx) sfx.blip(!!hi); }
-  function say(text, tint) { u.msg = text; u.msgTint = tint === undefined ? C.YELLOW : tint; u.msgUntil = now() + MSG_TIME; }
+  function say(text, tint, secs) { u.msg = text; u.msgTint = tint === undefined ? C.YELLOW : tint; u.msgUntil = now() + (secs || MSG_TIME); }
   function keys() {
     return {
       up: input.take(UI.UP), down: input.take(UI.DOWN), left: input.take(UI.LEFT),
@@ -94,6 +124,7 @@ export function createExtrasUi(opts) {
     if (id === 'records' || id === 'achievements') u.records = loadRecords(storage);
     if (id === 'achievements') { u.achSel = 0; u.achTop = 0; }
     if (id === 'settings') { u.setSel = 0; u.setTop = 0; }
+    if (id === 'saves') { openSaves(); return null; }
     go(id);
     return null;
   }
@@ -206,7 +237,116 @@ export function createExtrasUi(opts) {
     return null;
   }
 
-  const UPD = { menu: updMenu, records: updRecords, achievements: updAchievements, settings: updSettings, controls: updControls };
+  // ---- saves (export / import a save file, src/saves.js) -------------------------------------
+  function openSaves() {
+    u.saveSel = SAVES_EXPORT;
+    u.plan = null;
+    u.restarting = false;
+    refresh();
+    if (files) files.prepare();
+    go('saves');
+  }
+
+  // What is stored now (the ON THIS BROWSER list): read when SAVES opens and after an action.
+  function refresh() { u.saveInfo = onBrowser(storage); }
+
+  function updSaves(k) {
+    u.saveSel = step(u.saveSel, SAVES_ROWS.length, k);
+    if (k.back) { blip(false); go('menu'); return null; }
+    if (!k.ok) return null;
+    if (u.saveSel === SAVES_EXPORT) { exportSave(); return null; }
+    // IMPORT reached here: not from a key press or a tap (those open the chooser in their own
+    // event, see activate), so a pad's A: a browser will not open a file chooser for it
+    blip(false);
+    if (u.saveInfo.blocked) say('STORAGE BLOCKED - NOTHING CAN BE IMPORTED', C.SALMON, SAVES_MSG_TIME);
+    else say('PRESS ENTER OR TAP IMPORT TO CHOOSE A FILE', C.YELLOW, SAVES_MSG_TIME);
+    return null;
+  }
+
+  function exportSave() {
+    refresh();
+    const f = u.saveInfo.blocked ? { ok: false } : buildSave(storage, new Date());
+    if (!f.ok) { blip(false); say('STORAGE BLOCKED - NOTHING TO SAVE', C.SALMON, SAVES_MSG_TIME); return; }
+    if (!files || !files.download(f.name, f.text)) { blip(false); say('COULD NOT MAKE THE FILE IN THIS BROWSER', C.SALMON, SAVES_MSG_TIME); return; }
+    blip(true);
+    if (f.count === 0) say('NOTHING STORED YET - SAVED AN EMPTY SAVE FILE', C.YELLOW, SAVES_MSG_TIME);
+    else say('SAVED ' + f.count + (f.count === 1 ? ' ITEM' : ' ITEMS') + ' TO YOUR DOWNLOADS', C.G5, SAVES_MSG_TIME);
+  }
+
+  // input.onActivate while SAVES (or its confirm screen) is open: called inside a key press (no
+  // arguments: ENTER, SPACE or J) or a menu tap's touchend (its view x, y). On SAVES, a press with
+  // IMPORT selected (and no cursor move waiting) or a tap on the IMPORT row opens the file
+  // chooser now and is handled (true); anything else goes the usual way (false).
+  function activate(x, y) {
+    if (u.screen !== 'saves' || u.restarting || !files || !u.saveInfo || u.saveInfo.blocked) return false;
+    if (x === undefined) {
+      if (u.saveSel !== SAVES_IMPORT || input.ui[UI.UP] || input.ui[UI.DOWN]) return false;
+    } else if (savesRowAt(x, y) !== SAVES_IMPORT) return false;
+    if (!files.pick()) return false;
+    u.saveSel = SAVES_IMPORT;
+    u.msg = '';
+    blip(true);
+    return true;
+  }
+  // A file may be dropped on the page while the hook is set (main.js clears it off EXTRAS) and
+  // the storage can be used.
+  const canDrop = () => input.onActivate === activate && !!u.saveInfo && !u.saveInfo.blocked;
+  if (files) files.canDrop = canDrop;
+
+  // A chosen or dropped file, read: refused with the reason (nothing changes), or the confirm
+  // screen with what it would change.
+  function gotFile(g) {
+    let r;
+    if (g.why === 'big') r = { ok: false, why: WHY.big };
+    else if (g.why || typeof g.text !== 'string') r = { ok: false, why: WHY.read };
+    else r = readSave(g.text);
+    if (!r.ok) {
+      blip(false);
+      u.plan = null;
+      refresh();
+      go('saves');
+      say(r.why, C.SALMON, SAVES_MSG_TIME);
+      return;
+    }
+    blip(true);
+    u.plan = r;
+    // the confirm screen's lines, built once here (not per frame)
+    u.planName = fileLabel(g.name);
+    u.planWhen = r.saved ? 'THIS SAVE FILE WAS MADE ON ' + r.saved : 'THE FILE DOES NOT SAY WHEN IT WAS MADE';
+    u.planCount = (r.n === 1 ? '1 ITEM WILL BE REPLACED' : r.n + ' ITEMS WILL BE REPLACED') + ', THEN THE GAME RESTARTS';
+    u.planSel = IMPORT_CANCEL;
+    go('import');
+  }
+
+  function updImport(k) {
+    if (u.restarting) return null;
+    u.planSel = step(u.planSel, IMPORT_ROWS.length, k);
+    if (k.back || (k.ok && u.planSel === IMPORT_CANCEL)) {
+      blip(false);
+      u.plan = null;
+      refresh();
+      go('saves');
+      say('NOTHING CHANGED', C.PALE);
+      return null;
+    }
+    if (!k.ok) return null;
+    // IMPORT AND RESTART: the keys that passed, all or nothing, then a fresh start
+    if (!writeSave(storage, u.plan.write)) {
+      blip(false);
+      u.plan = null;
+      refresh();
+      go('saves');
+      say('COULD NOT SAVE (STORAGE BLOCKED)', C.SALMON, SAVES_MSG_TIME);
+      return null;
+    }
+    blip(true);
+    u.restarting = true;
+    input.onActivate = null;
+    if (files) files.restart();
+    return null;
+  }
+
+  const UPD = { menu: updMenu, records: updRecords, achievements: updAchievements, settings: updSettings, controls: updControls, saves: updSaves, import: updImport };
 
   // ---- api ----------------------------------------------------------------------------------
   function open() {
@@ -220,10 +360,16 @@ export function createExtrasUi(opts) {
   function update() {
     u.now = now();
     if (!u.settings) return 'title';
+    // a file chosen or dropped since the last frame (only SAVES takes one)
+    const got = files ? files.take() : null;
+    if (got !== null && (u.screen === 'saves' || u.screen === 'import') && !u.restarting) gotFile(got);
+    u.reading = !!(files && files.reading);
     const fn = UPD[u.screen];
     const res = fn ? fn(keys()) || null : null;
     // the capture is only ever on while CONTROLS waits for a key
     if (u.screen !== 'controls' && input.capture) stopWaiting();
+    // the press-time hook only while SAVES is open (main.js clears it on other screens)
+    input.onActivate = res === null && !u.restarting && (u.screen === 'saves' || u.screen === 'import') ? activate : null;
     return res;
   }
 
@@ -237,5 +383,20 @@ export function createExtrasUi(opts) {
     get screen() { return u.screen; },
     get ui() { return u; },
     get settings() { return u.settings; },
+    get files() { return files; },
   };
+}
+
+// A file's name for the confirm screen's header: the font's characters only (A-Z, digits and
+// the usual signs; anything else shows as ?), at most 46 characters (the middle cut out).
+export function fileLabel(name) {
+  let s = typeof name === 'string' && name ? name.toUpperCase() : 'THE FILE';
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    out += c >= 32 && c < 96 ? s.charAt(i) : '?';
+  }
+  s = out;
+  if (s.length > 46) s = s.slice(0, 21) + '...' + s.slice(s.length - 22);
+  return s;
 }
