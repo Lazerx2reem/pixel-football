@@ -503,6 +503,8 @@ async function phone(browser) {
     await page.evaluate(() => { __pf.start('1p', 'normal', { halfSeconds: 3 }); });
     await page.evaluate(() => { let g = 0; while (__pf.match.state !== 4 && g++ < 60 * 30) __pf.step(1); });     // ST.HALFTIME
     await R.frames(3);
+    // OK skips the break from 0.4 s into it (6.1b: a shot pressed at the whistle does not)
+    await page.evaluate(() => { let g = 0; while (__pf.match.state === 4 && __pf.match.stateT < 0.45 && g++ < 60) __pf.step(1); });
     const ht = await page.evaluate(() => ({ st: __pf.match.state, mode: __pf.touchMode() }));
     await R.tap(await R.m(160, 77));
     await R.frames(2);

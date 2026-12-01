@@ -3,6 +3,9 @@
 // reads (src/input.js), the hints (title help, training prompts, team screens) and gamepad
 // rumble (VIBRATION). First the bindings' logic under Node (decoder, refusals, swaps, the extra
 // keys), then the game in Chromium: serves the folder with `python3 -m http.server` on 8159.
+// Phase 6.1b (docs/specs/phase6-1b-easier-keys.md): the easier defaults (ENTER shoots and both
+// Shifts sprint in 1-player play, left Shift is P1's SPRINT) and the in-match OK guard (a shot
+// pressed as half time, the result or a replay appears does not skip it).
 //
 //   node tools/playtest_controls.mjs [outDir]       (default .playtest/controls)
 //
@@ -10,7 +13,7 @@
 // with __pf.step(n) right after a real key goes down or up (input.tick() reads the keys then).
 
 import { chromium } from 'playwright';
-import { frameRecord, frameSummary } from './frame_check.mjs';
+import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -37,41 +40,65 @@ const f1 = (x) => x.toFixed(1);
 // ---- the bindings' logic (Node) ---------------------------------------------------------------
 {
   const d = K.defaultKeys();
-  check('defaults: P1 W S A D / SPACE / J / K / L, P2 the arrows / , / . / / / ;; the key is floodlight-fives.keys.v1',
-    same(d.p1, ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'KeyJ', 'KeyK', 'KeyL']) &&
+  check('defaults: P1 W S A D / SPACE / J / L-SHIFT / L, P2 the arrows / , / . / / / ;; the key is floodlight-fives.keys.v1',
+    same(d.p1, ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'KeyJ', 'ShiftLeft', 'KeyL']) &&
     same(d.p2, ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Comma', 'Period', 'Slash', 'Semicolon']) && K.KEYS_KEY === 'floodlight-fives.keys.v1');
-  // labels and hints at the defaults: exactly the old fixed strings
+  // labels and hints at the defaults: 1-player hints say ENTER / SHIFT, 2-player hints J / L-SHIFT
   K.setBindings(K.defaultKeys());
-  check('labels at the defaults: keyLabel J / SPACE / , ; move WASD / ARROWS; the title help and key lines are the old ones word for word',
-    K.keyLabel(0, 'shoot') === 'J' && K.keyLabel(0, 4) === 'SPACE' && K.keyLabel(1, 'pass') === ',' && K.keyLabel(0, 'move') === 'WASD' && K.keyLabel(1, 'move') === 'ARROWS' &&
-    same(K.titleHelp(), ['WASD/ARROWS MOVE - SPACE PASS/SWITCH', 'J SHOOT - K SPRINT/TACKLE - L SKILL']) &&
-    K.keysLine(0) === 'WASD SPACE J K L' && K.keysLine(1) === 'ARROWS , . / ;' && K.arrowsToo(),
-    JSON.stringify(K.titleHelp()));
+  check('labels at the defaults: 1-player SHOOT ENTER and SPRINT SHIFT, 2-player J and L-SHIFT; SPACE / , ; move WASD / ARROWS; the title help (the short form: ENTER SHOOT - SHIFT SPRINT - L SKILL) and key lines',
+    K.keyLabel(0, 'shoot') === 'ENTER' && K.keyLabel(0, 'sprint') === 'SHIFT' && K.keyLabel(0, 'shoot', true) === 'J' && K.keyLabel(0, 6, true) === 'L-SHIFT' &&
+    K.keyLabel(0, 4) === 'SPACE' && K.keyLabel(0, 4, true) === 'SPACE' && K.keyLabel(1, 'pass') === ',' && K.keyLabel(1, 'sprint', true) === '/' &&
+    K.keyLabel(0, 'move') === 'WASD' && K.keyLabel(1, 'move') === 'ARROWS' &&
+    same(K.titleHelp(), ['WASD/ARROWS MOVE - SPACE PASS/SWITCH', 'ENTER SHOOT - SHIFT SPRINT - L SKILL']) && K.titleHelp().every((l) => l.length <= 37) &&
+    K.keysLine(0) === 'WASD SPACE ENTER SHIFT L' && K.keysLine(0, true) === 'WASD SPACE J L-SHIFT L' && K.keysLine(1, true) === 'ARROWS , . / ;' && K.arrowsToo(),
+    JSON.stringify([K.titleHelp(), K.keysLine(0), K.keysLine(0, true)]));
   // the extras: live while the action keeps its default and no binding of a player in the match uses the key
   const e = K.defaultKeys();
-  const ex0 = [K.liveCodes(e, 0, 4, true), K.liveCodes(e, 0, 5, false), K.liveCodes(e, 0, 6, true), K.liveCodes(e, 1, 6, true), K.liveCodes(e, 0, 0, false), K.liveCodes(e, 0, 0, true)];
+  const ex0 = [K.liveCodes(e, 0, 4, true), K.liveCodes(e, 0, 5, false), K.liveCodes(e, 0, 5, true), K.liveCodes(e, 0, 6, false), K.liveCodes(e, 0, 6, true),
+    K.liveCodes(e, 1, 6, true), K.liveCodes(e, 0, 0, false), K.liveCodes(e, 0, 0, true)];
+  let most = 0;
+  for (let p = 0; p < 2; p++) for (let a = 0; a < K.NA; a++) for (const two of [false, true]) most = Math.max(most, K.liveCodes(e, p, a, two).length);
   K.bindKey(e, 0, 7, 'KeyC');                // SKILL on C: C no longer passes
   const ex1 = K.liveCodes(e, 0, 4, true);
-  K.bindKey(e, 0, 5, 'KeyX');                // SHOOT off its default: V no longer shoots
-  const ex2 = K.liveCodes(e, 0, 5, false);
+  K.bindKey(e, 0, 5, 'KeyX');                // SHOOT off its default: V and ENTER no longer shoot
+  const ex2 = [K.liveCodes(e, 0, 5, false), K.liveCodes(e, 0, 5, true)];
   const e2 = K.defaultKeys(); K.bindKey(e2, 1, 0, 'KeyI');   // P2 UP on I: the up arrow is free, P1 gets it in 1P only
   const ex3 = [K.liveCodes(e2, 0, 0, false), K.liveCodes(e2, 0, 0, true)];
-  check('extra keys: C / V / B (P1) and R-SHIFT (P2) work too at the defaults, the arrows move P1 in 1 player only; an extra goes when its action is rebound or a binding takes the key',
-    same(ex0, [['Space', 'KeyC'], ['KeyJ', 'KeyV'], ['KeyK', 'KeyB'], ['Slash', 'ShiftRight'], ['KeyW', 'ArrowUp'], ['KeyW']]) &&
-    same(ex1, ['Space']) && same(ex2, ['KeyX']) && same(ex3, [['KeyW', 'ArrowUp'], ['KeyW']]), JSON.stringify([ex0, ex1, ex2, ex3]));
+  const e3 = K.defaultKeys(); K.bindKey(e3, 1, 4, 'KeyK');   // P2 PASS on K: K sprints for P1 in 1 player only
+  const ex4 = [K.liveCodes(e3, 0, 6, false), K.liveCodes(e3, 0, 6, true)];
+  const e4 = K.defaultKeys(); K.bindKey(e4, 0, 7, 'ShiftRight');   // P1 SKILL on R-SHIFT: it no longer sprints
+  const ex5 = K.liveCodes(e4, 0, 6, false);
+  check('extra keys: C (pass), V (shoot), K and B (sprint) for P1 and R-SHIFT for P2 in every mode; in 1 player P1 also ENTER / numpad ENTER (shoot), R-SHIFT (sprint), the arrows; at most MAX_LIVE (4) keys an action; an extra goes when its action is rebound or a binding takes the key',
+    same(ex0, [['Space', 'KeyC'], ['KeyJ', 'KeyV', 'Enter', 'NumpadEnter'], ['KeyJ', 'KeyV'], ['ShiftLeft', 'KeyK', 'KeyB', 'ShiftRight'], ['ShiftLeft', 'KeyK', 'KeyB'],
+      ['Slash', 'ShiftRight'], ['KeyW', 'ArrowUp'], ['KeyW']]) && most === K.MAX_LIVE && K.MAX_LIVE === 4 &&
+    same(ex1, ['Space']) && same(ex2, [['KeyX'], ['KeyX']]) && same(ex3, [['KeyW', 'ArrowUp'], ['KeyW']]) &&
+    same(ex4, [['ShiftLeft', 'KeyK', 'KeyB', 'ShiftRight'], ['ShiftLeft', 'KeyB']]) && same(ex5, ['ShiftLeft', 'KeyK', 'KeyB']), JSON.stringify([ex0, ex1, ex2, ex3, ex4, ex5]));
+  // the labels follow: a rebound key shows its own name in every hint; SHIFT only while right Shift sprints too
+  const lab = (b) => { K.setBindings(b); return [K.keyLabel(0, 'shoot'), K.keyLabel(0, 'shoot', true), K.keyLabel(0, 'sprint'), K.keyLabel(0, 'sprint', true), K.titleHelp()[1]]; };
+  const lx = K.defaultKeys(); K.bindKey(lx, 0, 5, 'KeyX'); K.bindKey(lx, 0, 6, 'KeyK');
+  const l1 = lab(lx), l2 = lab(e4);
+  K.setBindings(K.defaultKeys());
+  check('labels per mode: SHOOT on X and SPRINT on K show X and K in 1- and 2-player hints; with R-SHIFT taken by SKILL the 1-player SPRINT is L-SHIFT (the title help drops SKILL to stay within 37)',
+    same(l1, ['X', 'X', 'K', 'K', 'X SHOOT - K SPRINT/TACKLE - L SKILL']) && same(l2, ['ENTER', 'J', 'L-SHIFT', 'L-SHIFT', 'ENTER SHOOT - L-SHIFT SPRINT']),
+    JSON.stringify([l1, l2]));
+  // the CONTROLS screen's line: the extras that work, in every mode and in 1 player only
+  const xn = [K.extraNames(d, 0, 5), K.extraNames(d, 0, 6), K.extraNames(d, 0, 0), K.extraNames(d, 1, 6), K.extraNames(e3, 0, 6), K.extraNames(lx, 0, 5)];
+  check('extraNames: P1 SHOOT V (+ ENTER in 1 player), P1 SPRINT K, B (+ R-SHIFT in 1 player), P1 UP the up arrow in 1 player, P2 SPRINT R-SHIFT; P2 on K moves it to 1 player; none off the default',
+    same(xn, [{ all: ['V'], one: ['ENTER'] }, { all: ['K', 'B'], one: ['R-SHIFT'] }, { all: [], one: ['UP'] }, { all: ['R-SHIFT'], one: [] },
+      { all: ['B'], one: ['K', 'R-SHIFT'] }, { all: [], one: [] }]), JSON.stringify(xn));
   // refusals and swaps
   const b = K.defaultKeys();
   const reserved = ['Escape', 'Enter', 'NumpadEnter', 'Backspace', 'KeyM', 'KeyT', 'KeyF', 'KeyQ', 'KeyP', 'Backquote'].map((c) => K.bindKey(b, 0, 5, c));
   const odd = ['Tab', 'CapsLock', 'MetaLeft', 'ControlLeft', 'F5', '', 'IntlBackslash'].map((c) => K.bindKey(b, 0, 5, c));
   const unchanged = same(b, K.defaultKeys());
-  const sw1 = K.bindKey(b, 0, 6, 'KeyL');    // P1 SPRINT on L (P1 SKILL's): they swap
+  const sw1 = K.bindKey(b, 0, 6, 'KeyL');    // P1 SPRINT on L (P1 SKILL's): they swap (SKILL gets L-SHIFT)
   const sw2 = K.bindKey(b, 0, 0, 'ArrowUp');  // P1 UP on the up arrow (P2 UP's): they swap
   const okNew = K.bindKey(b, 1, 4, 'Numpad0');
   check('bindKey: ESC, ENTER, BACKSPACE, M, T, F, Q, P and the backquote refused with what they do; keys that cannot be bound refused; nothing changes on a refusal',
     reserved.every((r) => !r.ok && r.why.length > 0) && reserved[4].why === 'M TURNS THE SOUND ON/OFF' && odd.every((r) => !r.ok && r.why === 'THAT KEY CANNOT BE USED') && unchanged,
     reserved.map((r) => r.why).join(' / '));
   check('bindKey: a key in use swaps (the same player: SPRINT <-> SKILL; the other player: P1 UP takes the up arrow, P2 UP gets W); a free key binds',
-    sw1.ok && same(sw1.swap, { p: 0, a: 7, code: 'KeyK' }) && b.p1[6] === 'KeyL' && b.p1[7] === 'KeyK' &&
+    sw1.ok && same(sw1.swap, { p: 0, a: 7, code: 'ShiftLeft' }) && b.p1[6] === 'KeyL' && b.p1[7] === 'ShiftLeft' &&
     sw2.ok && same(sw2.swap, { p: 1, a: 0, code: 'KeyW' }) && b.p1[0] === 'ArrowUp' && b.p2[0] === 'KeyW' && okNew.ok && okNew.swap === null && b.p2[4] === 'Numpad0' &&
     new Set(b.p1.concat(b.p2)).size === 16, JSON.stringify(b));
   // the decoder
@@ -84,13 +111,16 @@ const f1 = (x) => x.toFixed(1);
     'x'.repeat(3000)];
   const res = bads.map((t) => K.decodeKeys(t));
   const p1Only = K.decodeKeys('{"v":1,"p1":["KeyI","KeyK","KeyJ","KeyL","Space","KeyX","KeyB","KeyN"]}');
+  // a save of the old defaults (SPRINT on K) loads as it is: custom keys, so SPRINT's extras are off, SHOOT's still on
+  const old = K.decodeKeys('{"v":1,"p1":["KeyW","KeyS","KeyA","KeyD","Space","KeyJ","KeyK","KeyL"],"p2":["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Comma","Period","Slash","Semicolon"]}');
   const st = new Map();
   const storage = { getItem: (k) => (st.has(k) ? st.get(k) : null), setItem: (k, v) => { st.set(k, String(v)); } };
   const thrower = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
   const stored = K.storeKeys(storage, b);
-  check('decodeKeys: a round trip; anything malformed, reserved, unknown or used twice -> null; a missing player takes the defaults; load / store with corrupt, blocked or no storage -> the defaults',
+  check('decodeKeys: a round trip; anything malformed, reserved, unknown or used twice -> null; a missing player takes the defaults; the old defaults (K sprint) load as custom keys; load / store with corrupt, blocked or no storage -> the defaults',
     same(K.decodeKeys(enc), b) && res.every((x) => x === null) && same(K.decodeKeys('{"v":1}'), K.defaultKeys()) &&
     p1Only && p1Only.p1[5] === 'KeyX' && same(p1Only.p2, K.defaultKeys().p2) && stored && same(K.loadKeys(storage), b) &&
+    old && old.p1[6] === 'KeyK' && same(K.liveCodes(old, 0, 6, false), ['KeyK']) && same(K.liveCodes(old, 0, 5, false), ['KeyJ', 'KeyV', 'Enter', 'NumpadEnter']) &&
     same(K.loadKeys(thrower), K.defaultKeys()) && K.storeKeys(thrower, b) === false && same(K.loadKeys(null), K.defaultKeys()),
     res.map((x) => (x ? 'obj' : 'null')).join(','));
   // fuzz: never throws, never returns a bad set
@@ -153,6 +183,11 @@ async function runSuite(browser) {
     return r;
   };
   R.texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+  // frame_check's layout problems on this frame (any view size) that involve text matching re
+  R.issues = async (re) => {
+    const L = await page.evaluate(() => __pf.layout());
+    return layoutIssues(L.items, L.w, L.h).filter((x) => re.test(x));
+  };
   R.ex = () => page.evaluate(() => {
     const u = __pf.extras.ui;
     return { app: __pf.app.screen, screen: u.screen, row: u.ctlRow, col: u.ctlCol, waiting: u.waiting, capture: __pf.input.capture,
@@ -190,11 +225,273 @@ async function runSuite(browser) {
     await R.press(code);
     return { w, after: await R.ex() };
   };
+  // A match: player 1's (team 0's) selected player on the ball in open play, the opponents away,
+  // every key up.
+  R.prep = () => page.evaluate(async () => {
+    const { takeBall } = await import('./src/sim/match.js');
+    const m = __pf.match, { ST } = __pf;
+    let g = 0; while (m.state !== ST.PLAY && g++ < 900) __pf.step(1);
+    const t = m.teams[0], p = t.players[t.selected];
+    p.x = p.px = 300; p.y = p.py = 190;
+    for (const q of m.teams[1].players) if (!q.keeper) { q.x = q.px = 120; q.kickCd = 2; }
+    takeBall(m, p); p.kickCd = 0;
+    __pf.input.down.fill(0); __pf.input.latch.fill(0);
+    __pf.step(1);
+    return { owner: m.ball.owner === p, shots: m.shots[0] };
+  });
+  // `code` held for 20 ticks (the slots and the charge then), released, 30 ticks on (the shots)
+  R.hold = async (code) => {
+    await page.keyboard.down(code);
+    const a = await page.evaluate(() => {
+      __pf.step(20);
+      const t = __pf.match.teams[0], p = t.players[t.selected];
+      return { shoot: __pf.slot.shoot, p2shoot: __pf.slot2.shoot, charging: p.charging, owner: __pf.match.ball.owner === p };
+    });
+    await page.keyboard.up(code);
+    const b = await page.evaluate(() => { __pf.step(30); return { shots: __pf.match.shots[0] }; });
+    return { a, b };
+  };
+  // D and `code` held 20 ticks from R.prep: sprinting? (P1's and P2's slots), his speed, and the
+  // run and sprint speeds he would have (with the ball or not)
+  R.sprint = async (code) => {
+    await R.prep();
+    await page.keyboard.down('KeyD');
+    await page.keyboard.down(code);
+    const r = await page.evaluate(async () => {
+      const { PLAYER } = await import('./src/config.js');
+      __pf.step(20);
+      const m = __pf.match, t = m.teams[0], p = t.players[t.selected], has = m.ball.owner === p;
+      const k = t.skill.speed * p.spd * m.speed;
+      return { sprint: __pf.slot.sprint, p2: __pf.slot2.sprint, v: Math.round(Math.hypot(p.vx, p.vy) * 10) / 10,
+        run: Math.round(PLAYER.run * k * (has ? PLAYER.ballRunMul : 1) * 10) / 10, want: Math.round(PLAYER.sprint * k * (has ? PLAYER.ballSprintMul : 1) * 10) / 10 };
+    });
+    await page.keyboard.up(code);
+    await page.keyboard.up('KeyD');
+    await page.evaluate(() => __pf.step(1));
+    return r;
+  };
 
   await page.goto(URL);
   await R.boot();
   await page.evaluate(() => localStorage.clear());
   await R.reload();
+
+  // ---- 6.1b: the hints at the defaults (1 player: ENTER, SHIFT; 2 players: J, L-SHIFT) ----------
+  {
+    await page.evaluate(() => __pf.title());
+    await R.frames(3);
+    const title = (await R.texts()).split('|');
+    const iss = await R.issues(/SHOOT|SPRINT|MOVE/);
+    await R.pal('title-defaults');
+    // the tutorial's SPRINT and SHOOT steps, the shooting gallery
+    await page.evaluate(() => __pf.startTraining(0));
+    await page.evaluate(async () => { const L = await import('./src/training/logic.js'); __pf.training.session.step = L.STEP.SPRINT; });
+    await R.frames(3);
+    const tSprint = await R.texts();
+    iss.push(...await R.issues(/SHIFT|SPRINT/));
+    await R.pal('training-sprint-defaults');
+    await page.evaluate(async () => { const L = await import('./src/training/logic.js'); __pf.training.session.step = L.STEP.SHOOT; });
+    await R.frames(3);
+    const tShoot = await R.texts();
+    iss.push(...await R.issues(/ENTER|SHOOT/));
+    await R.pal('training-shoot-defaults');
+    await page.evaluate(() => __pf.startTraining(1));
+    await R.frames(4);
+    const gal = await R.texts();
+    iss.push(...await R.issues(/ENTER|SHOOT/));
+    await R.pal('training-gallery-defaults');
+    await page.evaluate(() => __pf.toTraining());
+    await R.frames(2);
+    // 2 PLAYERS: the mode screen names both players' 2-player keys
+    await page.evaluate(() => { __pf.title(); __pf.app.menu = 1; });
+    await R.frames(2);
+    await R.press('Enter');
+    const two = await R.texts();
+    await R.pal('two-players-defaults');
+    await R.press('Escape');
+    check('1-player hints at the defaults say ENTER and SHIFT: the title help (WASD/ARROWS MOVE - SPACE PASS/SWITCH, ENTER SHOOT - SHIFT SPRINT - L SKILL), the tutorial (HOLD SHIFT - SPRINT, TAP ENTER - SHOOT), the gallery (ENTER - SHOOT (HOLD TO CHARGE)); the 2 PLAYERS screen: P1 WASD SPACE J L-SHIFT L',
+      title.includes('WASD/ARROWS MOVE - SPACE PASS/SWITCH') && title.includes('ENTER SHOOT - SHIFT SPRINT - L SKILL') &&
+      tSprint.includes('HOLD SHIFT - SPRINT') && tShoot.includes('TAP ENTER - SHOOT') && gal.includes('ENTER - SHOOT (HOLD TO CHARGE)') &&
+      two.includes('P1 WASD SPACE J L-SHIFT L  -  P2 ARROWS , . / ;'),
+      `${title.filter((x) => /MOVE|SHOOT/.test(x)).join(' / ')} || ${tSprint.slice(0, 80)} || ${two.slice(0, 120)}`);
+    check('frame_check on the 320x180 frames whose hints changed (the title help, the tutorial and gallery prompts): no overlap, nothing off screen',
+      iss.length === 0, iss.slice(0, 4).join(' | '));
+  }
+
+  // ---- 6.1b: a 1P match at the defaults ---------------------------------------------------------
+  {
+    await page.evaluate(() => __pf.start('1p', 'normal', { seed: 321 }));
+    await R.frames(2);
+    const sh = {};
+    for (const code of ['Enter', 'NumpadEnter', 'KeyJ', 'KeyV']) { const p = await R.prep(); sh[code] = { p, h: await R.hold(code) }; }
+    const shot = (x) => x.p.owner && x.h.a.shoot && x.h.a.charging && x.h.b.shots === x.p.shots + 1;
+    check('1P match at the defaults: ENTER and the numpad ENTER shoot (held: charging; released: the shot leaves the foot); J and V still do',
+      Object.values(sh).every(shot), JSON.stringify(sh));
+    const sp = {};
+    for (const code of ['ShiftLeft', 'ShiftRight', 'KeyK', 'KeyB']) sp[code] = await R.sprint(code);
+    check('1P: left SHIFT and right SHIFT sprint (the player at the sprint speed, not the run speed); K and B still do',
+      Object.values(sp).every((x) => x.sprint && x.v > x.run * 1.2 && Math.abs(x.v - x.want) < 3), JSON.stringify(sp));
+    // the pause panel: ENTER resumes, and that press (held on) does not charge or shoot
+    const p0 = await R.prep();
+    await R.press('Escape');
+    await R.frames(2);
+    const pz = await page.evaluate(() => __pf.app.paused);
+    const pt = await R.texts();
+    const pIss = await R.issues(/RESUME|QUIT|PAUSED/);
+    await R.pal('pause-1p');
+    await page.keyboard.down('Enter');
+    await page.waitForFunction(() => !__pf.app.paused, null, { timeout: 5000 }).catch(() => {});
+    const held = await page.evaluate(() => {
+      __pf.step(20);
+      const t = __pf.match.teams[0], p = t.players[t.selected];
+      return { paused: __pf.app.paused, shoot: __pf.slot.shoot, charging: p.charging, owner: __pf.match.ball.owner === p };
+    });
+    await page.keyboard.up('Enter');
+    const shots = await page.evaluate(() => { __pf.step(30); return __pf.match.shots[0]; });
+    check('pause panel (ENTER - RESUME): ENTER resumes; the press that resumed, held on, neither charges nor shoots',
+      p0.owner && pz && /ENTER - RESUME/.test(pt) && pIss.length === 0 && !held.paused && held.owner && !held.shoot && !held.charging && shots === p0.shots,
+      JSON.stringify({ pz, held, shots, before: p0.shots, pIss }));
+  }
+
+  // ---- 6.1b: a 2P match at the defaults ---------------------------------------------------------
+  {
+    await page.evaluate(() => __pf.start('2p', 'normal', { seed: 654 }));
+    await R.frames(2);
+    const p1 = await R.prep();
+    const ent = await R.hold('Enter');
+    const p2 = await R.prep();
+    const jj = await R.hold('KeyJ');
+    check('2P match at the defaults: ENTER does not shoot (for either player); J shoots for P1',
+      p1.owner && !ent.a.shoot && !ent.a.p2shoot && !ent.a.charging && ent.b.shots === p1.shots && p2.owner && jj.a.shoot && !jj.a.p2shoot && jj.b.shots === p2.shots + 1,
+      JSON.stringify({ p1, ent, p2, jj }));
+    const sp = {};
+    for (const code of ['ShiftLeft', 'ShiftRight', 'KeyK']) sp[code] = await R.sprint(code);
+    const L = sp.ShiftLeft, Rt = sp.ShiftRight, Kk = sp.KeyK;
+    check('2P: left SHIFT sprints for P1 only; right SHIFT is P2\'s sprint (P1 runs at his run speed); K still sprints for P1',
+      L.sprint && !L.p2 && L.v > L.run * 1.2 && !Rt.sprint && Rt.p2 && Rt.v < Rt.run * 1.1 && Kk.sprint && !Kk.p2 && Kk.v > Kk.run * 1.2, JSON.stringify(sp));
+  }
+
+  // ---- 6.1b: OK in a match - a press as half time, the result or a replay appears does not skip it
+  // Frames are run with __pf.drive (deterministic times) and the keys are window key events, as
+  // the browser sends them.
+  {
+    await page.evaluate(() => __pf.start('1p', 'normal', { seed: 99, halfSeconds: 3 }));
+    await R.frames(2);
+    const ht = await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match, F = 1000 / 60;
+      const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Enter', key: 'Enter' }));
+      __pf.input.down.fill(0); __pf.input.latch.fill(0);
+      let g = 0; while (m.state !== ST.HALFTIME && g++ < 60 * 30) __pf.step(1);
+      // ENTER pressed as the whistle blows (a shot on its way), then held through the break
+      key('keydown');
+      __pf.drive(12, F);
+      const early = { st: m.state, skip: m.skip, t: m.stateT };
+      __pf.drive(30, F);
+      const held = { st: m.state, skip: m.skip, t: m.stateT };
+      key('keyup');
+      // a fresh press 0.7 s in: the break ends; ENTER held on is not a shot at the kick-off
+      key('keydown');
+      __pf.drive(2, F);
+      const skip = { st: m.state, half: m.half };
+      __pf.drive(20, F);
+      const t = m.teams[0], p = t.players[t.selected];
+      const after = { shoot: __pf.slot.shoot, charging: p.charging };
+      key('keyup');
+      return { early, held, skip, after };
+    });
+    check('half time: ENTER pressed as the whistle blows and held does not skip the break (0.2 s, 0.7 s in); a fresh press then does, and held on it does not shoot in the second half',
+      ht.early.st === 4 && !ht.early.skip && ht.held.st === 4 && !ht.held.skip && ht.held.t > 0.6 && ht.skip.half === 2 && ht.skip.st !== 4 &&
+      !ht.after.shoot && !ht.after.charging, JSON.stringify(ht));
+    const ft = await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match, F = 1000 / 60;
+      const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Enter', key: 'Enter' }));
+      let g = 0; while (m.state !== ST.FULLTIME && g++ < 60 * 30) { m.skip = true; __pf.step(1); }
+      window.__pfOld = m;                         // kept by identity: a property added to the match would change its shape (and deopt the sim)
+      // ENTER pressed at the final whistle and held
+      key('keydown');
+      g = 0; while (m.stateT < 1.75 && g++ < 400) __pf.drive(1, F);
+      const whistle = { same: __pf.match === m, st: m.state, t: m.stateT, screen: __pf.app.screen };
+      key('keyup');
+      // a fresh press as the result panel has just appeared (1.75 s; it shows from 1.6 s)
+      key('keydown');
+      __pf.drive(2, F);
+      const early = { same: __pf.match === m, st: m.state, t: m.stateT };
+      g = 0; while (m.stateT < 2.6 && g++ < 400) __pf.drive(1, F);
+      const held = { same: __pf.match === m, st: m.state, t: m.stateT };
+      key('keyup');
+      // a fresh press 1 s into the panel: the rematch
+      key('keydown');
+      __pf.drive(2, F);
+      const re = { same: __pf.match === m, tag: __pf.match === window.__pfOld, st: __pf.match.state, screen: __pf.app.screen };
+      key('keyup');
+      window.__pfOld = null;
+      return { whistle, early, held, re };
+    });
+    await R.frames(2);
+    check('result panel: ENTER pressed at the final whistle and held, or pressed as the panel appears (1.75 s), does not skip it; a fresh press 1 s in plays the rematch',
+      ft.whistle.same && ft.whistle.st === 5 && ft.early.same && ft.early.st === 5 && ft.held.same && ft.held.st === 5 && ft.held.t >= 2.6 &&
+      !ft.re.same && !ft.re.tag && ft.re.st !== 5 && ft.re.screen === 1, JSON.stringify(ft));
+    // a goal replay: a press in its first 0.4 s is let go; one after ends it
+    const rp = await page.evaluate(() => {
+      const { ST } = __pf, F = 1000 / 60;
+      const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Enter', key: 'Enter' }));
+      __pf.replay.off = false;
+      __pf.start('1p', 'normal', { seed: 5 });
+      const m = __pf.match, b = m.ball;
+      let g = 0;
+      const toPlay = () => { while (m.state !== ST.PLAY && g++ < 4000) { m.skip = true; __pf.step(1); } };
+      toPlay();
+      for (let k = 0; k < 260 && g < 4000; k++) { __pf.step(1); toPlay(); }
+      const dir = m.teams[0].side, gx = dir > 0 ? 512 : 64;
+      for (let t = 0; t < 2; t++) for (let i = 1; i < 5; i++) { const o = m.teams[t].players[i]; o.x = o.px = 288 - dir * (t ? 90 : 10); o.y = o.py = 100 + i * 40; o.vx = o.vy = 0; }
+      const kp = m.teams[1].players[0]; kp.kickCd = 3; kp.y = kp.py = 150;
+      b.owner = null; b.x = b.px = gx - dir * 42; b.y = b.py = 192; b.z = b.pz = 0; b.vx = 300 * dir; b.vy = 0; b.vz = 0; b.spin = 0;
+      b.out = false; b.inGoal = 0; b.lastTouch = m.teams[0].players[4]; b.shotId++;
+      g = 0; while (m.state !== ST.GOAL && g++ < 240) __pf.step(1);
+      const goal = m.state === ST.GOAL;
+      g = 0; while (!__pf.replay.active && g++ < 300) __pf.drive(1, F);
+      const on = __pf.replay.active, r = __pf.replay.r;
+      const e0 = r.elapsed;
+      key('keydown'); __pf.drive(3, F); key('keyup');
+      const early = { active: __pf.replay.active, at: e0 };
+      g = 0; while (__pf.replay.active && r.elapsed < 0.5 && g++ < 200) __pf.drive(1, F);
+      const e1 = r.elapsed;
+      key('keydown'); __pf.drive(2, F);
+      const late = { active: __pf.replay.active, at: e1, shoot: __pf.slot.shoot };
+      key('keyup');
+      __pf.replay.off = true;
+      return { goal, on, early, late };
+    });
+    check('goal replay: ENTER pressed as it starts (in its first 0.4 s) is let go and the replay plays on; a press 0.5 s in ends it (and is no shot)',
+      rp.goal && rp.on && rp.early.at < 0.1 && rp.early.active && rp.late.at >= 0.5 && !rp.late.active && !rp.late.shoot, JSON.stringify(rp));
+    // the shoot-out: the human taker shoots with ENTER; it does nothing else there
+    await page.evaluate(() => { __pf.settings.drawPens = true; __pf.start('1p', 'normal', { seed: 77, halfSeconds: 3 }); });
+    const pk0 = await page.evaluate(() => {
+      const { ST } = __pf, m = __pf.match; let g = 0;
+      __pf.input.down.fill(0); __pf.input.latch.fill(0);
+      while (m.state !== ST.FULLTIME && g++ < 40000) {
+        m.skip = true;
+        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.6) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+        __pf.step(1);
+      }
+      g = 0; while (!(m.state === ST.PENS && m.pk.kt === 0 && m.pk.phase === 0) && g++ < 6000) __pf.step(1);
+      window.__pfOld = m;
+      return { pens: m.state === ST.PENS };
+    });
+    await page.waitForFunction(() => __pf.match.pk && __pf.match.pk.kt === 0 && __pf.match.pk.phase === 1, null, { timeout: 5000 }).catch(() => {});
+    const taken0 = await page.evaluate(() => ({ n: __pf.match.pk.taken[0], humanT: __pf.match.pk.humanT }));
+    await page.keyboard.down('Enter');
+    await sleep(400);
+    const mid = await page.evaluate(() => ({ charging: __pf.match.pk.taker.charging, ch: __pf.match.pk.taker.charge }));
+    await page.keyboard.up('Enter');
+    await page.waitForFunction((n) => __pf.match.pk.taken[0] > n || __pf.match.state !== __pf.ST.PENS, taken0.n, { timeout: 5000 }).catch(() => {});
+    const pk1 = await page.evaluate(() => ({ n: __pf.match.pk.taken[0], same: __pf.match === window.__pfOld, paused: __pf.app.paused, screen: __pf.app.screen }));
+    await page.evaluate(() => { window.__pfOld = null; __pf.settings.drawPens = false; __pf.title(); });
+    await R.frames(2);
+    check('shoot-out: the human taker charges with ENTER held and strikes on release (the kick taken); ENTER does nothing else there (the same match, not paused)',
+      pk0.pens && taken0.humanT && mid.charging && mid.ch > 0.1 && pk1.n === taken0.n + 1 && pk1.same && !pk1.paused && pk1.screen === 1,
+      JSON.stringify({ pk0, taken0, mid, pk1 }));
+  }
 
   // ---- the CONTROLS screen ---------------------------------------------------------------------
   {
@@ -206,8 +503,8 @@ async function runSuite(browser) {
     const ls = await page.evaluate(() => localStorage.getItem('floodlight-fives.keys.v1'));
     check('EXTRAS -> SETTINGS -> CONTROLS: UP DOWN LEFT RIGHT PASS SHOOT SPRINT SKILL with P1 and P2 keys (the defaults), RESET TO DEFAULTS and BACK; opening writes nothing',
       sc === 'controls' && u.row === 0 && u.col === 0 && !u.waiting && same(u.keys, { p1: K.DEFAULT_KEYS[0], p2: K.DEFAULT_KEYS[1] }) &&
-      ['UP', 'DOWN', 'LEFT', 'RIGHT', 'PASS', 'SHOOT', 'SPRINT', 'SKILL', 'PLAYER 1', 'PLAYER 2', 'RESET TO DEFAULTS', 'BACK', 'W', 'SPACE', ',', ';'].every((s) => tx.split('|').includes(s)) &&
-      ls === null && t0.includes('WASD/ARROWS MOVE - SPACE PASS/SWITCH') && t0.includes('J SHOOT - K SPRINT/TACKLE - L SKILL'), tx.slice(0, 200));
+      ['UP', 'DOWN', 'LEFT', 'RIGHT', 'PASS', 'SHOOT', 'SPRINT', 'SKILL', 'PLAYER 1', 'PLAYER 2', 'RESET TO DEFAULTS', 'BACK', 'W', 'SPACE', 'J', 'L-SHIFT', ',', ';'].every((s) => tx.split('|').includes(s)) &&
+      ls === null && t0.includes('WASD/ARROWS MOVE - SPACE PASS/SWITCH') && t0.includes('ENTER SHOOT - SHIFT SPRINT - L SKILL'), tx.slice(0, 200));
     // navigation: DOWN wraps over the 10 rows, LEFT/RIGHT the column
     await R.press('ArrowUp');
     const up = await R.ex();
@@ -218,6 +515,22 @@ async function runSuite(browser) {
     await R.press('ArrowLeft');
     check('CONTROLS: UP from UP wraps to BACK, RIGHT/LEFT move between the P1 and P2 columns', up.row === 9 && right.row === 0 && right.col === 1 && (await R.ex()).col === 0,
       `${up.row} ${right.row}/${right.col}`);
+    // the line under the table: the default and the extra keys (in every mode, in 1 player only)
+    const line = async (row, col) => { await R.cell(row, col); return (await R.texts()).split('|'); };
+    const iShoot = await line(5, 0);
+    const iSprint = await line(6, 0);
+    await R.pal('controls-p1-sprint');
+    const iUp = await line(0, 0);
+    const iPass = await line(4, 0);
+    const iP2 = await line(6, 1);
+    await R.press('ArrowLeft');
+    const iReset = await line(8, 0);
+    await R.cell(0, 0);
+    const want = ['P1 SHOOT - DEFAULT J - V TOO, ENTER IN 1 PLAYER', 'P1 SPRINT - DEFAULT L-SHIFT - K AND B TOO, R-SHIFT IN 1 PLAYER', 'P1 UP - DEFAULT W - IN 1 PLAYER UP WORKS TOO',
+      'P1 PASS - DEFAULT SPACE - C WORKS TOO', 'P2 SPRINT - DEFAULT / - R-SHIFT WORKS TOO', 'DEFAULTS: P1 WASD SPACE J L-SHIFT L  -  P2 ARROWS , . / ;'];
+    const got = [iShoot, iSprint, iUp, iPass, iP2, iReset];
+    check('CONTROLS at the defaults: the line names the extras: P1 SHOOT V TOO, ENTER IN 1 PLAYER; P1 SPRINT K AND B TOO, R-SHIFT IN 1 PLAYER; the arrows, C, P2\'s R-SHIFT; the RESET row the new defaults',
+      want.every((w, i) => got[i].includes(w)), got.map((g, i) => g.find((x) => x.startsWith(want[i].slice(0, 8))) || '?').join(' | '));
 
     // rebind P1 SHOOT to X
     const r1 = await R.bind(5, 0, 'KeyX');
@@ -255,16 +568,16 @@ async function runSuite(browser) {
     const esc = await R.ex();
     check('ESC cancels the wait: NOTHING CHANGED, the key kept, back on the screen (not to SETTINGS)',
       !esc.waiting && !esc.capture && esc.screen === 'controls' && esc.keys.p1[4] === 'Space' && esc.msg === 'NOTHING CHANGED', JSON.stringify(esc));
-    // swap within P1: SPRINT on L (SKILL's) -> SKILL gets K; and back
+    // swap within P1: SPRINT on L (SKILL's) -> SKILL gets L-SHIFT; and back (SPRINT on L-SHIFT, SKILL's now)
     const s1 = await R.bind(6, 0, 'KeyL');
     await R.pal('controls-swapped');
-    const s2 = await R.bind(6, 0, 'KeyK');
+    const s2 = await R.bind(6, 0, 'ShiftLeft');
     // P1 UP on the up arrow (P2's): P2 UP gets W; then back
     const s3 = await R.bind(0, 0, 'ArrowUp');
     const s4 = await R.bind(0, 0, 'KeyW');
-    check('a key in use swaps: P1 SPRINT <- L gives P1 SKILL K (SWAPPED: P1 SKILL IS NOW K); P1 UP <- the up arrow gives P2 UP W; and back',
-      s1.after.keys.p1[6] === 'KeyL' && s1.after.keys.p1[7] === 'KeyK' && s1.after.msg === 'SWAPPED: P1 SKILL IS NOW K' &&
-      s2.after.keys.p1[6] === 'KeyK' && s2.after.keys.p1[7] === 'KeyL' && s3.after.keys.p1[0] === 'ArrowUp' && s3.after.keys.p2[0] === 'KeyW' &&
+    check('a key in use swaps: P1 SPRINT <- L gives P1 SKILL L-SHIFT (SWAPPED: P1 SKILL IS NOW L-SHIFT); P1 UP <- the up arrow gives P2 UP W; and back',
+      s1.after.keys.p1[6] === 'KeyL' && s1.after.keys.p1[7] === 'ShiftLeft' && s1.after.msg === 'SWAPPED: P1 SKILL IS NOW L-SHIFT' &&
+      s2.after.keys.p1[6] === 'ShiftLeft' && s2.after.keys.p1[7] === 'KeyL' && s3.after.keys.p1[0] === 'ArrowUp' && s3.after.keys.p2[0] === 'KeyW' &&
       s3.after.msg === 'SWAPPED: P2 UP IS NOW W' && s4.after.keys.p1[0] === 'KeyW' && s4.after.keys.p2[0] === 'ArrowUp',
       `${s1.after.msg} / ${s3.after.msg}`);
     // a P2 key: P2 PASS on U
@@ -299,9 +612,9 @@ async function runSuite(browser) {
     const two = await R.texts();
     await R.pal('two-players-keys');
     await R.press('Escape');
-    check('the hints show the new keys: title help (X SHOOT), the gallery prompt (X - SHOOT), the tutorial (TAP X - SHOOT), the 2 PLAYERS screen (P1 ... X ... P2 ... U ...)',
-      /\|WASD\/ARROWS MOVE - SPACE PASS\/SWITCH\|/.test('|' + title + '|') && title.includes('X SHOOT - K SPRINT/TACKLE - L SKILL') && !title.includes('J SHOOT') &&
-      drill.includes('X - SHOOT (HOLD TO CHARGE)') && tut.includes('TAP X - SHOOT') && two.includes('P1 WASD SPACE X K L  -  P2 ARROWS U . / ;'),
+    check('the hints show the new keys: title help (X SHOOT; no ENTER), the gallery prompt (X - SHOOT), the tutorial (TAP X - SHOOT), the 2 PLAYERS screen (P1 ... X ... P2 ... U ...)',
+      /\|WASD\/ARROWS MOVE - SPACE PASS\/SWITCH\|/.test('|' + title + '|') && title.includes('X SHOOT - SHIFT SPRINT - L SKILL') && !title.includes('J SHOOT') && !title.includes('ENTER SHOOT') &&
+      drill.includes('X - SHOOT (HOLD TO CHARGE)') && tut.includes('TAP X - SHOOT') && two.includes('P1 WASD SPACE X L-SHIFT L  -  P2 ARROWS U . / ;'),
       `${title.slice(0, 160)} || ${drill.slice(0, 80)}`);
   }
 
@@ -309,35 +622,18 @@ async function runSuite(browser) {
   {
     await page.evaluate(() => __pf.start('1p', 'normal', { seed: 321 }));
     await R.frames(2);
-    // the human's player on the ball, in open play
-    const prep = () => page.evaluate(async () => {
-      const { takeBall } = await import('./src/sim/match.js');
-      const m = __pf.match, { ST } = __pf;
-      let g = 0; while (m.state !== ST.PLAY && g++ < 900) __pf.step(1);
-      const t = m.teams[0], p = t.players[t.selected];
-      p.x = p.px = 300; p.y = p.py = 190;
-      for (const q of m.teams[1].players) if (!q.keeper) { q.x = q.px = 120; q.kickCd = 2; }
-      takeBall(m, p); p.kickCd = 0;
-      __pf.input.down.fill(0); __pf.input.latch.fill(0);
-      __pf.step(1);
-      return { owner: m.ball.owner === p, shots: m.shots[0] };
-    });
-    const hold = async (code) => {
-      await page.keyboard.down(code);
-      const a = await page.evaluate(() => { __pf.step(20); const t = __pf.match.teams[0], p = t.players[t.selected]; return { shoot: __pf.slot.shoot, charging: p.charging, owner: __pf.match.ball.owner === p }; });
-      await page.keyboard.up(code);
-      const b = await page.evaluate(() => { __pf.step(30); return { shots: __pf.match.shots[0], loose: __pf.match.ball.owner === null || __pf.match.ball.owner.team !== __pf.match.teams[0] }; });
-      return { a, b };
-    };
-    const p0 = await prep();
-    const j = await hold('KeyJ');
-    const p1 = await prep();
-    const x = await hold('KeyX');
-    const p2 = await prep();
-    const v = await hold('KeyV');                // V: SHOOT's extra goes with its default
-    check('1P match: X (the new P1 SHOOT) charges and shoots; J (the old key) and V (the old extra) do nothing',
+    const p0 = await R.prep();
+    const j = await R.hold('KeyJ');
+    const p1 = await R.prep();
+    const x = await R.hold('KeyX');
+    const p2 = await R.prep();
+    const v = await R.hold('KeyV');              // V: SHOOT's extra goes with its default
+    const p3 = await R.prep();
+    const en = await R.hold('Enter');            // ENTER: the 1-player extra goes with it too
+    check('1P match: X (the new P1 SHOOT) charges and shoots; J (the old key), V and ENTER (the extras: SHOOT is off its default) do nothing',
       p0.owner && !j.a.shoot && !j.a.charging && j.b.shots === p0.shots && p1.owner && x.a.shoot && x.a.charging && x.b.shots === p1.shots + 1 &&
-      p2.owner && !v.a.shoot && !v.a.charging && v.b.shots === p2.shots, JSON.stringify({ p0, j, p1, x, v }));
+      p2.owner && !v.a.shoot && !v.a.charging && v.b.shots === p2.shots && p3.owner && !en.a.shoot && !en.a.charging && en.b.shots === p3.shots,
+      JSON.stringify({ p0, j, p1, x, p2, v, p3, en }));
     // movement and the arrows still work in 1P (P1's moves are the defaults); the old SPACE passes
     await page.keyboard.down('ArrowRight');
     const ar = await page.evaluate(() => { __pf.step(1); return __pf.slot.mx; });
@@ -418,7 +714,8 @@ async function runSuite(browser) {
       __pf.input.pollPads();
       // the human: X (his SHOOT, 1-player table) held then released: a shot
       if (h) {
-        __pf.input.down[__pf.input.bind[5 * 2]] = 1; __pf.step(10); __pf.input.down[__pf.input.bind[5 * 2]] = 0; __pf.step(4);
+        const sk = __pf.input.bind[5 * __pf.input.kpa];
+        __pf.input.down[sk] = 1; __pf.step(10); __pf.input.down[sk] = 0; __pf.step(4);
         return { calls: window.__rumbles.slice(n0), shots: m.shots[0], kicked: true };
       }
       // the CPU plays on: the rumbles of the tick its first kick happens in
@@ -464,9 +761,9 @@ async function runSuite(browser) {
 
   // ---- no per-frame allocation in a match with custom bindings -----------------------------------
   {
-    // P1 SPRINT on L-SHIFT too (by the screen), so the match reads three rebound keys
+    // P1 SPRINT on R-SHIFT too (by the screen), so the match reads three rebound keys
     await R.toControls();
-    await R.bind(6, 0, 'ShiftLeft');
+    await R.bind(6, 0, 'ShiftRight');
     const kb = await R.ex();
     await page.evaluate(() => __pf.title());
     await R.frames(2);
@@ -476,8 +773,8 @@ async function runSuite(browser) {
     await R.frames(2);
     // warm-up, as npm test's: five matches of sim ticks with random mashing of the BOUND keys
     await page.evaluate(() => {
-      const dn = __pf.input.down, la = __pf.input.latch, t = __pf.input.bind;
-      const key = (a) => t[a * 2];                  // 1-player table, player 1, the action's key
+      const dn = __pf.input.down, la = __pf.input.latch, t = __pf.input.bind, kpa = __pf.input.kpa;
+      const key = (a) => t[a * kpa];                // 1-player table, player 1, the action's key
       let seed = 12345;
       const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
       const club = __pf.app.teams;
@@ -514,7 +811,7 @@ async function runSuite(browser) {
           if (chip) await page.keyboard.up('KeyL');
         }
         if (i % 4 === 2) await page.keyboard.press('KeyL');
-        if (i % 4 === 3) await page.keyboard.press('ShiftLeft');
+        if (i % 4 === 3) await page.keyboard.press('ShiftRight');
         await sleep(i % 4 === 1 ? 250 : 500);
         await page.keyboard.up(k);
       }
@@ -553,8 +850,8 @@ async function runSuite(browser) {
       for (const [k, v] of w.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
     }
     const rates = windows.map((x) => x.perFrame).sort((a, b) => a - b);
-    check('no per-frame allocations in a club match with custom bindings (X shoot, L-SHIFT sprint; the method and threshold of npm test: best of three 6 s windows under 32 B/frame)',
-      rates[0] < 32 && kb.keys.p1[5] === 'KeyX' && kb.keys.p1[6] === 'ShiftLeft' && shots1 >= shots0,
+    check('no per-frame allocations in a club match with custom bindings (X shoot, R-SHIFT sprint; the method and threshold of npm test: best of three 6 s windows under 32 B/frame)',
+      rates[0] < 32 && kb.keys.p1[5] === 'KeyX' && kb.keys.p1[6] === 'ShiftRight' && shots1 >= shots0,
       `B/frame best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; keys ${kb.keys.p1.join(',')}; shots ${shots0} -> ${shots1}`);
     await cdp.detach();
     await page.evaluate(() => __pf.title());
@@ -568,8 +865,8 @@ async function runSuite(browser) {
       const K = await import('./src/keys.js');
       return { p1: K.currentKeys().p1, help: K.titleHelp() };
     });
-    check('the bindings survive a reload (read at boot; the title help follows them, dropping /TACKLE to fit L-SHIFT)',
-      kept.p1[5] === 'KeyX' && kept.p1[6] === 'ShiftLeft' && kept.help[1] === 'X SHOOT - L-SHIFT SPRINT - L SKILL', JSON.stringify(kept));
+    check('the bindings survive a reload (read at boot; the title help follows them, dropping /TACKLE to fit R-SHIFT)',
+      kept.p1[5] === 'KeyX' && kept.p1[6] === 'ShiftRight' && kept.help[1] === 'X SHOOT - R-SHIFT SPRINT - L SKILL', JSON.stringify(kept));
     await R.frames(3);
     await R.pal('title-rebound-long');
     await R.toControls();
@@ -585,9 +882,9 @@ async function runSuite(browser) {
       const K = await import('./src/keys.js');
       return { help: K.titleHelp(), cur: K.currentKeys() };
     });
-    check('RESET TO DEFAULTS: every key back (shown, saved, in the game, the title help the old one); again says they are the defaults already',
+    check('RESET TO DEFAULTS: every key back (shown, saved, in the game, the title help the default one); again says they are the defaults already',
       same(rs.keys, { p1: K.DEFAULT_KEYS[0], p2: K.DEFAULT_KEYS[1] }) && rs.msg === 'KEYS RESET TO THE DEFAULTS' && same(raw.p1, K.DEFAULT_KEYS[0]) && same(raw.p2, K.DEFAULT_KEYS[1]) &&
-      same(tbl.cur.p1, K.DEFAULT_KEYS[0]) && same(tbl.help, ['WASD/ARROWS MOVE - SPACE PASS/SWITCH', 'J SHOOT - K SPRINT/TACKLE - L SKILL']) && again.msg === 'THE KEYS ARE THE DEFAULTS ALREADY',
+      same(tbl.cur.p1, K.DEFAULT_KEYS[0]) && same(tbl.help, ['WASD/ARROWS MOVE - SPACE PASS/SWITCH', 'ENTER SHOOT - SHIFT SPRINT - L SKILL']) && again.msg === 'THE KEYS ARE THE DEFAULTS ALREADY',
       `${rs.msg} / ${again.msg}`);
     // BACK row -> SETTINGS
     await R.cell(9, 0);
