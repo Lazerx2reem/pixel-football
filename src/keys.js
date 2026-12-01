@@ -7,17 +7,19 @@
 // The decoder is strict and never throws: anything but that shape, a code that is not in
 // KEY_LIST, a reserved key or a key used twice loads as the defaults.
 //
-// Defaults (today's keys): P1 W S A D / SPACE / J / K / L, P2 the arrows / , / . / / / ;.
-// Some actions also have an EXTRA key while they keep their default and no binding of a player
-// in the match uses that key: P1 C pass, V shoot, B sprint and (1 player only) the arrows to
-// move; P2 right Shift sprint.
+// Defaults: P1 W S A D / SPACE / J / left SHIFT / L, P2 the arrows / , / . / / / ;.
+// Some actions also have EXTRA keys while they keep their default and no binding of a player
+// in the match uses that key: P1 C pass, V shoot, K and B sprint, and in 1-player play only
+// (P2 is not playing, so these are free) ENTER and the numpad ENTER shoot, right SHIFT sprints
+// and the arrows move; P2 right Shift sprint. ENTER can never be bound (it is the menu key), so
+// it shoots in 1-player play whenever P1 SHOOT is on its default.
 //
 // Reserved (RESERVED: the global and menu keys) can never be bound: ESC, ENTER, BACKSPACE, M, T,
 // F, Q, P and the backquote. A key another action uses (either player) is not refused: the two
 // actions swap keys (bindKey says which).
 //
 // API:
-//   KEYS_KEY, ACTIONS, ACTION_NAMES, NA (8), DEFAULT_KEYS, EXTRA_KEYS, KEY_LIST, RESERVED
+//   KEYS_KEY, ACTIONS, ACTION_NAMES, NA (8), DEFAULT_KEYS, EXTRA_KEYS, MAX_LIVE, KEY_LIST, RESERVED
 //   keyName(code) -> the display name ('J', 'SPACE', ',', 'R-SHIFT') or '' (not bindable)
 //   defaultKeys() -> b;  copyKeys(b) -> b;  sameKeys(a, b) -> boolean
 //   encodeKeys(b) -> string;  decodeKeys(text) -> b | null (strict; never throws)
@@ -25,14 +27,20 @@
 //   bindKey(b, p, a, code) -> { ok, why, swap } (b changed only when ok; swap: the other
 //     action that took this action's old key, { p, a, code } or null)
 //   resetKeys(b) -> b (the defaults, in place)
-//   liveCodes(b, p, a, two) -> [code, extra code?]  the keys that work for it in a match
-//     (two: 2 players / co-op: both players' keys are in use)
+//   liveCodes(b, p, a, two) -> [code, extra codes...]  the keys that work for it in a match
+//     (two: 2 players / co-op: both players' keys are in use); at most MAX_LIVE codes
+//   extraNames(b, p, a) -> { all: [names], one: [names] } the extras that work now: in every
+//     mode, and in 1-player play only (the CONTROLS screen's line; numpad ENTER counts as ENTER)
 //   setBindings(b) / currentKeys() -> the bindings in use (the game's; labels follow them)
-//   keyLabel(p, a) -> the display name of player p's key for action a (an index, or the name
-//     'up' .. 'skill'), or a = 'move': the four direction keys as one word ('WASD', 'ARROWS')
-//   keysLine(p) -> 'WASD SPACE J K L' (move, pass, shoot, sprint, skill)
+//   keyLabel(p, a, two) -> the display name of player p's key for action a (an index, or the
+//     name 'up' .. 'skill'), or a = 'move': the four direction keys as one word ('WASD',
+//     'ARROWS'). two: the hint is about a 2-player mode (VERSUS, co-op). In a 1-player hint (two
+//     false, the default) P1 SHOOT is ENTER and P1 SPRINT is SHIFT while those extras work.
+//   keysLine(p, two) -> 'WASD SPACE ENTER SHIFT L' / 'WASD SPACE J L-SHIFT L' (move, pass,
+//     shoot, sprint, skill)
 //   arrowsToo() -> the arrows move player 1 too in a 1-player match (the extra is live)
-//   titleHelp() -> [line 1, line 2] the title screen's help, built once per change of bindings
+//   titleHelp() -> [line 1, line 2] the title screen's help (1-player keys), built once per
+//     change of bindings
 //   keysVersion() -> a count that moves on every setBindings
 
 export const KEYS_KEY = 'floodlight-fives.keys.v1';
@@ -43,16 +51,21 @@ export const NA = 8;
 const A_UP = 0, A_DOWN = 1, A_LEFT = 2, A_RIGHT = 3, A_PASS = 4, A_SHOOT = 5, A_SPRINT = 6, A_SKILL = 7;
 
 export const DEFAULT_KEYS = [
-  ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'KeyJ', 'KeyK', 'KeyL'],
+  ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'KeyJ', 'ShiftLeft', 'KeyL'],
   ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Comma', 'Period', 'Slash', 'Semicolon'],
 ];
 
-// [player, action, code, 1-player only]
+// [player, action, code, 1-player only], in the order liveCodes lists them
 export const EXTRA_KEYS = [
-  [0, A_PASS, 'KeyC', false], [0, A_SHOOT, 'KeyV', false], [0, A_SPRINT, 'KeyB', false],
+  [0, A_PASS, 'KeyC', false],
+  [0, A_SHOOT, 'KeyV', false], [0, A_SHOOT, 'Enter', true], [0, A_SHOOT, 'NumpadEnter', true],
+  [0, A_SPRINT, 'KeyK', false], [0, A_SPRINT, 'KeyB', false], [0, A_SPRINT, 'ShiftRight', true],
   [0, A_UP, 'ArrowUp', true], [0, A_DOWN, 'ArrowDown', true], [0, A_LEFT, 'ArrowLeft', true], [0, A_RIGHT, 'ArrowRight', true],
   [1, A_SPRINT, 'ShiftRight', false],
 ];
+// The most keys one action has in a match: its own and three extras (P1 SHOOT and SPRINT in
+// 1-player play). src/input.js sizes its key table with this.
+export const MAX_LIVE = 4;
 
 // Global and menu keys: never bound. The value says what the key does (the refusal message).
 export const RESERVED = {
@@ -164,7 +177,7 @@ function usedBy(b, code, two) {
   return two && b.p2.indexOf(code) >= 0;
 }
 
-// The keys that work for player p's action a in a match: its key, and its extra while live.
+// The keys that work for player p's action a in a match: its key, and its extras while live.
 export function liveCodes(b, p, a, two) {
   const out = [list(b, p)[a]];
   if (out[0] !== DEFAULT_KEYS[p][a]) return out;
@@ -175,12 +188,27 @@ export function liveCodes(b, p, a, two) {
   return out;
 }
 
+// An extra's display name (ENTER cannot be bound, so it is not in KEY_LIST).
+function extraName(code) { return code === 'Enter' ? 'ENTER' : keyName(code); }
+
+// The extras that work for player p's action a with bindings b: `all` in every mode (2 players
+// included), `one` in 1-player play only. Player 2 plays only in 2-player modes. The numpad
+// ENTER goes with ENTER and is not named on its own.
+export function extraNames(b, p, a) {
+  const two = liveCodes(b, p, a, true).slice(1);
+  const one = p === 0 ? liveCodes(b, p, a, false).slice(1).filter((c) => two.indexOf(c) < 0 && c !== 'NumpadEnter') : [];
+  return { all: two.map(extraName), one: one.map(extraName) };
+}
+
 // ---- the bindings in use, and the names the hints show ----------------------------------------
 let CUR = defaultKeys();
 let VERSION = 0;
 let HELP = null, HELP_V = -1;
+// The names the hints show: [two ? 1 : 0][player][action], built once per setBindings (on the
+// first label asked for after it).
+let NAMES = null;
 
-export function setBindings(b) { CUR = copyKeys(b); VERSION++; }
+export function setBindings(b) { CUR = copyKeys(b); VERSION++; NAMES = null; }
 export function currentKeys() { return copyKeys(CUR); }
 export function keysVersion() { return VERSION; }
 
@@ -199,16 +227,33 @@ function moveWord(p) {
   return j.length <= 18 ? j : 'MOVE KEYS';
 }
 
-export function keyLabel(p, a) {
+// The hint names of the bindings in use. In 1-player play player 1's SHOOT shows ENTER while
+// ENTER shoots (SHOOT on its default J), and his SPRINT shows SHIFT while both Shifts sprint
+// (SPRINT on its default left Shift, right Shift not taken by another of his actions). 2-player
+// hints, player 2 and rebound keys show the key's own name.
+function buildNames() {
+  NAMES = [[[], []], [[], []]];
+  for (let m = 0; m < 2; m++) {
+    for (let p = 0; p < 2; p++) {
+      for (let i = 0; i < NA; i++) NAMES[m][p][i] = keyName(list(CUR, p)[i]);
+    }
+  }
+  const one = NAMES[0][0];
+  if (liveCodes(CUR, 0, A_SHOOT, false).indexOf('Enter') >= 0) one[A_SHOOT] = 'ENTER';
+  if (CUR.p1[A_SPRINT] === 'ShiftLeft' && liveCodes(CUR, 0, A_SPRINT, false).indexOf('ShiftRight') >= 0) one[A_SPRINT] = 'SHIFT';
+}
+
+export function keyLabel(p, a, two) {
   const pl = p === 1 ? 1 : 0;
   if (a === 'move') return moveWord(pl);
   const i = actionIndex(a);
   if (!(i >= 0 && i < NA)) return '';
-  return keyName(list(CUR, pl)[i]);
+  if (NAMES === null) buildNames();
+  return NAMES[two ? 1 : 0][pl][i];
 }
 
-export function keysLine(p) {
-  return keyLabel(p, 'move') + ' ' + keyLabel(p, A_PASS) + ' ' + keyLabel(p, A_SHOOT) + ' ' + keyLabel(p, A_SPRINT) + ' ' + keyLabel(p, A_SKILL);
+export function keysLine(p, two) {
+  return keyLabel(p, 'move') + ' ' + keyLabel(p, A_PASS, two) + ' ' + keyLabel(p, A_SHOOT, two) + ' ' + keyLabel(p, A_SPRINT, two) + ' ' + keyLabel(p, A_SKILL, two);
 }
 
 // The arrows move player 1 too in a 1-player match (all four extras live).
@@ -217,8 +262,10 @@ export function arrowsToo() {
   return true;
 }
 
-// The title screen's two help lines (320x180, inside a 228 px panel: 37 characters at most).
-// Long key names drop the '/SWITCH' and '/TACKLE' parts first, then the arrows.
+// The title screen's two help lines (320x180, inside a 228 px panel: 37 characters at most),
+// with the 1-player keys (ENTER SHOOT - SHIFT SPRINT at the defaults). Long key names drop the
+// '/SWITCH' and '/TACKLE' parts first, then the arrows, and last the SKILL part (ENTER with long
+// custom names, e.g. SKILL on R-SHIFT).
 const TITLE_MAX = 37;
 export function titleHelp() {
   if (HELP !== null && HELP_V === VERSION) return HELP;
@@ -233,6 +280,7 @@ export function titleHelp() {
   const l2 = [
     shoot + ' SHOOT - ' + sprint + ' SPRINT/TACKLE - ' + skill + ' SKILL',
     shoot + ' SHOOT - ' + sprint + ' SPRINT - ' + skill + ' SKILL',
+    shoot + ' SHOOT - ' + sprint + ' SPRINT',
   ];
   const fit = (opts) => { for (const s of opts) if (s.length <= TITLE_MAX) return s; return opts[opts.length - 1]; };
   HELP = [fit(l1), fit(l2)];
