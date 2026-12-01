@@ -556,10 +556,31 @@ try {
       ok && hs.state === 5 && gs.state === 5 && hs.score.join() === gs.score.join() && /THE HOST CHOOSES A REMATCH/.test(tg) &&
       /ESC - LEAVE/.test(tg) && /ENTER - REMATCH/.test(th) && /ESC - LEAVE/.test(th), `score ${hs.score} / ${gs.score}`);
     check('online matches are not recorded (no records on either side)', rec[0] === null && rec[1] === null, `${rec[0]} ${rec[1]}`);
+    // the host's panel takes ENTER from 2.0 s (6.1b: a shot at the whistle does not skip it)
+    await RH.waitFor(() => __pf.match.stateT >= 2.05, null, 6000);
     await RH.press('Enter');
     const okR = await RG.waitFor(() => __pf.app.screen === 1 && __pf.match.state !== __pf.ST.FULLTIME && __pf.match.score[0] === 0 && __pf.net.snaps.mid === 2, null, 6000);
     const r2 = await matchState(gp);
     check('ENTER on the host: a rematch on both (the same clubs, 0-0, a new match number)', okR && r2.info === hs.info, `${r2.info} ${r2.score}`);
+  }
+
+  // the host picks the cage (PITCH on the match-up): the start message carries it, and the
+  // guest builds the same indoor match and draws its look (CLEAR / INDOOR, the cage pitch)
+  {
+    const cageLook = () => ({ cage: __pf.match.cage === true, scene: __pf.scene.cage, pitch: __pf.weather.pitch,
+      cond: __pf.weather.cond.weather + '/' + __pf.weather.cond.time, mid: __pf.net.snaps.mid });
+    await hp.evaluate(() => { __pf.startOnlineHost(Object.assign({}, __pf.app.onlineSetup, { cage: true })); });
+    const ok = await RG.waitFor(() => __pf.app.screen === 1 && __pf.net.snaps.mid === 3 && __pf.match.cage === true, null, 6000);
+    await RG.frames(5);
+    const gl = await gp.evaluate(cageLook), hl = await hp.evaluate(cageLook);
+    await RG.pal('cage');
+    check('online in the cage: the host\'s start carries it; the guest builds the same indoor match (CLEAR / INDOOR, the cage pitch)',
+      ok && hl.cage && gl.cage && gl.scene === true && gl.pitch === 'C' && gl.cond === 'CLEAR/INDOOR' && hl.cond === 'CLEAR/INDOOR',
+      JSON.stringify({ gl, hl }));
+    // back to grass for the rest of the suite
+    await hp.evaluate(() => { __pf.startOnlineHost(Object.assign({}, __pf.app.onlineSetup, { cage: false })); });
+    const okG = await RG.waitFor(() => __pf.net.snaps.mid === 4 && __pf.match.cage === false && __pf.scene.cage === false, null, 6000);
+    check('...and the next start without it is grass again on the guest', okG, '');
   }
 
   // no per-frame allocation on the host, with the guest playing
@@ -599,7 +620,8 @@ try {
       L.fill(0); L[0] = 2;
       __pf.startOnlineHost(__pf.app.onlineSetup);
     });
-    await RG.waitFor(() => __pf.net.snaps.mid >= 3, null, 5000);
+    const hostMid = await hp.evaluate(() => __pf.app.onlineMid);
+    await RG.waitFor((mid) => __pf.net.snaps.mid >= mid, hostMid, 5000);
     const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
     const play = async (n) => {
       for (let i = 0; i < n; i++) {

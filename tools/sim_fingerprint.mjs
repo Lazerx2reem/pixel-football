@@ -75,6 +75,7 @@ function run(c) {
   if (c.weather) opts.weather = conditions(c.weather, 'NIGHT', c.seed);
   if (c.feel) opts.feel = true;
   if (c.coop) opts.ctrl0b = p1.slot;        // co-op: P2 is team 0's second human (mode '1p')
+  if (c.cage) opts.cage = true;
   const m = createMatch(opts);
   let h = 2166136261, guard = 0;
   while (m.state !== ST.FULLTIME) {
@@ -112,6 +113,11 @@ cases.push({ id: 'feel/auto/2p', mode: '2p', difficulty: 'normal', seed: 8923, f
 for (const [i, difficulty] of ['easy', 'normal', 'hard'].entries()) cases.push({ id: `coop/${difficulty}`, mode: '1p', difficulty, seed: 9203 + i * 613, feel: true, coop: true });
 cases.push({ id: 'coop/auto', mode: '1p', difficulty: 'normal', seed: 9419, feel: true, autoSwitch: [true, false], coop: true });
 cases.push({ id: 'coop/nofeel', mode: '1p', difficulty: 'normal', seed: 9431, coop: true });
+// Opt-in cage (createMatch cage: the indoor pitch, nothing goes out; docs/specs/phase6-4-cage.md),
+// appended after the 54 above.
+cases.push({ id: 'cage/1p', mode: '1p', difficulty: 'normal', seed: 9601, feel: true, cage: true });
+cases.push({ id: 'cage/2p', mode: '2p', difficulty: 'normal', seed: 9613, feel: true, cage: true });
+cases.push({ id: 'cage/coop', mode: '1p', difficulty: 'hard', seed: 9629, feel: true, coop: true, cage: true });
 
 const out = {};
 for (const c of cases) out[c.id] = run(c);

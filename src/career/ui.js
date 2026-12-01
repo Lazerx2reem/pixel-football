@@ -33,7 +33,7 @@ import { C } from '../palette.js';
 import { CLUBS, FIRST_NAMES, SURNAMES } from './data.js';
 import { overall, slotOverall, SLOT_POS, TACTICS_ENABLED } from './model.js';
 import * as F from './flow.js';
-import { load, store } from './save.js';
+import { load, store, UNSEEN_KEY } from './save.js';
 import { drawScreen, TABS, transferCheck, tiredCount } from './screens.js';
 import { ST } from '../sim/defs.js';
 import { skipPens } from '../sim/pens.js';
@@ -80,9 +80,8 @@ export function createCareerUi(opts) {
     return okk;
   }
   // A committed match whose report has not been shown yet (the page closed mid-match or on
-  // the result panel): CONTINUE opens that report first. Kept beside the save, outside the
-  // validated state; losing it only skips the report.
-  const UNSEEN_KEY = 'floodlight-fives.career.unseen';
+  // the result panel): CONTINUE opens that report first. Kept beside the save (UNSEEN_KEY,
+  // save.js), outside the validated state; losing it only skips the report.
   function setUnseen(on) {
     try { if (storage) { if (on) storage.setItem(UNSEEN_KEY, '1'); else storage.removeItem(UNSEEN_KEY); } } catch (e) { /* storage blocked */ }
   }

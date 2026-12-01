@@ -9,7 +9,7 @@ import { rect, label, labelC, labelR, labelFit, hline, logGfx, hitKey, hitRow } 
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { frame, footer, row, crow, box, bar, SW, CX, MR } from '../career/screens.js';
-import { NA, ACTION_NAMES, DEFAULT_KEYS, keyName, liveCodes } from '../keys.js';
+import { NA, ACTION_NAMES, DEFAULT_KEYS, keyName, extraNames } from '../keys.js';
 import { ACHIEVEMENTS, topScorers, goalsFor } from '../records.js';
 
 const MODE_SHORT = { '1p': '1P', '2p': '2P', career: 'CAREER', coop: 'CO-OP' };
@@ -28,7 +28,7 @@ function star(r, x, y, t) {
 
 // ---- menu -----------------------------------------------------------------------------------
 // Seven rows, 18 px apart (32..140), above the rule at 160 and the help line at 170. A row
-// that is not there yet (soon) is dimmer.
+// that is not there yet (soon: CHALLENGES) is dimmer.
 const MENU_Y0 = 32, MENU_PITCH = 18;
 function drawMenu(r, u) {
   frame(r, 'EXTRAS', '');
@@ -203,6 +203,12 @@ function keyBox(r, cx, y, text, sel, wait, t) {
   labelC(r, text, cx, y, sel ? C.WHITE : C.CHALK, 1);
 }
 
+// 'K', 'K AND B', 'K, B AND R-SHIFT'
+function andList(names) {
+  const n = names.length;
+  return n < 2 ? names.join('') : names.slice(0, n - 1).join(', ') + ' AND ' + names[n - 1];
+}
+
 function drawControls(r, u, t) {
   const b = u.keys;
   frame(r, 'CONTROLS', 'KEYBOARD - PADS AND TOUCH STAY THE SAME');
@@ -230,18 +236,97 @@ function drawControls(r, u, t) {
     info = 'P' + (u.ctlCol + 1) + ' ' + ACTION_NAMES[u.ctlRow] + ': PRESS A KEY - ESC CANCELS';
     tint = C.YELLOW;
   } else if (u.ctlRow < NA) {
-    // the default, and the extra key that works too while the action keeps its default
-    const p = u.ctlCol, a = u.ctlRow, oneP = p === 0 && a < 4, live = liveCodes(b, p, a, !oneP);
+    // the default, and the extra keys that work too while the action keeps its default: in
+    // every mode, and in 1-player play only (ENTER shoots, right Shift sprints, the arrows move)
+    const p = u.ctlCol, a = u.ctlRow, ex = extraNames(b, p, a), all = ex.all, one = ex.one;
     info = 'P' + (p + 1) + ' ' + ACTION_NAMES[a] + ' - DEFAULT ' + keyName(DEFAULT_KEYS[p][a]);
-    if (live.length > 1) info += ' - ' + (oneP ? 'IN 1 PLAYER ' : '') + keyName(live[1]) + ' WORKS TOO';
-  } else if (u.ctlRow === NA) info = 'DEFAULTS: P1 WASD SPACE J K L  -  P2 ARROWS , . / ;';
+    if (all.length && one.length) info += ' - ' + andList(all) + ' TOO, ' + andList(one) + ' IN 1 PLAYER';
+    else if (all.length) info += ' - ' + andList(all) + (all.length > 1 ? ' TOO' : ' WORKS TOO');
+    else if (one.length) info += ' - IN 1 PLAYER ' + andList(one) + (one.length > 1 ? ' TOO' : ' WORKS TOO');
+  } else if (u.ctlRow === NA) info = 'DEFAULTS: P1 WASD SPACE J L-SHIFT L  -  P2 ARROWS , . / ;';
   else info = 'BACK TO SETTINGS - CHANGES ARE SAVED AT ONCE';
   labelFit(r, info, 10, 192, SW - 20, tint, 1);
   if (u.waiting) footer(r, u, 'ESC - CANCEL', '');
   else footer(r, u, 'ENTER - CHANGE   ARROWS - CHOOSE', 'ESC - BACK');
 }
 
-const DRAW = { menu: drawMenu, records: drawRecords, achievements: drawAchievements, settings: drawSettings, controls: drawControls };
+// ---- saves ----------------------------------------------------------------------------------
+// EXPORT SAVE FILE and IMPORT SAVE FILE at 32 and 50 (centred rows 200 wide), the rule at 70 and
+// the selected row's help at 78, then the ON THIS BROWSER box (92..200): one line per item, 14 px
+// apart from 112, its name and what is stored (green: there, slate: nothing, salmon: damaged).
+const SAVES_Y0 = 32, SAVES_PITCH = 18, SAVES_W = 200;
+const SAVES_N = 2;
+
+// The SAVES row under a tap at view (x, y) (the rows' tap regions, as crow() registers them), or -1.
+export function savesRowAt(x, y) {
+  if (!(x >= CX - SAVES_W / 2 && x < CX + SAVES_W / 2)) return -1;
+  for (let i = 0; i < SAVES_N; i++) {
+    const ry = SAVES_Y0 + i * SAVES_PITCH;
+    if (y >= ry - 5 && y < ry + 12) return i;
+  }
+  return -1;
+}
+
+function drawSaves(r, u) {
+  const info = u.saveInfo, blocked = !info || info.blocked, rows = u.saveRows;
+  frame(r, 'SAVES', 'MOVE YOUR GAME TO ANOTHER BROWSER');
+  for (let i = 0; i < rows.length; i++) crow(r, rows[i].label, CX, SAVES_Y0 + i * SAVES_PITCH, u.saveSel === i, blocked ? C.SLATE : C.PALE, SAVES_W);
+  const ry = SAVES_Y0 + rows.length * SAVES_PITCH + 2;
+  hline(r, 80, ry, SW - 160, C.NAVY);
+  if (blocked) labelC(r, 'STORAGE BLOCKED - THIS BROWSER KEEPS NO SAVES', CX, ry + 8, C.SALMON, 1);
+  else if (u.reading) labelC(r, 'READING THE FILE...', CX, ry + 8, C.YELLOW, 1);
+  else labelC(r, rows[u.saveSel].help, CX, ry + 8, C.PALE, 1);
+  box(r, 30, 92, 340, 108, 'ON THIS BROWSER', C.YELLOW);
+  if (blocked) {
+    labelC(r, 'STORAGE BLOCKED', CX, 126, C.SALMON, 1);
+    labelC(r, 'THE BROWSER WILL NOT LET THE GAME READ OR SAVE', CX, 142, C.PALE, 1);
+    labelC(r, '(A PRIVATE WINDOW, OR A SITE DATA SETTING)', CX, 154, C.STEEL, 1);
+  } else {
+    const L = info.lines;
+    for (let i = 0; i < L.length; i++) {
+      const y = 112 + i * 14, ln = L[i];
+      label(r, ln.item.label, 42, y, C.STEEL, 1);
+      labelFit(r, ln.sum, 140, y, 222, ln.state === 'saved' ? C.G5 : ln.state === 'damaged' ? C.SALMON : C.SLATE, 0);
+    }
+  }
+  footer(r, u, 'ENTER - SELECT   UP/DOWN - CHOOSE', 'ESC - BACK');
+}
+
+// ---- import: the confirm screen ---------------------------------------------------------------
+// The file's name in the header, when it was saved at 24, the rule at 34, column heads at 40,
+// one line per item 12 px apart from 54 (its name, what happens to it, what it holds after the
+// import), the count at 130, the rule at 144, IMPORT AND RESTART at 156 and CANCEL at 174.
+const IMP_Y0 = 54, IMP_PITCH = 12, IMP_ROW_Y = [156, 174];
+const IMP_DO = { replace: ['REPLACE', C.YELLOW], damaged: ['DAMAGED - SKIPPED', C.SALMON], absent: ['NOT IN FILE - KEPT', C.STEEL] };
+
+function drawImport(r, u) {
+  const p = u.plan;
+  frame(r, 'IMPORT', u.planName, C.WHITE);
+  if (!p) { footer(r, u, 'ESC - BACK'); return; }
+  labelC(r, u.planWhen, CX, 22, C.PALE, 1);
+  hline(r, 6, 34, SW - 12, C.NAVY);
+  label(r, 'ITEM', 16, 40, C.STEEL, 1);
+  label(r, 'WHAT HAPPENS', 104, 40, C.STEEL, 1);
+  label(r, 'AFTERWARDS', 222, 40, C.STEEL, 1);
+  const cur = u.saveInfo && !u.saveInfo.blocked ? u.saveInfo.lines : null;
+  for (let i = 0; i < p.items.length; i++) {
+    const it = p.items[i], y = IMP_Y0 + i * IMP_PITCH, d = IMP_DO[it.state] || IMP_DO.absent;
+    label(r, it.item.label, 16, y, C.CHALK, 1);
+    label(r, d[0], 104, y, d[1], 1);
+    // what it holds afterwards: the file's for a replaced item, else what this browser keeps
+    const kept = cur && cur[i] && cur[i].item === it.item ? cur[i] : null;
+    if (it.state === 'replace') labelFit(r, it.sum, 222, y, 168, C.WHITE, 0);
+    else if (kept) labelFit(r, kept.sum, 222, y, 168, kept.state === 'damaged' ? C.SALMON : C.STEEL, 0);
+  }
+  labelC(r, u.planCount, CX, 130, C.YELLOW, 1);
+  hline(r, 80, 144, SW - 160, C.NAVY);
+  const rows = u.importRows;
+  for (let i = 0; i < rows.length; i++) crow(r, rows[i], CX, IMP_ROW_Y[i], u.planSel === i, C.PALE, SAVES_W);
+  if (u.restarting) footer(r, u, 'RESTARTING THE GAME...', '');
+  else footer(r, u, 'ENTER - SELECT   UP/DOWN - CHOOSE', 'ESC - CANCEL');
+}
+
+const DRAW = { menu: drawMenu, records: drawRecords, achievements: drawAchievements, settings: drawSettings, controls: drawControls, saves: drawSaves, import: drawImport };
 
 export function drawExtras(r, u, t) {
   const fn = DRAW[u.screen];
