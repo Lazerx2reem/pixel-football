@@ -20,13 +20,18 @@ browsers block ES modules on `file://`. To play a friend on another computer, st
 The keyboard keys below are the defaults; **EXTRAS → SETTINGS → CONTROLS** changes them (see
 Changing the keys). The gamepad buttons and the touch controls are fixed.
 
-| | Player 1 | Player 2 (2 players: versus or together) | Gamepad |
-|---|---|---|---|
-| Move | `W` `A` `S` `D` (arrows too in 1-player) | Arrow keys | Left stick or d-pad |
-| Pass / switch player | `Space` or `C` | `,` | A |
-| Shoot (hold to charge) | `J` or `V` | `.` | X or B |
-| Sprint / slide tackle | `K` or `B` | `/` or right `Shift` | Bumpers or right trigger |
-| Skill (see Skill moves) | `L` | `;` | Y |
+| | 1 player | 2 players (versus or together): player 1 | 2 players: player 2 | Gamepad |
+|---|---|---|---|---|
+| Move | `W` `A` `S` `D` or the arrow keys | `W` `A` `S` `D` | Arrow keys | Left stick or d-pad |
+| Pass / switch player | `Space` or `C` | `Space` or `C` | `,` | A |
+| Shoot (hold to charge) | `Enter`, `J` or `V` | `J` or `V` | `.` | X or B |
+| Sprint / slide tackle | `Shift` (either), `K` or `B` | left `Shift`, `K` or `B` | `/` or right `Shift` | Bumpers or right trigger |
+| Skill (see Skill moves) | `L` | `L` | `;` | Y |
+
+"1 player" is every match with one player at the keyboard: 1 PLAYER, career, the SUMMER CUP,
+training and online. `Enter` still confirms on the pause, half-time and result panels: a
+press made just as a panel appears (a shot at the whistle) does not skip it, and the press
+that confirms does not also shoot when play goes on.
 
 - With the ball, **pass** plays it to the team-mate you are pointing at, preferring one
   whose lane is not blocked by an opponent. Your passes are quick (about 170 px/s over a
@@ -80,7 +85,7 @@ Changing the keys). The gamepad buttons and the touch controls are fixed.
 
 | Key | |
 |---|---|
-| `Enter` | confirm, rematch |
+| `Enter` | confirm, rematch (and shoot, in a 1-player match) |
 | `←` `→` | result screen: the result and the match stats |
 | `Esc` or `P` | pause; back to the title from the result screen |
 | `Q` | quit to the title (while paused) |
@@ -108,9 +113,14 @@ the team and cup screens) then shows your keys.
   `P` and `` ` `` (the screen says what each one does). Neither can keys such as `Tab`,
   `Caps Lock`, `Ctrl`, `Alt` or the function keys.
 - A key another action already uses (either player's) **swaps**: the other action takes the
-  old key, and the screen says so (*SWAPPED: P1 SKILL IS NOW K*).
-- The second keys in the table (`C`, `V`, `B`, right `Shift`, and the arrows for player 1 in
-  a 1-player match) work while that action keeps its default key and no other action uses them.
+  old key, and the screen says so (*SWAPPED: P1 SKILL IS NOW L-SHIFT*).
+- The extra keys in the table (`C`, `V`, `K`, `B` and player 2's right `Shift`; for player 1
+  in a 1-player match also the arrows, `Enter` and right `Shift`) work while that action keeps
+  its default key and no other action uses them. `Enter` itself cannot be bound, so it shoots
+  in a 1-player match whenever player 1's SHOOT is on `J`; bind SHOOT to another key and only
+  that key shoots.
+- The hints show the keys of the mode they are about: the title screen, training and the
+  1-player screens say *ENTER* and *SHIFT*, the 2-player screens *J* and *L-SHIFT*.
 - **RESET TO DEFAULTS** puts every key back. A damaged entry loads as the defaults.
 - The menus always use the arrows / `W` `A` `S` `D`, `Enter` / `Space` / `J` and `Esc`, whatever
   the bindings.
@@ -387,14 +397,15 @@ the transfer list, `→` opens a player's card and `←` returns to the tabs.
 **EXTRAS → TRAINING** has the tutorial and four drills, each played on the real pitch, with
 its best score beside it. `Esc` pauses (RESUME, SKIP STEP in the tutorial or RESTART in a
 drill, QUIT back to the menu). At the end a panel shows the score and your best (NEW BEST!
-when you beat it): `Enter` plays again, `Esc` goes back. Bests are kept with the records
+when you beat it): `Enter` plays again (from a moment after it shows, so a shot at the end
+does not restart it), `Esc` goes back. Bests are kept with the records
 (`drills`); training never counts as a match.
 
 - **TUTORIAL.** Nine steps, each with a prompt showing the keys (a pad's buttons once you
-  use a pad) and a tick when it is done: MOVE to the marked spot, SPRINT (hold `K`), PASS
-  to a team-mate (`Space`), SHOOT past a keeper who stands still (`J`), CHARGE AND CURL (hold
-  `J` past a third of the bar, from an angle: a charged shot bends), TACKLE a CPU dribbler (`K` near
-  him), CHIP an advanced keeper (`L` and `J` held together), THROUGH-BALL into a running mate
+  use a pad) and a tick when it is done: MOVE to the marked spot, SPRINT (hold `Shift`), PASS
+  to a team-mate (`Space`), SHOOT past a keeper who stands still (`Enter`), CHARGE AND CURL (hold
+  `Enter` past a third of the bar, from an angle: a charged shot bends), TACKLE a CPU dribbler (`Shift` near
+  him), CHIP an advanced keeper (`L` and `Enter` held together), THROUGH-BALL into a running mate
   (`L` held, `Space`) and a ONE-TWO (tap `L` and keep running). Finishing every step without
   skipping one unlocks GRADUATE.
 - **SHOOTING GALLERY.** 60 seconds against the CPU keeper (NORMAL); after every shot the

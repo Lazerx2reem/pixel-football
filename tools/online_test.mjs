@@ -556,6 +556,8 @@ try {
       ok && hs.state === 5 && gs.state === 5 && hs.score.join() === gs.score.join() && /THE HOST CHOOSES A REMATCH/.test(tg) &&
       /ESC - LEAVE/.test(tg) && /ENTER - REMATCH/.test(th) && /ESC - LEAVE/.test(th), `score ${hs.score} / ${gs.score}`);
     check('online matches are not recorded (no records on either side)', rec[0] === null && rec[1] === null, `${rec[0]} ${rec[1]}`);
+    // the host's panel takes ENTER from 2.0 s (6.1b: a shot at the whistle does not skip it)
+    await RH.waitFor(() => __pf.match.stateT >= 2.05, null, 6000);
     await RH.press('Enter');
     const okR = await RG.waitFor(() => __pf.app.screen === 1 && __pf.match.state !== __pf.ST.FULLTIME && __pf.match.score[0] === 0 && __pf.net.snaps.mid === 2, null, 6000);
     const r2 = await matchState(gp);
