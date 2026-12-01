@@ -18,7 +18,7 @@
 // is beaten; the tutorial: GRADUATE when every step was done). Nothing else is recorded:
 // training is never a match in the records.
 
-import { UI } from '../input.js';
+import { UI, OK_GUARD } from '../input.js';
 import { loadRecords, storeRecords, recordDrill, recordTutorial, achievement } from '../records.js';
 import { DRILL, DRILL_IDS, DRILL_NAMES, PH, N_STEPS, createSession, beginSession, tickSession, skipStep } from './logic.js';
 import { drawTrainingMenu, drawTrainingHud, PROMPT_LOW } from './screens.js';
@@ -26,6 +26,7 @@ import { drawTrainingMenu, drawTrainingHud, PROMPT_LOW } from './screens.js';
 const ROWS = DRILL_NAMES.length + 1;          // the drills, then BACK
 const PICK = DRILL_NAMES.map((n, i) => ({ drill: i }));
 const RESULT_DELAY = 0.9;                     // seconds after the end before the result panel
+const RESULT_OK = RESULT_DELAY + OK_GUARD;    // ... and before it takes ENTER (it shoots in a drill)
 
 export function createTrainingUi(opts) {
   const input = opts.input, sfx = opts.sfx, storage = opts.storage || null;
@@ -104,14 +105,17 @@ export function createTrainingUi(opts) {
     if (s.phase === PH.OVER) {
       if (!u.recorded) record();
       if (s.pt < RESULT_DELAY) return null;
-      if (input.take(UI.OK)) { blip(true); return 'again'; }
+      // ENTER - AGAIN from OK_GUARD after the panel shows: a shot pressed as the drill ends does
+      // not restart it; the press is dropped from the new drill (no shot at its start)
+      if (s.pt >= RESULT_OK && input.takeOk()) { blip(true); return 'again'; }
       if (input.take(UI.BACK) || input.take(UI.QUIT)) { blip(false); return 'menu'; }
       return null;
     }
     if (u.paused) {
       if (input.take(UI.UP)) { u.pauseIdx = (u.pauseIdx + 2) % 3; blip(false); }
       if (input.take(UI.DOWN)) { u.pauseIdx = (u.pauseIdx + 1) % 3; blip(false); }
-      const pz = input.take(UI.PAUSE), ok = input.take(UI.OK), q = input.take(UI.QUIT);
+      // (takeOk: the ENTER that resumes, restarts or skips a step does not also shoot)
+      const pz = input.take(UI.PAUSE), ok = input.takeOk(), q = input.take(UI.QUIT);
       input.take(UI.BACK);
       if (q) { blip(true); u.paused = false; return 'menu'; }
       // PAUSE first: a pad's START sets both PAUSE and OK, and must only resume
