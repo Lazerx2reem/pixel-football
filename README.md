@@ -289,6 +289,30 @@ The title screen's DIFFICULTY is kept in the same entry.
 
 A damaged records or settings entry loads as the defaults.
 
+## Moving your saves
+
+Everything the game keeps lives in the browser (localStorage), and each address has its own:
+`localhost:8080`, `127.0.0.1:8080` and the GitHub Pages site are three separate stores, and
+clearing a site's data deletes them. **EXTRAS → SAVES** moves them in one file:
+
+- **EXPORT SAVE FILE** downloads `floodlight-fives-save-YYYY-MM-DD.json`: the career (and its
+  unseen match report), the SUMMER CUP under way, the records and achievements, the edited
+  clubs, the settings and the keys. Under the two rows, ON THIS BROWSER lists what is stored
+  now, which is what an export holds. Keep the file as a backup, or carry it to another
+  browser or computer.
+- **IMPORT SAVE FILE** opens the file chooser (`Enter` or a tap; a gamepad's A cannot open
+  one, so the screen asks for `Enter` or a tap). On a computer you can also drop the file on
+  the page while SAVES is open. Every part of the file is checked on its own before anything
+  changes, and a list shows what each one would do: REPLACE, DAMAGED - SKIPPED (that part is
+  broken; what this browser has stays) or NOT IN FILE - KEPT. CANCEL is selected first.
+  **IMPORT AND RESTART** writes the parts that passed and restarts the game with them.
+- A file that is not a save file (another game's, not JSON, over 8 MB, nothing usable in it)
+  is refused with the reason and changes nothing. If the browser refuses to store the import
+  half-way, everything is put back as it was (COULD NOT SAVE (STORAGE BLOCKED)).
+
+The file is plain JSON: `{ "game": "floodlight-fives", "format": 1, "saved": <time>,
+"data": { <storage key>: <the stored text>, ... } }`.
+
 ## Install as an app
 
 The game can be installed and then plays offline, fullscreen and in landscape.
@@ -326,8 +350,8 @@ from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
 **EXTRAS** on the title screen opens TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS,
-SETTINGS and SAVES (see above and below). CHALLENGES and SAVES are greyed out: they come in a
-later update.
+SETTINGS and SAVES (see above and below). CHALLENGES is greyed out: it comes in a later
+update.
 
 **TEAMS** on the title screen opens the same picker; `Enter` on a club opens its squad:
 
@@ -565,7 +589,11 @@ src/
     teams.js     the user's edits (names, codes, line-ups, tactics), saving, match setup
     ui.js        team screens' input and navigation
     screens.js   team screens' drawing
-  extras/        EXTRAS: records, achievements, settings and controls screens
+  saves.js       save files (EXTRAS -> SAVES): the registry of stored keys with their decoders,
+                 building a file, checking one key by key, writing with rollback (pure)
+  extras/        EXTRAS: records, achievements, settings, controls and saves screens
+    files.js     the browser side of SAVES: the download, the hidden file chooser, a dropped
+                 file, the restart
     ui.js        input and navigation
     screens.js   drawing
   tournament/    the SUMMER CUP
@@ -605,6 +633,7 @@ tools/
   playtest_extras.mjs  headless browser run: EXTRAS screens, stats page, commentary, records
   playtest_pwa.mjs     manifest, icons, service worker, offline start, precache list
   playtest_controls.mjs the CONTROLS screen and key bindings: rebinding, refusals, swaps, hints, matches, rumble
+  playtest_saves.mjs   save files: the pure module under Node, then export, import, refusals and taps in Chromium
   tournament_test.mjs  SUMMER CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
   playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
@@ -665,6 +694,7 @@ npm run test:training            # training logic: tutorial steps, drill scoring
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
+npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
 npm run test:ws                  # the online server's WebSocket framing, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
@@ -672,10 +702,10 @@ npm run icons                    # re-render icons/ (only when the art changes)
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/` and `.playtest/controls/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/` and `.playtest/saves/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.
