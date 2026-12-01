@@ -7,7 +7,7 @@
 
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layoutIssues, frameRecord } from './frame_check.mjs';
@@ -1556,6 +1556,83 @@ try {
       s('SNOW/NIGHT').tone.lum > s('CLEAR/NIGHT').tone.lum + 30,
       Object.entries(seen).map(([k, v]) => `${k}: lum ${f1(v.tone.lum)} warm ${f1(v.tone.warm)}`).join(', '));
 
+    // ---- the indoor cage (phase 6.4, createMatch cage; docs/specs/phase6-4-cage.md) -------------
+    // A cage club match (started with RAIN / DUSK asked for: indoors it is CLEAR under the hall's
+    // lights), palette-exact with the HUD clear; the front fence drawn over the near side only
+    // (the frame with and without the scene's fence pass differs in its band and nowhere else);
+    // a lofted ball rebounding high off the far wall and staying in play. Screenshots 22-24 (the
+    // last two the exact frames, 4x).
+    {
+      // (page side: the frame drawn now as a PNG, 4x, base64; called in the same task as the set-up,
+      // so the game loop cannot step the match in between)
+      await page.evaluate(() => {
+        window.__grabPng = () => {
+          __pf.scene.alpha = 1; __pf.render();
+          const f = __pf.renderer.readFrame(), w = f.w, h = f.h, px = new Uint8ClampedArray(w * h * 4);
+          for (let y = 0; y < h; y++) px.set(f.data.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+          const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+          const cv = document.createElement('canvas'); cv.width = w * 4; cv.height = h * 4;
+          const c2 = cv.getContext('2d'); c2.imageSmoothingEnabled = false; c2.drawImage(t, 0, 0, w * 4, h * 4);
+          return cv.toDataURL('image/png').split(',')[1];
+        };
+      });
+      const savePng = (name, b64) => writeFileSync(resolve(OUT, name), Buffer.from(b64, 'base64'));
+      await page.evaluate((c) => { __pf.replay.off = true; __pf.startTeams(c); }, { ...base, cage: true, weather: 'RAIN', time: 'DUSK' });
+      await page.evaluate(() => { const { ST } = __pf, m = __pf.match; let g = 0; while (m.state !== ST.PLAY && g++ < 400) __pf.step(1); });
+      await page.evaluate(() => __pf.step(150));
+      await sleep(400);
+      await page.screenshot({ path: resolve(OUT, '22-cage-match.png') });
+      const info = await page.evaluate(() => {
+        const c = __pf.weather.cond, m = __pf.match, S = __pf.scene;
+        return { cage: m.cage, scene: S.cage, w: c && c.weather, t: c && c.time, grip: m.grip, speed: m.speed, wind: Math.hypot(m.windX, m.windY), pKind: S.pKind, pitch: __pf.weather.pitch };
+      });
+      const pal = await palCheck(), iss = await hudIssues();
+      check('cage: a cage club match is the indoor cage (engine cage, CLEAR / INDOOR though RAIN / DUSK was asked for, no particles, the cage pitch); palette-exact, HUD clear (screenshot 22)',
+        info.cage === true && info.scene === true && info.w === 'CLEAR' && info.t === 'INDOOR' && info.grip === 1 && info.speed === 1 && info.wind === 0 && info.pKind === 0 &&
+        info.pitch === 'C' && pal.off === 0 && iss.length === 0, `${JSON.stringify(info)}; ${pal.off} off-palette px, ${pal.used} colours; ${iss.slice(0, 2).join('; ')}`);
+      // the front fence: players and the ball by the near kickboard, the camera on them
+      const fence = await page.evaluate(async () => {
+        const { FIELD, WALL_PAD, CAGE } = await import('./src/config.js');
+        const m = __pf.match, S = __pf.scene, b = m.ball;
+        for (let i = 0; i < 10; i++) { const p = m.players[i]; p.x = p.px = FIELD.cx - 70 + i * 14; p.y = p.py = FIELD.y1 - 2 - (i % 3) * 8; p.vx = p.vy = 0; }
+        b.owner = null; b.x = b.px = FIELD.cx + 4; b.y = b.py = FIELD.y1 - 3; b.z = b.pz = 0; b.vx = b.vy = b.vz = 0;
+        S.snap(m, null);
+        const read = () => { S.alpha = 1; __pf.render(); const f = __pf.renderer.readFrame(); return { w: f.w, h: f.h, d: f.data.slice(0, f.w * f.h * 4) }; };
+        const a = read(); S.cage = false; const n = read(); S.cage = true;
+        const y0 = FIELD.y1 + WALL_PAD - CAGE.frontH - S.camY, y1 = FIELD.y1 + WALL_PAD + 6 - S.camY;
+        let inBand = 0, outBand = 0;
+        for (let r = 0; r < a.h; r++) for (let x = 0; x < a.w; x++) {
+          const i = (r * a.w + x) * 4, y = a.h - 1 - r;
+          if (a.d[i] !== n.d[i] || a.d[i + 1] !== n.d[i + 1] || a.d[i + 2] !== n.d[i + 2]) { if (y >= y0 && y < y1) inBand++; else outBand++; }
+        }
+        return { inBand, outBand, y0, y1, camY: S.camY, png: __grabPng() };
+      });
+      savePng('23-cage-front-fence.png', fence.png); delete fence.png;
+      check('cage: the front fence is drawn over the near side (its band of the frame changes, nothing else does; screenshot 23)',
+        fence.inBand > 300 && fence.outBand === 0, JSON.stringify(fence));
+      // a lofted ball at the far wall: it rebounds well above the old boards' height and stays in play
+      const reb = await page.evaluate(async () => {
+        const { FIELD, BOARD_H } = await import('./src/config.js');
+        const { EV } = await import('./src/sim/defs.js');
+        const m = __pf.match, b = m.ball, { ST } = __pf;
+        for (let i = 0; i < 10; i++) { const p = m.players[i]; p.x = p.px = FIELD.x0 + 40 + i * 40; p.y = p.py = FIELD.y1 - 30; p.vx = p.vy = 0; }
+        b.owner = null; b.x = b.px = FIELD.cx + 20; b.y = b.py = FIELD.y0 + 44; b.z = b.pz = 16; b.vx = 25; b.vy = -240; b.vz = 100; b.spin = 0;
+        let g = 0, at = -1, zAt = 0, out = 0;
+        while (g++ < 120) {
+          __pf.step(1);
+          for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.OUT) out++;
+          if (at < 0 && b.vy > 0) { at = g; zAt = b.z; }
+          if (at > 0 && g >= at + 5) break;
+        }
+        __pf.scene.snap(m, null);
+        return { at, zAt: +zAt.toFixed(1), z: +b.z.toFixed(1), y: +b.y.toFixed(1), out, play: m.state === ST.PLAY, high: zAt >= BOARD_H, ballOut: b.out, png: __grabPng() };
+      });
+      savePng('24-cage-rebound.png', reb.png); delete reb.png;
+      const pal2 = await palCheck();
+      check('cage: a lofted ball rebounds high off the far wall and stays in play (no EV.OUT, no dead ball); palette-exact (screenshot 24)',
+        reb.at > 0 && reb.high && reb.out === 0 && reb.play && !reb.ballOut && pal2.off === 0, `${JSON.stringify(reb)}; ${pal2.off} off-palette px`);
+    }
+
     // A goal replay in the rain: the scene keeps the match's weather (particles, light, pitch).
     {
       await page.evaluate((c) => { __pf.replay.off = false; __pf.startTeams(c); }, { ...base, weather: 'RAIN', time: 'DUSK' });
@@ -1588,8 +1665,9 @@ try {
         await page.keyboard.up(k);
       }
     };
-    for (const w of ['RAIN', 'SNOW']) {
-      const setup = { ...base, weather: w, time: w === 'RAIN' ? 'NIGHT' : 'DAY' };
+    // (and in the indoor cage, phase 6.4: its front fence is drawn every frame)
+    for (const w of ['RAIN', 'SNOW', 'CAGE']) {
+      const setup = w === 'CAGE' ? { ...base, cage: true } : { ...base, weather: w, time: w === 'RAIN' ? 'NIGHT' : 'DAY' };
       await page.evaluate((c) => {
         // warm the JIT off the clock: a match of sim ticks with random keys and draws
         const dn = __pf.input.down, la = __pf.input.latch;
@@ -1640,7 +1718,7 @@ try {
       await play(4);
       const wms = await page.evaluate(() => Array.from(__pf.workMs));
       await page.evaluate(() => { __pf.app.profile = false; });
-      const live = await page.evaluate(() => ({ w: __pf.weather.cond && __pf.weather.cond.weather, n: __pf.scene.pCount, s: __pf.app.screen }));
+      const live = await page.evaluate(() => ({ w: __pf.weather.cond && __pf.weather.cond.weather, n: __pf.scene.pCount, s: __pf.app.screen, cage: __pf.match.cage && __pf.scene.cage }));
       const f = stats(fms), wk = stats(wms);
       console.log(`      ${w}: frame avg ${f1(f.avg)} ms p95 ${f1(f.p95)} max ${f1(f.max)} | work avg ${f1(wk.avg)} ms p99 ${f1(wk.p99)} max ${f1(wk.max)}`);
       for (const [i, win] of wins.entries()) {
@@ -1648,7 +1726,8 @@ try {
         for (const [k, v] of win.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
       }
       const rates = wins.map((x) => x.perFrame).sort((x, y) => x - y);
-      check(`no per-frame allocations with ${w} on (optimised steady state, ${live.n} particles)`, rates[0] < 32 && live.w === w && live.n > 0 && live.s === 1,
+      const lookOk = w === 'CAGE' ? live.cage === true && live.w === 'CLEAR' : live.w === w && live.n > 0;
+      check(`no per-frame allocations with ${w} on (optimised steady state, ${w === 'CAGE' ? 'front fence drawn' : live.n + ' particles'})`, rates[0] < 32 && lookOk && live.s === 1,
         `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32`);
       check(`match with ${w} on: 60 fps`, f.avg < 17.2 && f.p95 < 20, `avg ${f1(f.avg)} ms, p95 ${f1(f.p95)} ms, work avg ${f1(wk.avg)} ms, p99 ${f1(wk.p99)} ms`);
     }

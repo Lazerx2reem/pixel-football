@@ -268,5 +268,20 @@
   "hash": "338b92b7",
   "score": "0-23",
   "ticks": 17720
+ },
+ "cage/1p": {
+  "hash": "95a92284",
+  "score": "0-10",
+  "ticks": 13924
+ },
+ "cage/2p": {
+  "hash": "cfa7cc68",
+  "score": "1-3",
+  "ticks": 12220
+ },
+ "cage/coop": {
+  "hash": "32051cf4",
+  "score": "1-27",
+  "ticks": 19036
  }
 }

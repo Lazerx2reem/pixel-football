@@ -91,6 +91,12 @@ export class Input {
     // kept as its raw code for takeCaptured() and goes nowhere else (no down, latch or UI edge).
     this.capture = false;
     this.captured = '';
+    // A screen that must act inside the press itself sets this (EXTRAS -> SAVES: IMPORT opens
+    // the file chooser, which browsers allow only from the user's own event): called in the
+    // keydown of a menu OK key (ENTER, SPACE, J) with no arguments, and by src/touch.js in a
+    // menu tap's touchend with the tap's view x, y. It returns true when it acted: the press
+    // is then handled (no UI edge, no queued tap). null: no such screen.
+    this.onActivate = null;
     // The key table (setBindings): [mode: 1 player, 2 players][player][action][KPA] key indices,
     // -1 none. Built once per change of bindings, read by tick(). kpa: KPA (tests).
     this.bind = new Int16Array(2 * TBL_MODE).fill(-1);
@@ -141,6 +147,7 @@ export class Input {
       if (!e.metaKey && !e.ctrlKey && !e.altKey) e.preventDefault();
       if (e.repeat) return;
       this.down[k] = 1; this.latch[k] = 1;
+      if ((k === K.ENTER || k === K.SPACE || k === K.J) && this.onActivate !== null && this.onActivate()) { this._first(); return; }
       this._uiKey(k);
       this._first();
     });

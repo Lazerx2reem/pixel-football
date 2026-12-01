@@ -156,7 +156,8 @@ Touch is player 1 only: in a 2-player or co-op match, player 2 uses the keyboard
 Kick-off, goals, a short celebration, half-time with a change of ends, full time, result
 screen, rematch. The pitch is boarded like an indoor five-a-side court: the ball bounces
 off the boards and the posts. If it clears them, play restarts with a simple reset: the
-other team gets the ball at the touchline or in the corner, or the keeper restarts.
+other team gets the ball at the touchline or in the corner, or the keeper restarts. In the
+indoor cage (see The cage) nothing goes out: the walls send it back at any height.
 Five difficulty levels on the title screen, saved between visits: ROOKIE, EASY, NORMAL
 (the default), HARD and EXPERT. They are evenly spaced; EXPERT is about as hard as the old
 HARD, and NORMAL sits between the old EASY and NORMAL. Higher levels react and decide
@@ -206,13 +207,29 @@ Friendlies and career matches you play have weather and a time of day:
 | DAY | daylight, floodlights off, stronger mowing stripes |
 
 - **1 PLAYER / 2 PLAYERS**: the match-up screen has WEATHER and TIME rows: `↑` `↓` move
-  between KICK OFF, WEATHER and TIME, `←` `→` change the value. RANDOM (the default) is
+  between KICK OFF, WEATHER, TIME and PITCH, `←` `→` change the value. RANDOM (the default) is
   picked at kick-off. The choice is kept for the session and by the rematch (RANDOM picks
   again). **SETTINGS → WEATHER** sets the weather the match-up screen starts on.
 - **Career**: each match you play has its own weather and time, fixed by the fixture. The
   other fixtures, quick sims and simulated results are always played clear, at night, so the
   career balance does not change.
 - The title screen's attract match is always clear, at night.
+
+## The cage
+
+A friendly can be played indoors. On the match-up screen of **1 PLAYER** and **2 PLAYERS**
+(versus or together) the **PITCH** row picks **GRASS** (the default, the outdoor pitch as
+always) or **CAGE**: an indoor five-a-side cage in a sports hall, with artificial turf, mesh
+fences all round, kickboards and a front fence you watch the match through. The cage is
+always dry and under the hall lights, so WEATHER and TIME show **INDOOR** and are skipped
+while it is picked (picking GRASS brings back what they were). The choice is kept for the
+session and by the rematch. Online, the host picks it like the weather.
+
+In the cage the ball never goes out. It rebounds off the walls at any height, as it does off
+the boards on grass, and a ball over the bar comes back softly off the net above the goal, so
+there are no throw-ins, corners or goal kicks: play just goes on. Goals, players, the AI
+and everything else are the same. Career, the SUMMER CUP, training and the title screen's
+attract match are always on grass.
 
 ## Commentary
 
@@ -282,6 +299,30 @@ The title screen's DIFFICULTY is kept in the same entry.
 
 A damaged records or settings entry loads as the defaults.
 
+## Moving your saves
+
+Everything the game keeps lives in the browser (localStorage), and each address has its own:
+`localhost:8080`, `127.0.0.1:8080` and the GitHub Pages site are three separate stores, and
+clearing a site's data deletes them. **EXTRAS → SAVES** moves them in one file:
+
+- **EXPORT SAVE FILE** downloads `floodlight-fives-save-YYYY-MM-DD.json`: the career (and its
+  unseen match report), the SUMMER CUP under way, the records and achievements, the edited
+  clubs, the settings and the keys. Under the two rows, ON THIS BROWSER lists what is stored
+  now, which is what an export holds. Keep the file as a backup, or carry it to another
+  browser or computer.
+- **IMPORT SAVE FILE** opens the file chooser (`Enter` or a tap; a gamepad's A cannot open
+  one, so the screen asks for `Enter` or a tap). On a computer you can also drop the file on
+  the page while SAVES is open. Every part of the file is checked on its own before anything
+  changes, and a list shows what each one would do: REPLACE, DAMAGED - SKIPPED (that part is
+  broken; what this browser has stays) or NOT IN FILE - KEPT. CANCEL is selected first.
+  **IMPORT AND RESTART** writes the parts that passed and restarts the game with them.
+- A file that is not a save file (another game's, not JSON, over 8 MB, nothing usable in it)
+  is refused with the reason and changes nothing. If the browser refuses to store the import
+  half-way, everything is put back as it was (COULD NOT SAVE (STORAGE BLOCKED)).
+
+The file is plain JSON: `{ "game": "floodlight-fives", "format": 1, "saved": <time>,
+"data": { <storage key>: <the stored text>, ... } }`.
+
 ## Install as an app
 
 The game can be installed and then plays offline, fullscreen and in landscape.
@@ -314,13 +355,13 @@ from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
   Picking the same club twice is allowed: the away side wears its second kit.
 - **Match-up**: both line-ups as they will play, with strength and tactic (and the
   difficulty from the title screen in 1-player and together), and the WEATHER and TIME rows (see Weather
-  and time of day). `Enter` kicks off. On the KICK OFF row `←` opens the squad of your team
-  (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER and TIME rows.
+  and time of day) and the PITCH row (see The cage). `Enter` kicks off. On the KICK OFF row `←` opens the squad of your team
+  (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER, TIME and PITCH rows.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
 **EXTRAS** on the title screen opens TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS,
-SETTINGS and SAVES (see above and below). CHALLENGES and SAVES are greyed out: they come in a
-later update.
+SETTINGS and SAVES (see above and below). CHALLENGES is greyed out: it comes in a later
+update.
 
 **TEAMS** on the title screen opens the same picker; `Enter` on a club opens its squad:
 
@@ -471,7 +512,7 @@ Floodlight Fives server listening on 0.0.0.0:8090
 2. The friend opens the second address on their own device, picks **EXTRAS → ONLINE → JOIN A
    MATCH** and types the code.
 3. The host picks a club, then the friend picks one. Both see the match-up; the host chooses
-   the weather and time of day and kicks off.
+   the weather, the time of day and the pitch (grass or the cage) and kicks off.
 
 - **Playing.** The host's computer runs the match. The friend's screen shows it about a tenth
   of a second behind and sends the friend's keys back, so each of you plays with player 1's
@@ -519,8 +560,8 @@ src/
   main.js        boot, fixed-timestep loop, screens
   gl.js          WebGL2 helpers
   renderer.js    sprite batch, framebuffers, post-process and present shaders
-  procgen.js     all art, drawn in code as palette indices; atlas layout
-  scene.js       camera, draw order, lights
+  procgen.js     all art, drawn in code as palette indices; atlas layout; the cage pitch
+  scene.js       camera, draw order, lights; the cage's front fence
   ui.js          HUD, menus, bitmap text
   input.js       keyboard and gamepad: the key table built from the bindings, key capture for
                  the CONTROLS screen, gamepad rumble
@@ -535,6 +576,7 @@ src/
   settings.js    the settings and their saving
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
+                 (and the cage's: always CLEAR, the INDOOR hall light)
   online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server,
                  snap.js the host's snapshots (the replay frame layout + HUD + events, 30 a
                  second, binary) and the guest's input, ui.js / screens.js the lobby
@@ -558,7 +600,11 @@ src/
     teams.js     the user's edits (names, codes, line-ups, tactics), saving, match setup
     ui.js        team screens' input and navigation
     screens.js   team screens' drawing
-  extras/        EXTRAS: records, achievements, settings and controls screens
+  saves.js       save files (EXTRAS -> SAVES): the registry of stored keys with their decoders,
+                 building a file, checking one key by key, writing with rollback (pure)
+  extras/        EXTRAS: records, achievements, settings, controls and saves screens
+    files.js     the browser side of SAVES: the download, the hidden file chooser, a dropped
+                 file, the restart
     ui.js        input and navigation
     screens.js   drawing
   tournament/    the SUMMER CUP
@@ -582,7 +628,7 @@ tools/
   sim_fingerprint.mjs  bit-exact regression of 1-player, 2-player and demo matches
   difficulty_calibrate.mjs  plays the 5 club-match levels against the old 3 and checks the bands
   pens_calibrate.mjs   shoot-out conversion and save rates against their bands
-  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills
+  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
@@ -598,6 +644,7 @@ tools/
   playtest_extras.mjs  headless browser run: EXTRAS screens, stats page, commentary, records
   playtest_pwa.mjs     manifest, icons, service worker, offline start, precache list
   playtest_controls.mjs the CONTROLS screen and key bindings: rebinding, refusals, swaps, hints, matches, rumble
+  playtest_saves.mjs   save files: the pure module under Node, then export, import, refusals and taps in Chromium
   tournament_test.mjs  SUMMER CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
   playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
@@ -637,7 +684,7 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (49 cases)
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (57 cases)
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
@@ -658,6 +705,7 @@ npm run test:training            # training logic: tutorial steps, drill scoring
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
+npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
 npm run test:ws                  # the online server's WebSocket framing, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
@@ -665,10 +713,10 @@ npm run icons                    # re-render icons/ (only when the art changes)
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/` and `.playtest/controls/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/` and `.playtest/saves/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

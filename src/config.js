@@ -35,7 +35,7 @@ export const FIELD = {
   w: 448, h: 240,
 };
 export const WALL_PAD = 5;        // boards sit this far outside the painted lines
-export const BOARD_H = 9;         // a ball higher than this clears the boards (-> reset)
+export const BOARD_H = 9;         // a ball higher than this clears the boards (-> reset; not in the cage)
 export const GOAL = { half: 30, depth: 14, height: 18, postR: 1.5 };
 export const AREA_R = 46;         // keeper's "D": the only place hands are allowed
 export const CENTRE_R = 30;
@@ -104,6 +104,7 @@ export const BALL = {
   bounce: 0.52,          // vertical restitution
   bounceGrip: 0.82,      // horizontal speed kept on a bounce
   wallRest: 0.62,
+  cageNetRest: 0.3,      // cage (createMatch cage): the net above a goal, softer than the walls
   postRest: 0.6,
   netDamp: 9,
   curve: 0.55,           // lateral accel = spin * curve * speed
@@ -312,6 +313,18 @@ export const LIGHTING = {
 };
 export const TOWERS = [[150, 62], [426, 62]];   // floodlight tower bases (world px)
 export const TOWER_H = 56;
+
+// ---- The indoor cage's look (createMatch cage; procgen.js cagePitch, scene.js _fence) --------
+// World px. The far fence (baked into the cage pitch) runs from its top rail down to the far
+// kickboard; the front fence (drawn over the play, see Scene._fence) stands frontH px tall on the
+// near kickboard. Posts every postStep px, from the left end wall.
+export const CAGE = {
+  fenceTop: 26,          // the far fence's top rail (world y)
+  frontH: 22,            // the front fence's height over the near kickboard
+  postStep: 48,          // fence posts' spacing (both fences)
+  meshAlpha: 0.45,       // the front fence's dark mesh over the play: subtle
+  railAlpha: 0.7,        // its top rail and posts
+};
 
 // ---- Kits (palette indices) -------------------------------------------------
 export const TEAM_INFO = [
