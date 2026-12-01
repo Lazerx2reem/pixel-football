@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-5 are DONE and verified (3-5 not play-tested yet). PHASE 6 IS IN PROGRESS** (the user's picks, 4 Dec; see "Phase 6" below). It is built as a chain, each step verified before the next; it stops only to confirm the GitHub push and at the end for a play-test.
 
 - **Git:** everything through Phase 5 is committed and pushed (`main` = `origin/main` at bb424f3; the user committed it). From Phase 6 on: a local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 57 cases; sw.js VERSION v18 on main (v14 is live on Pages); 21 achievements; 22 test suites (table below).
+- **Current numbers:** fingerprint 57 cases; sw.js VERSION v19 on main (v14 is live on Pages); 21 achievements; 23 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ### Phase 1 and the first play-test fixes
@@ -90,6 +90,8 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - CONTROLS screen: rebind P1 + P2 keys (`floodlight-fives.keys.v1`); every on-screen key hint follows the bindings.
    - **DONE and verified (4 Dec).** Commit 1683bee. test:extras 104, test:controls (8159) 32. Decisions in the spec.
 1b. **Easier default keys** (added 4 Dec, testers found the keys hard on the hand). The user decided: ENTER shoots for P1 in 1-player play (not in 2-player modes, where Enter is among P2's keys); SHIFT sprints for P1 (left Shift always, right Shift too in 1-player); J and K keep working; no other helpers (no sprint toggle, easy shooting or auto sprint). Command was rejected because Cmd+W closes the tab. Spec docs/specs/phase6-1b-easier-keys.md.
+   - **DONE and verified.** src/keys.js gives each action up to 4 live keys (the 1-player-only extras: Enter / numpad Enter shoot, right Shift sprints); a press that opens or closes a panel (half time, the result, a replay, pause) is ignored for 0.4 s (`OK_GUARD`, `takeOk`/`dropOk`); `__pf.drive(n, ms)` runs frames with made-up times for the tests. test:controls 46. Merged in 5cfa795, sw v19.
+   - The controls allocation check failed at about 1000 B/frame: the test set `m.__tag` on the live match (see the working rule on sim objects). Fixed in the test (3d83f45); no game change.
 2. Save export/import as a downloaded/uploaded .json file (EXTRAS → SAVES). Every key is checked by its own decoder; a bad file changes nothing.
    - **DONE and verified (4 Dec).** src/saves.js (pure) + src/extras/files.js; `input.onActivate` opens the file chooser inside the key/tap event (iOS needs that); drag-and-drop too. test:saves (8161) 47. Merged in 02ab625, sw v18.
 3. Career balance: simulate whole seasons with and without Phase 4's injuries/bans. If career got harder:
@@ -114,6 +116,7 @@ The user asked "what new things can we add/improve?" and picked these from a men
 7. Music and celebrations:
    - procedural chiptune, title + menus only (MUSIC volume);
    - goal celebrations from existing frames (opt-in `celebrate`).
+   - **7a music: DONE and verified.** src/music.js (two original tracker scores rendered by direct synthesis, 3 ms a frame) + `sfx.setMusic(track)` in src/audio.js. Title piece on the title, menu piece on every menu, silence in matches and drills. test:music (8165) 37. Merged in 53db5c0, sw v19. Decisions in docs/specs/phase6-7a-music.md. 7b celebrations is still to do (engine lane).
 8. Challenge mode:
    - about 12 scenarios with 1-3 stars, plus a daily challenge seeded by the date;
    - opt-in `start` (score / half / time);
@@ -136,8 +139,7 @@ The user asked "what new things can we add/improve?" and picked these from a men
 **Stopped 4 Dec by the weekly usage limit (resets 6 Dec, 3am New York time).** The lane agents' work is saved, uncommitted, in their worktrees:
 - 5 fouls (`.worktrees/engine`): engine half done (no Decisions yet); resume that agent.
 - 8 challenges (`.worktrees/ui`): started (src/challenge/, `start` in match.js); resume that agent.
-- 7a music (`.worktrees/career`): code and Node checks done (two 38 s pieces, G major / E minor); the browser half of test:music needs a pass.
-- 1b keys: finished; verified and merged by me after the stop.
+- 7a music and 1b keys: finished, verified and merged by me after the stop (sw v19).
 
 How the lanes work:
 - The worktrees sit in `.worktrees/`, listed in `.git/info/exclude`; their `node_modules` is a symlink to the main one.
@@ -163,11 +165,12 @@ How the lanes work:
   - Write a detailed spec for a phase, then build it, using an agent if large; **agents run on Opus only, never Sonnet**.
   - Verify the agent's work yourself: run the suites and look at screenshots.
 - **The engine must give identical results unless a feature is switched on.** Every engine change is opt-in: a new createMatch option, a new input-slot field, or a per-match multiplier that is exactly 1 by default.
-  - `node tools/sim_fingerprint.mjs` currently has **54 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op). All must stay identical.
+  - `node tools/sim_fingerprint.mjs` currently has **57 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage). All must stay identical.
   - Add new cases only after confirming the existing ones are unchanged, then `--write`.
   - `node tools/sim_matches.mjs` output must equal `tools/sim_reference.txt`, except the us/tick line.
   - The career calibration (`npm run calibrate`) and `calibrate:difficulty` must keep passing.
 - **No allocation per frame in match paths.** Prebuild strings and objects at kick-off. The allocation check in `npm test` measures this.
+- **Never add a property to a sim object after it is built** (the match, its teams, players, the ball), tests included. One extra property changes the object's hidden class, and V8 then deoptimizes the sim: every later match in that page allocates (a test's `m.__tag` cost about 1000 B/frame). To find the same match again, keep a reference on `window` and compare by identity.
 - **Screens:**
   - Palette-exact: 32 colours.
   - Menus are 400×225; title and matches are 320×180.
@@ -204,13 +207,14 @@ How the lanes work:
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 37 |
 | `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only | 42 |
-| `npm run test:controls` (8159) | key rebinding, hints, rumble | 32 |
+| `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards | 46 |
 | `npm run test:saves` (8161) | save export / import | 47 |
+| `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |
 
-- **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159 and 8161. Reserved for Phase 6: 8163 test:challenge-ui, 8165 test:music.
+- **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161 and 8165. Reserved for Phase 6: 8163 test:challenge-ui.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).
 - **Full verification:** run every suite one at a time, plus `node tools/sim_fingerprint.mjs` and the `sim_matches` diff. A script for this lives in the session scratchpad (`verify.sh`); the scratchpad may be cleared.
 
