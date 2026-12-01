@@ -36,6 +36,7 @@ const FILES = [
   'src/input.js',
   'src/keys.js',
   'src/main.js',
+  'src/music.js',
   'src/online/net.js',
   'src/online/screens.js',
   'src/online/snap.js',
