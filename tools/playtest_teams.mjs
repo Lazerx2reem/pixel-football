@@ -78,17 +78,29 @@ function makeRun(page, tag) {
     };
   });
   R.edits = () => page.evaluate(() => JSON.parse(JSON.stringify(__pf.teams.edits)));
-  // The match-up rows (phase 2.4): screen, row, weather and time names.
+  // The match-up rows (phase 2.4, PITCH 6.4): screen, row, weather, time and pitch names.
   R.vs = () => page.evaluate(async () => {
-    const { WX_CHOICES, TIME_CHOICES } = await import('./src/teams/screens.js');
+    const { WX_CHOICES, TIME_CHOICES, PITCH_CHOICES } = await import('./src/teams/screens.js');
     const u = __pf.teams.ui;
-    return { screen: u.screen, row: u.vsRow, weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time] };
+    return { screen: u.screen, row: u.vsRow, weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time], pitch: PITCH_CHOICES[u.pitch] };
   });
-  // This match's weather: conditions, engine multipliers, scene look, pitch texture.
+  // The cursor rows the frame drawn now registered for taps (src/ui.js HIT; touch.js reads them),
+  // as their y, and the texts drawn.
+  R.hitRows = () => page.evaluate(async () => {
+    const { HIT, HIT_ROW } = await import('./src/ui.js');
+    __pf.render();
+    const ys = [];
+    for (let i = 0; i < HIT.n; i++) if (HIT.kind[i] === HIT_ROW) ys.push(HIT.y[i]);
+    return ys;
+  });
+  R.texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+  // This match's weather: conditions, engine multipliers, scene look, pitch texture (and the cage:
+  // the engine option, the scene's look).
   R.wx = () => page.evaluate(() => {
     const c = __pf.weather.cond, m = __pf.match, S = __pf.scene;
     return { w: c ? c.weather : 'none', t: c ? c.time : 'none', grip: m.grip, speed: m.speed, wind: Math.hypot(m.windX, m.windY),
-      pKind: S.pKind, pCount: S.pCount, amb: Array.from(S.amb).map((v) => +v.toFixed(3)), pitch: __pf.weather.pitch, seed: __pf.app.teamSpec ? __pf.app.teamSpec.seed : -1 };
+      pKind: S.pKind, pCount: S.pCount, amb: Array.from(S.amb).map((v) => +v.toFixed(3)), pitch: __pf.weather.pitch, seed: __pf.app.teamSpec ? __pf.app.teamSpec.seed : -1,
+      cage: m.cage, sceneCage: S.cage, teamsCage: __pf.app.teams ? __pf.app.teams.cage : null };
   });
   R.saved = () => page.evaluate((k) => { const s = localStorage.getItem(k); return s === null ? null : JSON.parse(s); }, KEY);
   // Palette-exact check of what is on screen now (+ screenshot).
@@ -419,8 +431,9 @@ async function runSuite(browser, run) {
     const v3 = await R.ui();
     R.check('1P: LEFT opens your squad, ESC returns to the match-up rebuilt; RIGHT does nothing',
       sq.screen === 'squad' && sq.club === 0 && v2.screen === 'vs' && vt[0] === (edited.clubs[0].tactic + 1) % 3 && v3.screen === 'vs');
-    // Weather and time rows (phase 2.4): UP/DOWN move between KICK OFF, WEATHER and TIME; on
-    // WEATHER / TIME, LEFT/RIGHT change the value (no squad); on KICK OFF the squad shortcut works.
+    // Weather, time and pitch rows (phase 2.4, 6.4): UP/DOWN move between KICK OFF, WEATHER, TIME
+    // and PITCH; on WEATHER / TIME / PITCH, LEFT/RIGHT change the value (no squad); on KICK OFF the
+    // squad shortcut works.
     const w0 = await R.vs();
     await R.press('ArrowDown');
     const w1 = await R.vs();
@@ -428,26 +441,60 @@ async function runSuite(browser, run) {
     const w2 = await R.vs();
     await R.press('ArrowRight', 3);                            // -> RANDOM -> CLEAR -> RAIN
     const w3 = await R.vs();
-    const wText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    const wText = await R.texts();
     await R.pal('1p-vs-weather');
     await R.press('ArrowDown');
     await R.press('ArrowRight', 2);                            // TIME: RANDOM -> NIGHT -> DUSK
     const w4 = await R.vs();
     await R.pal('1p-vs-time');
+    await R.press('ArrowDown');                                // PITCH (GRASS)
+    const w5p = await R.vs();
+    const gText = await R.texts();
     await R.press('ArrowDown');                                // wraps to KICK OFF
     const w5 = await R.vs();
-    await R.press('ArrowUp');                                  // wraps to TIME
+    await R.press('ArrowUp');                                  // wraps to PITCH
     const w6 = await R.vs();
     await R.press('ArrowDown');
     await R.press('ArrowLeft');                                // KICK OFF row: LEFT opens the squad
     const sq2 = await R.ui();
     await R.press('Escape');
     const w7 = await R.vs();
-    R.check('1P match-up rows: UP/DOWN KICK OFF / WEATHER / TIME (wrapping); LEFT/RIGHT change WEATHER (RANDOM CLEAR RAIN SNOW WINDY) and TIME (RANDOM NIGHT DUSK DAY) there; the squad shortcut still works on KICK OFF; the choice is kept',
-      w0.row === 0 && w0.weather === 'RANDOM' && w0.time === 'RANDOM' && w1.row === 1 && w2.screen === 'vs' && w2.weather === 'WINDY' && w3.weather === 'RAIN' &&
-      w4.row === 2 && w4.time === 'DUSK' && w5.row === 0 && w6.row === 2 && sq2.screen === 'squad' && sq2.club === 0 && w7.screen === 'vs' && w7.row === 0 &&
-      w7.weather === 'RAIN' && w7.time === 'DUSK' && /WEATHER/.test(wText) && /RAIN/.test(wText) && /THE BALL SKIDS ON/.test(wText) && /KICK OFF/.test(wText),
-      JSON.stringify([w0, w2, w3, w4, w7]));
+    R.check('1P match-up rows: UP/DOWN KICK OFF / WEATHER / TIME / PITCH (wrapping); LEFT/RIGHT change WEATHER (RANDOM CLEAR RAIN SNOW WINDY) and TIME (RANDOM NIGHT DUSK DAY) there; PITCH starts on GRASS; the squad shortcut still works on KICK OFF; the choice is kept',
+      w0.row === 0 && w0.weather === 'RANDOM' && w0.time === 'RANDOM' && w0.pitch === 'GRASS' && w1.row === 1 && w2.screen === 'vs' && w2.weather === 'WINDY' && w3.weather === 'RAIN' &&
+      w4.row === 2 && w4.time === 'DUSK' && w5p.row === 3 && w5p.pitch === 'GRASS' && w5.row === 0 && w6.row === 3 && sq2.screen === 'squad' && sq2.club === 0 && w7.screen === 'vs' && w7.row === 0 &&
+      w7.weather === 'RAIN' && w7.time === 'DUSK' && /WEATHER/.test(wText) && /RAIN/.test(wText) && /THE BALL SKIDS ON/.test(wText) && /KICK OFF/.test(wText) &&
+      /PITCH/.test(gText) && /GRASS/.test(gText) && /OUTDOORS - THROW-INS, CORNERS/.test(gText),
+      JSON.stringify([w0, w2, w3, w4, w5p, w7]));
+    // PITCH CAGE (phase 6.4): WEATHER and TIME show INDOOR and are locked (UP/DOWN skip them, no
+    // tap rows); the squad shortcut still works; GRASS again brings the weather / time back.
+    const hr0 = await R.hitRows();
+    await R.press('ArrowUp');                                  // KICK OFF wraps to PITCH
+    await R.press('ArrowRight');                               // GRASS -> CAGE
+    const c1 = await R.vs();
+    const cText = await R.texts();
+    const hr1 = await R.hitRows();
+    await R.pal('1p-vs-cage');
+    await R.press('ArrowUp');                                  // PITCH -> KICK OFF (TIME, WEATHER skipped)
+    const c2 = await R.vs();
+    await R.press('ArrowDown');                                // KICK OFF -> PITCH (WEATHER, TIME skipped)
+    const c3 = await R.vs();
+    await R.press('ArrowDown');                                // wraps to KICK OFF
+    await R.press('ArrowLeft');                                // the squad shortcut
+    const sq3 = await R.ui();
+    await R.press('Escape');
+    const c4 = await R.vs();
+    await R.pal('1p-vs-cage-kickoff');
+    await R.press('ArrowUp'); await R.press('ArrowLeft');      // PITCH: CAGE -> GRASS
+    const c5 = await R.vs();
+    const c5Text = await R.texts();
+    await R.press('ArrowDown');                                // back to KICK OFF
+    const c6 = await R.vs();
+    R.check('1P match-up PITCH CAGE: WEATHER and TIME show INDOOR (hints), locked: UP/DOWN skip them and they take no taps; the squad shortcut still works; GRASS brings back RAIN / DUSK',
+      c1.row === 3 && c1.pitch === 'CAGE' && /INDOOR/.test(cText) && /NO RAIN, SNOW OR WIND INSIDE/.test(cText) && /UNDER THE HALL LIGHTS/.test(cText) &&
+      /INDOORS - THE WALLS KEEP IT IN/.test(cText) && !/THE BALL SKIDS ON/.test(cText) && hr0.length === 4 && hr1.length === 2 &&
+      c2.row === 0 && c3.row === 3 && sq3.screen === 'squad' && sq3.club === 0 && c4.screen === 'vs' && c4.row === 0 && c4.pitch === 'CAGE' &&
+      c5.pitch === 'GRASS' && c5.weather === 'RAIN' && c5.time === 'DUSK' && /THE BALL SKIDS ON/.test(c5Text) && c6.row === 0,
+      JSON.stringify({ c1, hr0, hr1, c2: c2.row, c3: c3.row, sq3: sq3.screen, c4, c5 }));
     await R.press('Enter');
     await R.frames(10);
     const mwx = await R.wx();
@@ -485,6 +532,61 @@ async function runSuite(browser, run) {
     await R.frames(4);
     const back2 = await page.evaluate(() => ({ s: __pf.app.screen, mode: __pf.match.mode, info: __pf.match.info.map((x) => x.name).join() }));
     R.check('result ESC -> title with the default kits back', back2.s === 0 && back2.mode === 'demo' && back2.info === 'BLUES,REDS' && (await R.kitHash()) === bootKits);
+  }
+
+  // ---- 1 PLAYER in the cage (phase 6.4): PITCH CAGE kicks off an indoor match (CLEAR under the
+  //      hall's lights, whatever the weather / time rows hold); the rematch keeps it; the session
+  //      remembers it; co-op and 2P friendlies take it too ------------------------------------
+  {
+    await R.title(0);
+    await R.press('Enter');                                    // your club (0), then the opponent (10)
+    await R.press('Enter');
+    const v0 = await R.vs();
+    await R.press('ArrowUp');                                  // KICK OFF wraps to PITCH
+    await R.press('ArrowRight');                               // CAGE
+    const v1 = await R.vs();
+    await R.press('Enter');                                    // kick off from the PITCH row
+    await R.frames(10);
+    const cw = await R.wx();
+    const ci = await R.matchInfo();
+    const st = await page.evaluate(() => { __pf.step(240); return { s: __pf.match.state, cage: __pf.match.cage }; });
+    await R.pal('1p-cage-match');
+    R.check('1P PITCH CAGE kicks off the indoor cage: createMatch cage on, CLEAR / INDOOR (no rain, wind or particles, neutral grip and speed) though the rows hold RAIN / DUSK, the cage pitch and look',
+      v0.screen === 'vs' && v0.pitch === 'GRASS' && v1.row === 3 && v1.pitch === 'CAGE' && v1.weather === 'RAIN' && ci.ok && ci.home === 0 && ci.away === 10 && ci.mode === '1p' &&
+      cw.cage === true && cw.sceneCage === true && cw.teamsCage === true && cw.w === 'CLEAR' && cw.t === 'INDOOR' && cw.grip === 1 && cw.speed === 1 && cw.wind === 0 &&
+      cw.pKind === 0 && cw.pCount === 0 && cw.pitch === 'C' && st.cage === true, JSON.stringify({ v1, cw }));
+    await R.toResult();
+    await R.press('Enter');                                    // rematch
+    await R.frames(4);
+    const rw = await R.wx();
+    const ri = await R.matchInfo();
+    R.check('cage rematch: the same clubs, in the cage again (CLEAR / INDOOR, cage pitch)',
+      ri.ok && ri.home === 0 && ri.away === 10 && ri.seed !== ci.seed && rw.cage === true && rw.sceneCage === true && rw.t === 'INDOOR' && rw.pitch === 'C', JSON.stringify(rw));
+    await R.toResult();
+    await R.press('Escape');
+    await R.frames(4);
+    const tw = await R.wx();
+    await R.title(0);
+    await R.press('Enter'); await R.press('Enter');
+    const v2 = await R.vs();
+    await R.press('ArrowUp'); await R.press('ArrowLeft');      // back to GRASS for the rest of the suite
+    const v3 = await R.vs();
+    await R.press('Escape'); await R.press('Escape'); await R.press('Escape');
+    const back = await page.evaluate(() => __pf.app.screen);
+    // co-op and 2P friendlies (the same kick-off path, startTeams)
+    const two = await page.evaluate(() => {
+      const out = [];
+      for (const humans of [[2, 0], [true, true]]) {
+        __pf.startTeams({ home: 5, away: 12, humans, cage: true });
+        out.push({ mode: __pf.app.mode, cage: __pf.match.cage, scene: __pf.scene.cage, t: __pf.weather.cond.time, pitch: __pf.weather.pitch });
+      }
+      __pf.title();
+      return out;
+    });
+    R.check('the title is grass again (the attract match: no cage); the session remembers CAGE on the match-up; co-op and 2P friendlies play in the cage too',
+      tw.cage === false && tw.sceneCage === false && tw.pitch === '' && v2.pitch === 'CAGE' && v3.pitch === 'GRASS' && back === 0 &&
+      two[0].mode === 'coop' && two[1].mode === '2p' && two.every((x) => x.cage && x.scene && x.t === 'INDOOR' && x.pitch === 'C'),
+      JSON.stringify({ tw: [tw.cage, tw.sceneCage, tw.pitch], v2: v2.pitch, two }));
   }
 
   // ---- 2 PLAYERS: P1 pick, P2 pick (mirror), squads from vs, kick-off, pause, quit -----------

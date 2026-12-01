@@ -14,11 +14,17 @@
 //       ballTint           palette index the ball sprite is tinted with, or -1
 //       ambient [r, g, b]  the lighting pass's ambient light
 //       pool, lamp         floodlight pool / tower lamp intensity factors
+//       cage               0, or 1 for the indoor cage (cageConditions): the cage pitch, its
+//                          front fence, no stands or floodlight towers (scene.js)
 //     CLEAR + NIGHT is exactly the neutral set: grip 1, speed 1, wind 0, no mud, snow,
 //     stripes or particles, LIGHTING.ambient and factors 1 (today's look and feel).
+//   cageConditions(seed) -> the indoor cage's conditions (docs/specs/phase6-4-cage.md): CLEAR
+//     (no rain, snow or wind indoors) under the hall's lights (time INDOOR, which is not one
+//     of the TIMES choices), cage 1. Its engine values are the neutral CLEAR ones.
 //   pickWeather(seed) -> { weather, time }: seeded random conditions (career / tournament
 //     matches the user plays, and RANDOM on the match-up screen).
-//   pitchKey(c) -> string naming the pitch texture c needs ('' for the plain pitch).
+//   pitchKey(c) -> string naming the pitch texture c needs ('' for the plain pitch; 'C' for
+//     the cage's).
 //
 // The engine takes the conditions object as createMatch's `weather` option; CPU-vs-CPU
 // simulations, calibrations and the attract match never pass one (CLEAR NIGHT).
@@ -29,6 +35,7 @@ import { Rng } from './sim/rng.js';
 
 export const WEATHER = ['CLEAR', 'RAIN', 'SNOW', 'WINDY'];
 export const TIMES = ['NIGHT', 'DUSK', 'DAY'];
+export const INDOOR = 'INDOOR';      // the cage's light (cageConditions); not a TIMES choice
 export const P_NONE = 0, P_RAIN = 1, P_SNOW = 2, P_LEAF = 3;
 export const MAX_PARTICLES = 160;
 
@@ -46,6 +53,8 @@ const LIGHT = {
   NIGHT: { ambient: LIGHTING.ambient, pool: 1, lamp: 1 },
   DUSK: { ambient: [0.66, 0.5, 0.5], pool: 0.75, lamp: 1 },
   DAY: { ambient: [1.0, 1.0, 0.96], pool: 0.12, lamp: 0.2 },
+  // the cage: an even, cool hall light from the roof (no towers: lamp 0) and softer pools
+  INDOOR: { ambient: [0.7, 0.74, 0.84], pool: 0.42, lamp: 0 },
 };
 const RAIN_DARK = 0.84;     // RAIN: overcast, the ambient light x this
 
@@ -73,6 +82,7 @@ export function conditions(weather, time, seed) {
     mud: w === 'RAIN' ? 1 : 0, snow: w === 'SNOW' ? 1 : 0, stripes: t === 'DAY' ? 1 : 0,
     particles: P_NONE, count: 0, driftX: 0, fallY: 0, ballTint: -1,
     ambient: [L.ambient[0], L.ambient[1], L.ambient[2]], pool: L.pool, lamp: L.lamp,
+    cage: 0,
   };
   if (f.wind > 0) {
     // A seeded direction, mostly along the pitch (it matters most for shots and long balls).
@@ -93,7 +103,13 @@ export function conditions(weather, time, seed) {
   return c;
 }
 
+export function cageConditions(seed) {
+  const c = conditions('CLEAR', INDOOR, seed);
+  c.cage = 1;
+  return c;
+}
+
 export function pitchKey(c) {
-  if (!c || (!c.mud && !c.snow && !c.stripes)) return '';
-  return (c.mud ? 'M' : '') + (c.snow ? 'S' : '') + (c.stripes ? 'D' : '');
+  if (!c || (!c.mud && !c.snow && !c.stripes && !c.cage)) return '';
+  return (c.mud ? 'M' : '') + (c.snow ? 'S' : '') + (c.stripes ? 'D' : '') + (c.cage ? 'C' : '');
 }

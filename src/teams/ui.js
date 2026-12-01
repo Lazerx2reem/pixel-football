@@ -10,11 +10,12 @@
 //                       setting (a WX_CHOICES name, default RANDOM) the match-up starts on.
 //                       Loads the edits (defaults when missing or corrupt).
 //     update()          once per frame on SCREEN.TEAMS -> null | 'title' |
-//                       { match: { home, away, humans, weather, time } } (humans [bool, bool];
+//                       { match: { home, away, humans, weather, time, cage } } (humans [bool, bool];
 //                       co-op [2, 0]: both humans on the home club, the CPU away)
 //                       (kick-off; weather / time are WX_CHOICES / TIME_CHOICES names, RANDOM
 //                       included; main.js builds the matchSpec with its own seed and resolves
-//                       RANDOM from it)
+//                       RANDOM from it; cage: PITCH CAGE, the indoor cage - main.js then plays it
+//                       CLEAR under the hall's lights, whatever weather / time hold)
 //     draw(r, clock)    once per frame on SCREEN.TEAMS, after scene.draw(match, 1)
 //     screen            'mode' | 'pick' | 'vs' | 'squad' | 'name'
 //     ui                the UI context (cursors, messages, confirm) for drawing and tests
@@ -29,10 +30,12 @@
 // NO selected (BACK = NO). The cursor on each pick starts on the club last picked for that
 // role in this session. Drawing is in screens.js.
 //
-// Match-up rows (VS_ROWS): UP/DOWN move between KICK OFF, WEATHER and TIME. On KICK OFF,
-// LEFT / RIGHT open the squads (as before); on WEATHER / TIME they change the value. ENTER
-// kicks off from any row. The weather and time chosen are kept for the session (and by the
-// rematch); the weather starts on the WEATHER setting, and a change of that setting resets it.
+// Match-up rows (VS_ROWS): UP/DOWN move between KICK OFF, WEATHER, TIME and PITCH. On KICK OFF,
+// LEFT / RIGHT open the squads (as before); on WEATHER / TIME / PITCH they change the value.
+// ENTER kicks off from any row. PITCH CAGE (the indoor cage) locks WEATHER and TIME (INDOOR;
+// UP/DOWN skip them: screens.js vsStep). The weather, time and pitch chosen are kept for the
+// session (and by the rematch); the weather starts on the WEATHER setting, and a change of that
+// setting resets it; the pitch starts on GRASS.
 //
 // Text entry: main.js keeps input.textMode on exactly while screen === 'name'. input.js
 // types letters, space, ' and - only; `target` (window) is used for one extra keydown
@@ -44,7 +47,7 @@ import { C } from '../palette.js';
 import { overall, slotOverall, SLOT_POS } from '../career/model.js';
 import { dispName } from '../career/flow.js';
 import * as T from './teams.js';
-import { drawTeams, VS_ROWS, WX_CHOICES, TIME_CHOICES, MODE_ROWS } from './screens.js';
+import { drawTeams, VS_ROWS, WX_CHOICES, TIME_CHOICES, PITCH_CHOICES, MODE_ROWS, vsStep } from './screens.js';
 
 const MSG_TIME = 2.5;
 const NAME_MAX = { club: 16, code: 3, player: 9 };
@@ -52,8 +55,8 @@ const NAME_CHARS = { club: /^[A-Z0-9 &.-]$/, code: /^[A-Z]$/, player: /^[A-Z '-]
 const EXTRA_CHARS = /^[0-9&.]$/;
 // Rows under the squad list, in order.
 export const SQUAD_OPTS = ['tactic', 'auto', 'rename', 'code', 'player', 'reset'];
-// The match-up screen's rows and the weather / time of day choices (defined in screens.js).
-export { VS_ROWS, WX_CHOICES, TIME_CHOICES, MODE_ROWS };
+// The match-up screen's rows and the weather / time of day / pitch choices (defined in screens.js).
+export { VS_ROWS, WX_CHOICES, TIME_CHOICES, PITCH_CHOICES, MODE_ROWS };
 
 function now() { return typeof performance !== 'undefined' ? performance.now() / 1000 : 0; }
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
@@ -71,6 +74,7 @@ export function createTeamsUi(opts) {
     vsRow: 0,                                    // match-up row (VS_ROWS)
     weather: 0, time: 0, wxDef: -1,              // WX_CHOICES / TIME_CHOICES index; wxDef = the
                                                  // WEATHER setting the weather was last reset to
+    pitch: 0,                                    // PITCH_CHOICES index (0 GRASS, 1 CAGE), this session
     club: -1, squadBack: 'pick', squadRows: [], sel: 0, mark: -1, renaming: false,
     name: null,                                  // { kind, id, idx, text, why } on 'name'
     confirm: null,
@@ -174,7 +178,7 @@ export function createTeamsUi(opts) {
   }
   function updVs(k) {
     if (k.back) { blip(false); toPick(1); return null; }
-    u.vsRow = step(u.vsRow, VS_ROWS.length, k);
+    if (k.up || k.down) { u.vsRow = vsStep(u, k); blip(false); }
     const row = VS_ROWS[u.vsRow];
     if (row === 'kickoff') {
       if (k.left) { blip(true); toSquad(u.picks[0], 'vs'); return null; }
@@ -182,12 +186,13 @@ export function createTeamsUi(opts) {
     } else if (k.left || k.right) {
       const d = k.left ? -1 : 1;
       if (row === 'weather') u.weather = (u.weather + d + WX_CHOICES.length) % WX_CHOICES.length;
-      else u.time = (u.time + d + TIME_CHOICES.length) % TIME_CHOICES.length;
+      else if (row === 'time') u.time = (u.time + d + TIME_CHOICES.length) % TIME_CHOICES.length;
+      else u.pitch = (u.pitch + d + PITCH_CHOICES.length) % PITCH_CHOICES.length;
       blip(false);
     }
     if (!k.ok) return null;
     blip(true);
-    return { match: { home: u.picks[0], away: u.picks[1], humans: humans(), weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time] } };
+    return { match: { home: u.picks[0], away: u.picks[1], humans: humans(), weather: WX_CHOICES[u.weather], time: TIME_CHOICES[u.time], cage: u.pitch === 1 } };
   }
 
   // ---- squad --------------------------------------------------------------------------------

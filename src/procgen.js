@@ -6,7 +6,7 @@
 // those regions are painted over the procedural ones by name - the layout below
 // is the contract between the two.
 
-import { WORLD_W, WORLD_H, FIELD, WALL_PAD, GOAL, AREA_R, CENTRE_R } from './config.js';
+import { WORLD_W, WORLD_H, FIELD, WALL_PAD, GOAL, AREA_R, CENTRE_R, CAGE } from './config.js';
 import { C, PAL_U8 } from './palette.js';
 import { Rng } from './sim/rng.js';
 
@@ -57,6 +57,9 @@ export const SPR = {
   TOUCH_RIM: [444, 0, 41, 41],
   TOUCH_KNOB: [488, 0, 17, 17],
   TOUCH_KNOB_RIM: [488, 20, 17, 17],
+  // The cage's front fence (scene.js _fence): a 16 px wide tile of diamond mesh, a white mask
+  // (tinted at draw time), tiling across and down every 4 px.
+  FENCE: [520, 0, 16, 32],
 };
 
 // Regions that external art may override, by name.
@@ -118,6 +121,15 @@ class Pix {
       y++;
       if (err < 0) err += 2 * y + 1; else { x--; err += 2 * (y - x) + 1; }
     }
+  }
+  // RGBA bytes (w x h x 4) into dst; C.NONE pixels transparent black.
+  rgba(dst) {
+    for (let i = 0; i < this.d.length; i++) {
+      const c = this.d[i], o = i * 4;
+      if (c === C.NONE) { dst[o] = dst[o + 1] = dst[o + 2] = dst[o + 3] = 0; continue; }
+      dst[o] = PAL_U8[c * 3]; dst[o + 1] = PAL_U8[c * 3 + 1]; dst[o + 2] = PAL_U8[c * 3 + 2]; dst[o + 3] = 255;
+    }
+    return dst;
   }
   toCanvas() {
     const cv = makeCanvas(this.w, this.h);
@@ -597,7 +609,16 @@ export function buildAtlas() {
   drawTower(A);
   drawEmblem(A);
   drawTouchBits(A);
+  drawFence(A);
   return A.toCanvas();
+}
+
+// The cage's front fence mesh: two families of diagonals 4 px apart (chain-link diamonds).
+function drawFence(A) {
+  const [fx, fy, fw, fh] = SPR.FENCE;
+  for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) {
+    if (((x + y) & 3) === 0 || ((x - y) & 3) === 0) A.set(fx + x, fy + y, C.WHITE);
+  }
 }
 
 // ---- pitch layer ------------------------------------------------------------
@@ -810,6 +831,119 @@ export function weatherPitch(src, dst, look) {
     dst[o] = PAL_U8[c * 3]; dst[o + 1] = PAL_U8[c * 3 + 1]; dst[o + 2] = PAL_U8[c * 3 + 2]; dst[o + 3] = 255;
   }
   return dst;
+}
+
+// ---- cage pitch (phase 6.4, docs/specs/phase6-4-cage.md) --------------------------------------
+// cagePitch(dst): the indoor cage's pitch layer (WORLD_W x WORLD_H RGBA bytes into dst), drawn
+// from code like buildPitch and on the same geometry (FIELD, WALL_PAD: the engine's walls).
+//   - artificial turf: bright, even green with a fine grain and the faint seams of its rolls,
+//     crisp WHITE lines; the ground under the nets darker
+//   - kickboards instead of advertising boards, and the far fence above them: diamond mesh over
+//     the hall's back wall, posts every CAGE.postStep px, a top rail at CAGE.fenceTop; the end
+//     walls (seen edge-on) run up to it as posts
+//   - the hall around the cage: a tiled floor beyond the end walls and the near kickboard, a
+//     back wall with steel columns, a roof girder, two hanging banners and exit signs
+// External art never replaces it (the cage is its own venue, drawn to the engine's walls);
+// a weather look is never applied to it (indoors is always CLEAR). Pure (no DOM); deterministic.
+export function cagePitch(dst) {
+  const P = new Pix(WORLD_W, WORLD_H);
+  const rnd = new Rng(2468);
+  const { x0, y0, x1, y1, cx, cy } = FIELD;
+  const gx0 = x0 - WALL_PAD, gx1 = x1 + WALL_PAD, gy0 = y0 - WALL_PAD, gy1 = y1 + WALL_PAD;
+  const top = gy0 - 10, ft = CAGE.fenceTop, step = CAGE.postStep;
+  const post = (x) => (x - (gx0 - 3)) % step === 0;
+
+  // The hall floor: dark tiles, 16 px, everywhere the cage and the back wall do not cover.
+  for (let y = 0; y < WORLD_H; y++) for (let x = 0; x < WORLD_W; x++) {
+    let c = C.NIGHT;
+    if (x % 16 === 0 || y % 16 === 0) c = C.NAVY;
+    else if (rnd.next() < 0.03) c = C.INK;
+    P.set(x, y, c);
+  }
+  // The back wall (from the roof down to the far kickboard, between the end walls' outer
+  // edges): cladding panels, steel columns, a roof girder.
+  const bx0 = gx0 - 3, bx1 = gx1 + 3;
+  for (let y = 0; y < top; y++) for (let x = bx0; x < bx1; x++) {
+    let c = (x - bx0) % 24 === 0 ? C.INK : C.NIGHT;
+    if (y < 5) c = y === 4 ? C.INK : (x + y) % 6 === 0 ? C.STEEL : C.SLATE;     // the girder (a truss)
+    else if (y === 5) c = C.INK;
+    P.set(x, y, c);
+  }
+  for (let k = 0; k < 6; k++) {                     // columns, between the fence posts
+    const x = bx0 + 24 + k * 96;
+    if (x + 3 > bx1) break;
+    for (let y = 5; y < top; y++) { P.set(x, y, C.STEEL); P.set(x + 1, y, C.SLATE); P.set(x + 2, y, C.NAVY); }
+  }
+  // Two banners hung on the wall above the fence, lettered in the game's own 5x7 glyphs.
+  const banner = (x, text, bg, fg) => {
+    const w = text.length * 6 + 7;
+    P.rect(x, 8, w, 13, bg);
+    P.rect(x, 8, w, 1, C.INK); P.rect(x, 20, w, 1, C.INK);
+    for (let k = 0; k < text.length; k++) {
+      const g = GLYPHS[text[k]];
+      for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++) if (g.charCodeAt(r * 5 + c) === 49) P.set(x + 4 + k * 6 + c, 11 + r, fg);
+    }
+  };
+  banner(cx - 150, 'FLOODLIGHT', C.MAROON, C.CREAM);
+  banner(cx + 92, 'FIVES', C.BLUE, C.WHITE);
+  // Exit signs by the corners (green boxes, a white mark).
+  for (const x of [bx0 + 6, bx1 - 15]) { P.rect(x, 10, 9, 5, C.G4); P.rect(x + 1, 11, 7, 3, C.G3); P.rect(x + 3, 11, 2, 3, C.WHITE); P.set(x + 5, 12, C.WHITE); }
+
+  // Artificial turf: bright and even, a fine grain, the seams of 32 px rolls a shade darker.
+  for (let y = gy0; y < gy1; y++) for (let x = gx0; x < gx1; x++) {
+    const roll = Math.floor((x - x0 + 320) / 32) & 1, r = rnd.next();
+    let c = C.G4;
+    if ((x - x0 + 320) % 32 === 0) c = r < 0.7 ? C.G3 : C.G4;            // a seam
+    else if (r < (roll ? 0.09 : 0.05)) c = C.G3;
+    else if (r > 0.99) c = C.G5;
+    P.set(x, y, c);
+  }
+  // Goal recesses: the ground under the nets (darker turf).
+  for (let y = cy - GOAL.half; y <= cy + GOAL.half; y++) {
+    for (let x = x0 - GOAL.depth; x < gx0; x++) P.set(x, y, rnd.next() < 0.2 ? C.G3 : C.G2);
+    for (let x = gx1; x <= x1 + GOAL.depth; x++) P.set(x, y, rnd.next() < 0.2 ? C.G3 : C.G2);
+  }
+  // Line markings, crisp white.
+  const L = C.WHITE;
+  P.rect(x0, y0, x1 - x0 + 1, 1, L); P.rect(x0, y1, x1 - x0 + 1, 1, L);
+  P.rect(x0, y0, 1, y1 - y0 + 1, L); P.rect(x1, y0, 1, y1 - y0 + 1, L);
+  P.rect(cx, y0, 1, y1 - y0 + 1, L);
+  P.ring(cx, cy, CENTRE_R, L);
+  P.rect(cx - 1, cy - 1, 3, 3, L);
+  P.ring(x0, cy, AREA_R, L, (px) => px > x0);
+  P.ring(x1, cy, AREA_R, L, (px) => px < x1);
+  P.rect(x0 + 32, cy, 2, 2, L); P.rect(x1 - 33, cy, 2, 2, L);
+
+  // The far fence: diamond mesh over the back wall, from the top rail down to the kickboard.
+  for (let y = ft; y < top; y++) for (let x = bx0; x < bx1; x++) {
+    if (((x + y) & 3) === 0 || ((x - y) & 3) === 0) P.set(x, y, (x + 2 * y) % 11 === 0 ? C.STEEL : C.SLATE);
+  }
+  for (let x = bx0; x < bx1; x++) {
+    P.set(x, ft, C.STEEL); P.set(x, ft + 1, C.SLATE);                     // top rail
+    P.set(x, top - 1, C.SLATE);                                           // bottom rail
+    if (post(x)) for (let y = ft; y < top; y++) { P.set(x, y, C.STEEL); P.set(x + 1, y, C.SLATE); }
+  }
+  // The far kickboard (it faces the camera): a dark board, a light top edge, posts' feet.
+  for (let x = bx0; x < bx1; x++) {
+    for (let y = top; y < gy0; y++) P.set(x, y, y < top + 2 ? C.SLATE : y > gy0 - 3 ? C.INK : C.NAVY);
+    P.set(x, top, C.STEEL);
+    if (post(x)) for (let y = top; y < gy0; y++) P.set(x, y, C.SLATE);
+    if (x >= gx0 && x < gx1) P.set(x, gy0, C.G3);                         // contact shadow on the turf
+  }
+  // End walls (seen edge-on), up to the fence's top rail, with gaps for the goals.
+  for (let y = ft; y < gy1 + 6; y++) {
+    if (y >= cy - GOAL.half - 1 && y <= cy + GOAL.half + 1) continue;
+    P.rect(gx0 - 3, y, 3, 1, C.SLATE); P.set(gx0 - 1, y, C.STEEL);
+    P.rect(gx1, y, 3, 1, C.SLATE); P.set(gx1, y, C.STEEL);
+    if (y >= gy0 && y < gy1) { P.set(gx0, y, C.G3); P.set(gx1 - 1, y, C.G3); }
+  }
+  // The near kickboard (the front fence stands on it: scene.js _fence).
+  for (let x = gx0 - 3; x < gx1 + 3; x++) {
+    P.set(x, gy1, C.STEEL);
+    for (let y = gy1 + 1; y < gy1 + 6; y++) P.set(x, y, post(x) ? C.SLATE : C.NAVY);
+    P.set(x, gy1 + 6, C.INK);
+  }
+  return P.rgba(dst);
 }
 
 // Paint externally generated art over the procedural atlas / pitch.
