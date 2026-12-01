@@ -406,7 +406,7 @@ async function runSuite(browser) {
       const { ST } = __pf, m = __pf.match, F = 1000 / 60;
       const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Enter', key: 'Enter' }));
       let g = 0; while (m.state !== ST.FULLTIME && g++ < 60 * 30) { m.skip = true; __pf.step(1); }
-      m.__tag = 7;
+      window.__pfOld = m;                         // kept by identity: a property added to the match would change its shape (and deopt the sim)
       // ENTER pressed at the final whistle and held
       key('keydown');
       g = 0; while (m.stateT < 1.75 && g++ < 400) __pf.drive(1, F);
@@ -422,8 +422,9 @@ async function runSuite(browser) {
       // a fresh press 1 s into the panel: the rematch
       key('keydown');
       __pf.drive(2, F);
-      const re = { same: __pf.match === m, tag: __pf.match.__tag === 7, st: __pf.match.state, screen: __pf.app.screen };
+      const re = { same: __pf.match === m, tag: __pf.match === window.__pfOld, st: __pf.match.state, screen: __pf.app.screen };
       key('keyup');
+      window.__pfOld = null;
       return { whistle, early, held, re };
     });
     await R.frames(2);
@@ -474,7 +475,7 @@ async function runSuite(browser) {
         __pf.step(1);
       }
       g = 0; while (!(m.state === ST.PENS && m.pk.kt === 0 && m.pk.phase === 0) && g++ < 6000) __pf.step(1);
-      m.__tag = 9;
+      window.__pfOld = m;
       return { pens: m.state === ST.PENS };
     });
     await page.waitForFunction(() => __pf.match.pk && __pf.match.pk.kt === 0 && __pf.match.pk.phase === 1, null, { timeout: 5000 }).catch(() => {});
@@ -484,8 +485,8 @@ async function runSuite(browser) {
     const mid = await page.evaluate(() => ({ charging: __pf.match.pk.taker.charging, ch: __pf.match.pk.taker.charge }));
     await page.keyboard.up('Enter');
     await page.waitForFunction((n) => __pf.match.pk.taken[0] > n || __pf.match.state !== __pf.ST.PENS, taken0.n, { timeout: 5000 }).catch(() => {});
-    const pk1 = await page.evaluate(() => ({ n: __pf.match.pk.taken[0], same: __pf.match.__tag === 9, paused: __pf.app.paused, screen: __pf.app.screen }));
-    await page.evaluate(() => { __pf.settings.drawPens = false; __pf.title(); });
+    const pk1 = await page.evaluate(() => ({ n: __pf.match.pk.taken[0], same: __pf.match === window.__pfOld, paused: __pf.app.paused, screen: __pf.app.screen }));
+    await page.evaluate(() => { window.__pfOld = null; __pf.settings.drawPens = false; __pf.title(); });
     await R.frames(2);
     check('shoot-out: the human taker charges with ENTER held and strikes on release (the kick taken); ENTER does nothing else there (the same match, not paused)',
       pk0.pens && taken0.humanT && mid.charging && mid.ch > 0.1 && pk1.n === taken0.n + 1 && pk1.same && !pk1.paused && pk1.screen === 1,
