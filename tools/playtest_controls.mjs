@@ -890,7 +890,7 @@ async function runSuite(browser) {
     await R.cell(9, 0);
     await R.press('Enter');
     const bk = await page.evaluate(() => ({ s: __pf.extras.screen, sel: __pf.extras.ui.setSel }));
-    check('the BACK row returns to SETTINGS (on CONTROLS)', bk.s === 'settings' && bk.sel === 10, JSON.stringify(bk));
+    check('the BACK row returns to SETTINGS (on CONTROLS, the last of its 12 rows)', bk.s === 'settings' && bk.sel === 11, JSON.stringify(bk));
     // corrupt storage -> defaults, left untouched until a change
     const defTable = await R.table();
     const bads = ['{', '{"v":1,"p1":["KeyW","KeyS","KeyA","KeyD","Space","KeyJ","KeyK","KeyM"]}', '{"v":1,"p1":["KeyX","KeyS","KeyA","KeyD","Space","KeyX","KeyK","KeyL"]}', '"KeyX"'];

@@ -1,12 +1,13 @@
 // Goal replay unit tests (src/replay.js), in Node: the frame layout and its round trip, the
 // ring and its wrap-around, interpolation, the event ring, and a whole replay of a real goal
 // (CPU v CPU) planned and played with a fixed frame time: its parts, timings and sink calls,
-// and that the match is not touched.
+// and that the match is not touched. A goal from a penalty in a match (fouls, ST.PENALTY)
+// replays from just before the whistle of its run-up.
 //
 //   node tools/replay_test.mjs        (npm run test:replay)
 
 import * as RP from '../src/replay.js';
-import { createMatch, stepMatch } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, stageFoul } from '../src/sim/match.js';
 import { ST, EV } from '../src/sim/defs.js';
 import { REPLAY, SIM_HZ } from '../src/config.js';
 
@@ -202,6 +203,49 @@ function playToGoal(seed, nth) {
     check('a replay never starts before the last stoppage (a goal 160 ticks after the previous celebration: from its kick-off)',
       ok && rp.goalAt === ko + 160 && rp.seg[0] === ko && rp.seg[2] === rp.goalAt - REPLAY.slowBefore,
       `goal at ${rp.goalAt}, kick-off frame ${ko}, replay from ${rp.seg[0]}, slow motion from ${rp.seg[2]}`);
+  }
+  // a goal from a penalty in a match (fouls): from PEN_LEAD (15) set-piece frames before the
+  // whistle of the run-up, never from the placing of the players or before the foul
+  {
+    const rp = RP.createReplay(), m = fakeMatch();
+    let k = 0;
+    const run = (n, st) => { for (let j = 0; j < n; j++, k++) { fill(m, k); m.state = st; rp.record(m); } };
+    run(100, ST.PLAY); run(72, ST.DEAD); run(60, ST.PENALTY);
+    const wh = k;
+    fill(m, k); m.state = ST.PENALTY; m.ev.type[0] = EV.WHISTLE; m.ev.n = 1; rp.record(m); k++;
+    run(40, ST.PENALTY); run(30, ST.PLAY);
+    fill(m, k); m.state = ST.GOAL; m.ev.type[0] = EV.GOAL; m.ev.n = 1; rp.record(m); k++;
+    run(72, ST.GOAL);
+    const ok = rp.begin({ cut() {}, tick() {}, event() {} });
+    check('a goal from a penalty kick replays its run-up: from 15 set-piece frames before the whistle',
+      ok && rp.seg[0] === wh - 15 && rp.seg[2] === Math.max(rp.goalAt - REPLAY.slowBefore, rp.seg[0]),
+      `whistle at ${wh}, goal at ${rp.goalAt}, replay from ${rp.seg[0]}`);
+  }
+  // the same in a real match: a foul in the area (src/sim/match.js stageFoul), the CPU's penalty
+  {
+    let found = null;
+    for (let seed = 301; seed < 340 && !found; seed++) {
+      const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: makeInputSlot(), fouls: true });
+      const rp = RP.createReplay();
+      let g = 0, staged = false, whistle = -1, pen0 = -1, goal = false, foul = -1;
+      while (g++ < 60 * 40 && !(goal && m.state === ST.GOAL && m.stateT >= REPLAY.startDelay)) {
+        if (!staged && m.state === ST.PLAY) { stageFoul(m, true, 1); staged = true; }
+        const was = m.state;
+        stepMatch(m); rp.record(m);
+        for (let i = 0; i < m.ev.n; i++) {
+          if (m.ev.type[i] === EV.FOUL && foul < 0) foul = rp.n - 1;
+          if (m.ev.type[i] === EV.WHISTLE && m.state === ST.PENALTY) whistle = rp.n - 1;
+          if (m.ev.type[i] === EV.GOAL) goal = true;
+        }
+        if (was !== ST.PENALTY && m.state === ST.PENALTY) pen0 = rp.n - 1;
+        if (staged && !goal && m.state !== ST.PENALTY && m.state !== ST.DEAD && was === ST.PLAY && m.state !== ST.PLAY) break;
+      }
+      if (goal && m.state === ST.GOAL && whistle > 0 && m.glog.n === 1) found = { rp, whistle, pen0, foul, seed };
+    }
+    const ok = found && found.rp.begin({ cut() {}, tick() {}, event() {} });
+    check('a real penalty goal (the CPU taker) replays from 15 frames before the run-up whistle, after the foul and the placing',
+      !!ok && found.rp.seg[0] === found.whistle - 15 && found.rp.seg[0] > found.pen0 && found.pen0 > found.foul,
+      found ? `seed ${found.seed}: foul at ${found.foul}, set piece from ${found.pen0}, whistle ${found.whistle}, replay from ${found.rp.seg[0]}` : 'no penalty goal found');
   }
   // too little play before a goal: no replay
   {
