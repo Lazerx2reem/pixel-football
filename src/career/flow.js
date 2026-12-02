@@ -9,7 +9,7 @@
 //   closeWindow; buyPlayer, sellNow, acceptBid (+ checkBuy, checkSellNow,
 //   checkBid, buyPrice, sellNowPrice); swapLineup, setTactic, spendPoint
 //   setAutoRotate(state, 0|1), tiredStarters(state) -> count of user starters with fit < 70
-//   matchSpec, matchOpts, summarize, simulate, simulateAsPlayed, abandon,
+//   matchSpec, matchOpts, summarize, simulate, simulateAsPlayed, abandon, leftProfiles, leftTactics,
 //   playRound(state, played, opts?) (opts = { simFrom: minute } -> report.fixture.played 2;
 //     opts.pens = [h, a]: the shoot-out the user played, for a level cup tie),
 //   recoverLive, endSeason, nextSeason, legacy; objectiveFor, addNews; read helpers below.
@@ -34,7 +34,7 @@ import {
 import {
   overall, slotOverall, effOverall, valueOf, makePlayer, makePro, teamSetup, humanProfile,
   difficultyProfile, matchRating, develop, retires, proXp, XP_PER_POINT, proWage,
-  TACTICS_ENABLED, SLOT_POS,
+  TACTICS_ENABLED, SLOT_POS, tacticOf,
 } from './model.js';
 import {
   drawSeats, leagueFromSeats, drawCup, roundFixtures, cupAfterRound, tieWinner, matchSeed,
@@ -866,7 +866,12 @@ function buildSpec(state, fi, fx, human) {
     home: h, away: a, human, difficulty: state.difficulty, lock: [-1, -1],
     info: [{ name: CLUBS[h].code, chip: kits.home.chip }, { name: CLUBS[a].code, chip: kits.away.chip }],
     names: [], pids: [], kits: [], players: [], profiles: [], aiProfiles: [],
+    // a played fixture (human 0 / 1) only: in-match tactics (createMatch `tactics`, main.js):
+    // tactics = each side's starting tactic (its club's), tacSets = its profile at each tactic as
+    // `profiles` builds it, aiTacSets = the plain ones as `aiProfiles` (see leftTactics)
+    tactics: null, tacSets: null, aiTacSets: null,
   };
+  if (human >= 0) { out.tactics = []; out.tacSets = []; out.aiTacSets = []; }
   for (let t = 0; t < 2; t++) {
     const c = t ? a : h, club = state.clubs[c], lu = lineupOf(state, c);
     const ps = lu.map(pid => P[pid]);
@@ -884,10 +889,19 @@ function buildSpec(state, fi, fx, human) {
     }
     out.players.push(row);
     out.aiProfiles.push(su.profile);
-    if (human < 0) out.profiles.push(Object.assign({}, su.profile));
-    else if (t !== human) out.profiles.push(difficultyProfile(su.profile, state.difficulty));
     // manager: the human does the defending (humanProfile); pro: his four mates are fully AI
-    else out.profiles.push(state.mode === 'manager' ? humanProfile(su.profile) : Object.assign({}, su.profile));
+    const played = (pr) => (t !== human ? difficultyProfile(pr, state.difficulty)
+      : state.mode === 'manager' ? humanProfile(pr) : Object.assign({}, pr));
+    if (human < 0) out.profiles.push(Object.assign({}, su.profile));
+    else out.profiles.push(played(su.profile));
+    if (human >= 0) {
+      const tc = tacticOf(club.tactic), set = [], ai = [];
+      for (let k = 0; k < 3; k++) {
+        const pr = k === tc ? su.profile : teamSetup(ps, k, isPro).profile;
+        set.push(played(pr)); ai.push(pr);
+      }
+      out.tactics.push(tc); out.tacSets.push(set); out.aiTacSets.push(ai);
+    }
     if (human === t && state.mode === 'player') out.lock[t] = lu.indexOf(state.proId);
   }
   return out;
@@ -958,13 +972,29 @@ export function simulateAsPlayed(spec) {
   return summarize(runToEnd(createMatch(o)));
 }
 
+// leftProfiles for a match with in-match tactics: each side's three profiles once the human has
+// left (the side's tacSets, the CPU's plain aiTacSets on easy). Each side keeps the tactic it has.
+export function leftTactics(spec) {
+  const out = [spec.tacSets[0], spec.tacSets[1]], h = spec.human;
+  if ((h === 0 || h === 1) && spec.difficulty === 0) out[1 - h] = spec.aiTacSets[1 - h];
+  return out;
+}
+
 // The rest of an abandoned match (SIM TO FULL TIME) runs with leftProfiles. A shoot-out under
 // way or still to come is dropped (skipPens): the round simulates one instead (shootout()).
+// In-match tactics (m.tactics): every side keeps its tactic as it stands, played with leftTactics
+// (the match's own sets are rewritten: the spec's are never touched); the CPU's late changes
+// (cpuTactics) go on in the simulated rest, the human's side never changes again.
 export function abandon(m, spec) {
-  const pr = leftProfiles(spec);
+  const pr = leftProfiles(spec), tac = m.tactics, lt = tac !== null && spec.tacSets ? leftTactics(spec) : null;
   for (let t = 0; t < 2; t++) {
     const tm = m.teams[t];
     tm.ctrl = null; tm.lock = -1; tm.call = 0; tm.skill = pr[t];
+    if (lt !== null) {
+      const set = tac.sets[t];
+      for (let k = 0; k < 3; k++) set[k] = lt[t][k];
+      tm.skill = set[tac.cur[t]];
+    }
   }
   if (m.state !== ST.PENS) runToEnd(m);
   skipPens(m);

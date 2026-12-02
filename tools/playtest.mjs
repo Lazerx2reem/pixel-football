@@ -421,16 +421,96 @@ try {
     check('L + J in a live match plays a chip: the ball goes up high and slow', c.kicked && c.chip && c.z > 20 && c.vh < 185 && c.shots === shots0 + 1,
       `peak ${f1(c.z)} px (keeper reach 20), horizontal ${f1(c.vh)} px/s (driven shots start at 185), shots ${shots0} -> ${c.shots}`);
   }
-  // Pause / resume.
+  // Pause / resume. The panel (6.6a) in a 1-player club match, where fatigue and tactics are on:
+  // RESUME, TACTIC, QUIT TO TITLE; ENTER on RESUME resumes (and is no shot: 1b guard).
   {
+    const on = await page.evaluate(() => ({ sta: __pf.match.stamina, tac: __pf.match.tactics !== null }));
+    check('1-player club match: fatigue and tactics on', on.sta && on.tac, JSON.stringify(on));
     await page.keyboard.press('Escape'); await sleep(200);
     const t1 = await page.evaluate(() => ({ p: __pf.app.paused, t: __pf.app.ticks }));
     await sleep(400);
     const t2 = await page.evaluate(() => __pf.app.ticks);
+    const L = await page.evaluate(() => __pf.layout());
+    const rows = L.items.filter((i) => i.k === 't').map((i) => i.s).join('|');
+    const iss = layoutIssues(L.items, L.w, L.h);
     await page.screenshot({ path: resolve(OUT, '05-pause.png') });
+    check('pause panel (1 player): RESUME, TACTIC BALANCED, QUIT TO TITLE; no overlapping or out-of-frame text',
+      /PAUSED\|RESUME\|(>\|<\|)?TACTIC\|BALANCED\|QUIT TO TITLE/.test(rows) && !/SIM/.test(rows) && iss.length === 0, `${rows}; ${iss.slice(0, 3).join('; ')}`);
+    const sh0 = await page.evaluate(() => __pf.match.shots[0]);
     await page.keyboard.press('Enter'); await sleep(200);
-    const t3 = await page.evaluate(() => ({ p: __pf.app.paused, t: __pf.app.ticks }));
+    const t3 = await page.evaluate(() => ({ p: __pf.app.paused, t: __pf.app.ticks, ch: __pf.match.teams[0].players[__pf.match.teams[0].selected].charge, sh: __pf.match.shots[0] }));
     check('pause freezes the sim, resume continues', t1.p && t2 === t1.t && !t3.p && t3.t > t2);
+    check('ENTER on RESUME resumes without a shot', t3.sh === sh0 && !(t3.ch > 0), JSON.stringify(t3));
+  }
+  // TACTIC (6.6a): DOWN to the row; ENTER cycles it and does not resume, LEFT / RIGHT too; UP / DOWN
+  // wrap. The pick applies when play resumes (PAUSE): team.skill is that profile of the side's three
+  // (by identity), and the HUD notes "<TEAM> GO <TACTIC>".
+  {
+    const st = () => page.evaluate(() => {
+      const m = __pf.match, tc = m.tactics;
+      return { p: __pf.app.paused, i: __pf.app.pauseIdx, k: __pf.app.tacPick, cur: tc.cur[0], skill: tc.sets[0].indexOf(m.teams[0].skill) };
+    });
+    const s0 = await page.evaluate(() => ({ cur: __pf.match.tactics.cur[0], cpu: Array.from(__pf.match.tactics.cpu), skill: __pf.match.tactics.sets[0].indexOf(__pf.match.teams[0].skill) }));
+    await page.keyboard.press('Escape'); await sleep(150);
+    const seq = [];
+    await press('ArrowUp'); seq.push(await st());        // wraps to QUIT TO TITLE
+    await press('ArrowDown'); seq.push(await st());      // RESUME
+    await press('ArrowDown'); seq.push(await st());      // TACTIC
+    await press('Enter'); seq.push(await st());          // ATTACKING, still paused
+    await press('Enter'); seq.push(await st());          // DEFENSIVE
+    await press('ArrowLeft'); seq.push(await st());      // ATTACKING
+    const L = await page.evaluate(() => __pf.layout());
+    const rows = L.items.filter((i) => i.k === 't').map((i) => i.s).join('|');
+    const iss = layoutIssues(L.items, L.w, L.h);
+    await page.screenshot({ path: resolve(OUT, '05b-pause-tactic.png') });
+    const want = [[2, 1], [0, 1], [1, 1], [1, 2], [1, 0], [1, 2]];
+    const seqOk = seq.every((s, j) => s.p && s.i === want[j][0] && s.k === want[j][1] && s.cur === 1 && s.skill === 1);
+    check('pause: UP / DOWN wrap; ENTER and LEFT / RIGHT on TACTIC cycle it without resuming; nothing applies while paused',
+      s0.cur === 1 && s0.skill === 1 && s0.cpu.join() === '0,1' && seqOk && /TACTIC\|ATTACKING/.test(rows) && iss.length === 0,
+      `start ${JSON.stringify(s0)}; ${seq.map((s) => `${s.i}/${s.k}/${s.cur}${s.p ? '' : ' resumed'}`).join(' ')}; ${iss.slice(0, 2).join('; ')}`);
+    await page.keyboard.press('Escape'); await sleep(120);
+    const a = await page.evaluate(() => {
+      const m = __pf.match, tc = m.tactics, L = __pf.layout();
+      return { p: __pf.app.paused, cur: tc.cur[0], same: m.teams[0].skill === tc.sets[0][2],
+        note: L.items.filter((i) => i.k === 't').map((i) => i.s).join('|') };
+    });
+    check('PAUSE resumes and applies the pick: team.skill is the ATTACKING profile; the HUD says BRK GO ATTACKING',
+      !a.p && a.cur === 2 && a.same && /BRK\|GO\|ATTACKING/.test(a.note), JSON.stringify(a));
+    await page.screenshot({ path: resolve(OUT, '05c-tactic-note.png') });
+  }
+  // The stamina bar (6.6a) over the human's selected player: full at the start, shorter after
+  // a long sprint (K held, sim ticks run straight off until he is down to 0.95 or 120 s have gone;
+  // auto-switch off meanwhile, so the selection stays on the one who sprints), its fill the
+  // player's stamina.
+  {
+    const bar = () => page.evaluate(() => {
+      const m = __pf.match, t = m.teams[0], p = t.players[t.selected], L = __pf.layout();
+      const g = L.items.filter((i) => i.s === 'stamina'), f = L.items.filter((i) => i.s === 'stamina-fill');
+      const k = Math.min(1, Math.max(0, (p.sta - 0.85) / 0.15));
+      return { n: g.length, fill: f.length ? f[0].w : -1, want: Math.round(7 * k), sta: p.sta };
+    });
+    const b0 = await bar();
+    const run = await page.evaluate(() => {
+      const dn = __pf.input.down, m = __pf.match, t = m.teams[0], as = t.autoSwitch;
+      t.autoSwitch = false;
+      let low = 1, i = 0;
+      for (; i < 7200 && t.players[t.selected].sta > 0.95; i++) {
+        dn[10] = 1;                                           // K: sprint
+        dn[3] = ((i / 90) | 0) % 2 === 0 ? 1 : 0; dn[1] = 1 - dn[3];   // D / A in turn
+        if (m.state === __pf.ST.HALFTIME) m.skip = true;
+        __pf.step(1);
+        for (const q of t.players) if (!q.keeper && q.sta < low) low = q.sta;
+      }
+      dn[10] = 0; dn[3] = 0; dn[1] = 0;
+      t.autoSwitch = as;
+      return { low, ticks: i };
+    });
+    await sleep(100);
+    const b1 = await bar();
+    await page.screenshot({ path: resolve(OUT, '05d-stamina-bar.png') });
+    check('stamina bar: one, over the selected player; full at the start, shorter after a long sprint, its fill the stamina',
+      b0.n === 1 && b0.fill === 7 && b1.n === 1 && b1.fill === b1.want && b1.fill <= 5 && b1.sta < 0.955,
+      `start ${JSON.stringify(b0)}, after ${JSON.stringify(b1)} (${run.ticks} ticks), lowest outfielder ${run.low.toFixed(3)}`);
   }
   // Mute / CRT toggles.
   {
@@ -499,7 +579,7 @@ try {
     await play(24);
     await page.evaluate(() => { __pf.startTeams(__pf.app.teams); });
     await sleep(1500);
-    const club = await page.evaluate(() => ({ mode: __pf.match.mode, info: __pf.match.info.map((x) => x.name).join('-'), names: !!__pf.match.pname, fouls: __pf.match.fouls !== null }));
+    const club = await page.evaluate(() => ({ mode: __pf.match.mode, info: __pf.match.info.map((x) => x.name).join('-'), names: !!__pf.match.pname, fouls: __pf.match.fouls !== null, vs: __pf.match.stamina && __pf.match.tactics !== null }));
     await page.evaluate(() => { __pf.frameMs.fill(0); __pf.app.profile = false; });
 
     // Three 6 s windows of live play. Sampled allocations are attributed to our own
@@ -553,8 +633,8 @@ try {
     // No JavaScript source can prevent that. So the check is on the best window: an
     // allocation written into the frame loop would show up in every window.
     const rates = windows.map((x) => x.perFrame).sort((x, y) => x - y);
-    check('no per-frame allocations in the hot path (optimised steady state, club match with fouls on, SKILL moves used)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names && club.fouls,
-      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}, fouls ${club.fouls ? 'on' : 'off'}`);
+    check('no per-frame allocations in the hot path (optimised steady state, club match with fouls, fatigue and tactics on, SKILL moves used)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names && club.fouls && club.vs,
+      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}, fouls ${club.fouls ? 'on' : 'off'}, fatigue + tactics ${club.vs ? 'on' : 'off'}`);
     await cdp.detach();
   }
 
@@ -621,7 +701,13 @@ try {
       return { ko: m.state === ST.KICKOFF, team: m.kickoffTeam, bx: m.ball.x, by: m.ball.y };
     });
     check('conceding side restarts from the centre spot', ko.ko && ko.team === 1 && ko.bx === 288 && ko.by === 192, `kickoff team ${ko.team}, ball ${ko.bx},${ko.by}`);
-    await page.evaluate(() => __pf.title());
+    // 1P: pause, UP (wraps to QUIT TO TITLE), ENTER: back to the title
+    await page.keyboard.press('Escape'); await sleep(150);
+    await press('ArrowUp');
+    const qrow = await page.evaluate(() => ({ p: __pf.app.paused, i: __pf.app.pauseIdx, row: __pf.app.pRows[__pf.app.pauseIdx] }));
+    await press('Enter'); await sleep(200);
+    check('1P pause: QUIT TO TITLE (UP from RESUME) goes to the title', qrow.p && qrow.i === 2 && qrow.row === 4 && await page.evaluate(() => __pf.app.screen === 0 && __pf.match.mode === 'demo'),
+      JSON.stringify(qrow));
   }
 
   // ---- 2 players --------------------------------------------------------------
@@ -650,6 +736,10 @@ try {
     });
     check('2 players: ; is SKILL for player two only; no UI action', inp2ok(k2), JSON.stringify(k2));
     await page.keyboard.press('Escape'); await sleep(150);
+    const off2 = await page.evaluate(() => ({ sta: __pf.match.stamina, tac: __pf.match.tactics, sel: __pf.match.teams.map((t) => t.players[t.selected].sta),
+      rows: __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|') }));
+    check('2 players: no fatigue, no tactics; the pause panel is RESUME, QUIT TO TITLE', !off2.sta && off2.tac === null && off2.sel.every((x) => x === 1) &&
+      /PAUSED\|RESUME\|(>\|<\|)?QUIT TO TITLE/.test(off2.rows) && !/TACTIC/.test(off2.rows), JSON.stringify(off2));
     await page.keyboard.press('KeyQ'); await sleep(250);
     check('pause -> quit to title', await page.evaluate(() => __pf.app.screen === 0));
   }

@@ -368,7 +368,9 @@ async function main(browser) {
     await page.evaluate(() => { const { ST } = __pf; let g = 0; while (__pf.match.state !== ST.PLAY && g++ < 900) __pf.step(1); __pf.step(200); });
     await R.press('Escape', 1, 150);
     const p = await page.evaluate(() => ({ p: __pf.app.paused, i: __pf.app.pauseIdx }));
-    await R.press('ArrowDown');
+    const ptxt0 = await R.texts();
+    await R.press('ArrowUp');                     // wraps to SIM TO FULL TIME (RESUME, TACTIC, SIM: 6.6a)
+    const pi = await page.evaluate(() => __pf.app.pauseIdx);
     const ptxt = await R.texts();
     await R.pal('pause-sim');
     const rec0 = await page.evaluate(() => __pf.records().modes['1p'].p);
@@ -377,9 +379,9 @@ async function main(browser) {
     const sv = await R.saved();
     const rec1 = await page.evaluate(() => __pf.records().modes['1p'].p);
     const hum = sv.results[1].find((x) => x.h === club1 || x.a === club1);
-    R.check('pause: RESUME / SIM TO FULL TIME -> the rest simulated (how 2), the round completed, back to its results; the match counts in the records',
-      p.p && /SIM TO FULL TIME/.test(ptxt) && u.app === 5 && u.screen === 'cup' && u.after && sv.round === 2 && hum && hum.how === 2 && rec1 === rec0 + 1 && sv.live === -1,
-      JSON.stringify(hum) + ' round ' + sv.round);
+    R.check('pause: RESUME / TACTIC / SIM TO FULL TIME (UP wraps to it) -> the rest simulated (how 2), the round completed, back to its results; the match counts in the records',
+      p.p && /RESUME \| (> \| < \| )?TACTIC \| (DEFENSIVE|BALANCED|ATTACKING) \| SIM TO FULL TIME/.test(ptxt0) && pi === 2 && /SIM TO FULL TIME/.test(ptxt) && u.app === 5 && u.screen === 'cup' && u.after && sv.round === 2 && hum && hum.how === 2 && rec1 === rec0 + 1 && sv.live === -1,
+      `${JSON.stringify(hum)} round ${sv.round}; rows '${ptxt0.slice(ptxt0.indexOf('PAUSED'))}', cursor ${pi}`);
     await R.pal('results-after-sim');
     await R.press('Enter');                       // NEXT ROUND
   }

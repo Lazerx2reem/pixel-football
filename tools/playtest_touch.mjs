@@ -402,11 +402,19 @@ async function phone(browser) {
     const pz = await page.evaluate(() => ({ paused: __pf.app.paused, mode: __pf.touchMode(), on: __pf.touch.pad.on }));
     const cvp = await canvasCheck(page);
     await R.pal('match-paused');
-    await R.tapKey(UI.OK);
+    // the panel's rows tap (6.6a): RESUME, TACTIC, QUIT TO TITLE; TACTIC tapped selects it, tapped
+    // again cycles it (still paused); RESUME tapped, then tapped again, resumes with that tactic
+    const nRows = (await R.hits()).filter((h) => h.kind !== 3 && h.a === 0).length;
+    const tq = () => page.evaluate(() => ({ p: __pf.app.paused, i: __pf.app.pauseIdx, k: __pf.app.tacPick }));
+    await R.tapRow(1); const tq1 = await tq();
+    await R.tapRow('sel'); const tq2 = await tq();
+    await R.tapRow(0);
+    await R.tapRow('sel');
     await R.frames(3);
-    const res = await page.evaluate(() => __pf.app.paused);
-    check('the pause button (top centre, beside the scoreboard) pauses; no controls on the pause panel; ENTER - RESUME tapped resumes',
-      pz.paused && pz.mode === 0 && !pz.on && cvp.bars === 0 && !res, `paused ${pz.paused}, mode ${pz.mode}, lit bar px ${cvp.bars}, resumed ${!res}`);
+    const res = await page.evaluate(() => ({ p: __pf.app.paused, cur: __pf.match.tactics.cur[0], same: __pf.match.teams[0].skill === __pf.match.tactics.sets[0][2] }));
+    check('the pause button (top centre, beside the scoreboard) pauses; no controls on the pause panel; its rows tap (TACTIC: select, then cycle); RESUME tapped resumes with the tactic',
+      pz.paused && pz.mode === 0 && !pz.on && cvp.bars === 0 && nRows === 3 && tq1.p && tq1.i === 1 && tq1.k === 1 && tq2.p && tq2.i === 1 && tq2.k === 2 && !res.p && res.cur === 2 && res.same,
+      `paused ${pz.paused}, mode ${pz.mode}, lit bar px ${cvp.bars}, rows ${nRows}, ${JSON.stringify([tq1, tq2, res])}`);
 
     // a key hides the controls, the next touch shows them
     await page.keyboard.down('KeyD'); await sleep(60); await page.keyboard.up('KeyD');

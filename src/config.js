@@ -247,6 +247,40 @@ export const FOUL = {
   kickGap: 6,            // a free kick by the fouling side's area: its spot at least this far outside the D
 };
 
+// ---- Fatigue (match.js tire / halfRest; opt-in createMatch option `stamina`) ----------------
+// docs/specs/phase6-6a-fatigue-tactics.md. Each player's p.sta (1 fresh .. floor) joins the
+// speed product (match.js updatePlayer, every AI copy of it in ai.js). It changes only while the
+// clock runs (ST.PLAY), per second of play: sprinting (the sprint button on and moving faster
+// than runFrom, or sliding / diving) drains `sprint`, running (faster than runFrom) drains `run`,
+// anything slower recovers `rest`. Keepers drain x `keeper`. Half time gives back `half` of what
+// is missing. Tuned with `npm run measure:stamina` (tools/stamina_measure.mjs): a player who
+// sprints nearly all the time reaches the floor around the hour mark of a full match, one who
+// mixes running and sprinting ends near 0.92-0.95 (the CPU's forwards about 0.93, its defenders,
+// who sprint less, about 0.98).
+export const STAMINA = {
+  floor: 0.85,           // a fully tired player is 15% slower
+  sprint: 0.0019,        // drain per second of sprinting
+  run: 0.00012,          // drain per second of running
+  rest: 0.0007,          // recovery per second walking or standing
+  runFrom: 40,           // px/s: faster than this is running (or sprinting, with the button on)
+  keeper: 0.25,          // keepers drain this fraction
+  half: 0.35,            // half time gives back this share of what is missing
+};
+
+// ---- In-match tactics (match.js cpuTactics / setTactic; opt-in createMatch option `tactics`) ---
+// Three profiles per side (career's TACTICS: 0 DEFENSIVE, 1 BALANCED, 2 ATTACKING), built before
+// kick-off; a change only points team.skill at another one. The CPU's side changes its own:
+// from lateFrom of the match, losing -> ATTACKING; from holdFrom, winning by exactly one ->
+// DEFENSIVE with the chance holdChance (one roll per score); at most cpuMax changes a match.
+// noteTicks: how long the HUD shows "<TEAM> GO <TACTIC>" after any change.
+export const TACTIC = {
+  lateFrom: 0.70,        // share of the match played (both halves)
+  holdFrom: 0.85,
+  holdChance: 0.6,
+  cpuMax: 2,
+  noteTicks: 150,        // 2.5 s
+};
+
 // ---- AI skill profiles ------------------------------------------------------
 // The AI plays through the same command struct and kick code as a human and
 // only ever reads a *perceived* ball: after any kick it keeps dead-reckoning

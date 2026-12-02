@@ -5,7 +5,7 @@
 // string concatenation, template strings, arrays or closures. Team names come from
 // m.info (set once at match start) and scorer names from m.pname (pre-built strings).
 
-import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK } from './config.js';
+import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { C } from './palette.js';
 import { ST } from './sim/defs.js';
@@ -13,7 +13,7 @@ import { PK, PK_HIST } from './sim/pens.js';
 import { UI } from './input.js';
 import { titleHelp } from './keys.js';
 
-const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_QUIT = UI.QUIT, UI_MUTE = UI.MUTE, UI_FX = UI.FX;
+const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_MUTE = UI.MUTE, UI_FX = UI.FX;
 
 const FONT = SPR.FONT, WHITE = SPR.WHITE;
 export const DIFFS = ['easy', 'normal', 'hard'];       // the engine's difficulty strings
@@ -30,6 +30,9 @@ const HINT_KEEPER = 'UP/DOWN MOVE - PASS+UP/DOWN DIVES';
 // co-op (a side with two humans): the hint says whose turn it is (m.pk.whoT / whoK)
 const HINT_TAKER_P = ['P1: ' + HINT_TAKER, 'P2: ' + HINT_TAKER];
 const HINT_KEEPER_P = ['P1: ' + HINT_KEEPER, 'P2: ' + HINT_KEEPER];
+// In-match tactics (the pause menu's TACTIC row, the HUD note): career model.js TACTICS' names.
+export const TACTIC_NAMES = ['DEFENSIVE', 'BALANCED', 'ATTACKING'];
+export const TACTIC_TINT = [C.SKY, C.YELLOW, C.ORANGE];
 
 // ---- layout log (debug / tests only) -------------------------------------------------------
 // setTextLog(array) makes every label / labelFit / num / numSigned / rating call push its
@@ -371,6 +374,7 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
         r.add(M[0], M[1], 7, 5, x - 3, top, 7, 5, C.INK, 1);
         r.add(M[0], M[1], 7, 5, x - 3, top - 1, 7, 5, tint, 1);
         if (coop) glyph(r, 49 + n, x + 5, top - 3, tint, 1);        // '1' / '2' beside it
+        if (m.stamina && !onDuty) staminaBar(r, p, x, top - 6);
         if (p.charging) {
           const w = Math.round(12 * p.charge);
           rect(r, x - 7, y + 3, 14, 4, C.INK, 1);
@@ -413,6 +417,33 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
   } else if (m.state === ST.DEAD && m.restart.kind !== 0) {
     labelC(r, m.restart.kind === 2 ? 'PENALTY' : 'FREE KICK', VIEW_W / 2, 58, C.WHITE, 2);
   }
+  if (m.tactics !== null) tacticNote(r, m, info);
+}
+
+// fatigue (m.stamina): the selected player's stamina, a 9 x 4 bar over his marker (its top-left at
+// x - 4, y): 7 px of fill from STAMINA.floor (empty) to 1 (full), G5 / YELLOW / ORANGE as it runs
+// down, the rest SLATE.
+function staminaBar(r, p, x, y) {
+  let k = (p.sta - STAMINA.floor) / (1 - STAMINA.floor);
+  k = k < 0 ? 0 : k > 1 ? 1 : k;
+  const w = Math.round(7 * k);
+  logGfx(x - 4, y, 9, 4, 'stamina');
+  rect(r, x - 4, y, 9, 4, C.INK, 1);
+  rect(r, x - 3, y + 1, 7, 2, C.SLATE, 1);
+  if (w > 0) rect(r, x - 3, y + 1, w, 2, k > 0.6 ? C.G5 : k > 0.3 ? C.YELLOW : C.ORANGE, 1);
+  if (LOG !== null) LOG.push({ k: 'g', s: 'stamina-fill', x: x - 3, y: y + 1, w, h: 2 });
+}
+
+// in-match tactics (m.tactics): "<TEAM> GO <TACTIC>" under the scoreboard for TACTIC.noteTicks after
+// a change (the CPU's, or the human's from the pause menu), while the match is on.
+function tacticNote(r, m, info) {
+  const nt = m.tactics.note, t = nt[0];
+  if (t < 0 || m.tick - nt[2] >= TACTIC.noteTicks || m.state === ST.FULLTIME || m.state === ST.HALFTIME) return;
+  const k = nt[1], name = info[t].name, tn = TACTIC_NAMES[k];
+  const x = Math.round(VIEW_W / 2 - (name.length + 4 + tn.length) * 3);
+  label(r, name, x, 28, info[t].chip, 1);
+  label(r, 'GO', x + (name.length + 1) * 6, 28, C.WHITE, 1);
+  label(r, tn, x + (name.length + 4) * 6, 28, TACTIC_TINT[k], 1);
 }
 
 // ---- goal replay HUD ----------------------------------------------------------
@@ -764,21 +795,43 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
   hitKey(VIEW_W - 60, 168, 60, 12, UI_FX);
 }
 
-// Pause panel. career: a two-row menu RESUME / SIM TO FULL TIME (SIM SHOOT-OUT when `pens`:
-// in or before a shoot-out) with the cursor on row `index` (0 or 1). Otherwise the 1P/2P
-// panel as before.
-export function drawPause(r, career, index, pens) {
-  panel(r, 92, 58, 136, 62);
-  labelC(r, 'PAUSED', VIEW_W / 2, 66, C.WHITE, 2);
-  if (career) {
-    menuRow(r, 'RESUME', VIEW_W / 2, 90, index !== 1);
-    menuRow(r, pens ? 'SIM SHOOT-OUT' : 'SIM TO FULL TIME', VIEW_W / 2, 102, index === 1);
-    return;
+// ---- the pause menu (one for every match; main.js handleUi) ---------------------------------------
+// Row kinds. SUBS is kept for step 6b (substitutions), never built yet.
+export const PAUSE_ROW = { RESUME: 0, TACTIC: 1, SUBS: 2, SIM: 3, QUIT: 4 };
+// The rows of a match's pause menu into `out` (a Uint8Array of 4 or more); returns how many:
+// RESUME, TACTIC (tactic: in-match tactics against the CPU, not in a shoot-out), then SIM TO FULL
+// TIME / SIM SHOOT-OUT (sim: career and the cup) or QUIT TO TITLE.
+export function pauseRows(out, tactic, sim) {
+  let n = 0;
+  out[n++] = PAUSE_ROW.RESUME;
+  if (tactic) out[n++] = PAUSE_ROW.TACTIC;
+  out[n++] = sim ? PAUSE_ROW.SIM : PAUSE_ROW.QUIT;
+  return n;
+}
+const PZ_W = 150, PZ_ROW = 12;
+
+// The pause panel: PAUSED over the rows (pauseRows), the cursor on row `index`. The TACTIC row reads
+// TACTIC and the choice `tac` (0..2) in its colour, with '<' '>' round it when selected (a LEFT /
+// RIGHT row, like the title's DIFFICULTY). pens: in or before a shoot-out (SIM SHOOT-OUT). The panel
+// grows with the rows and stays centred on the view. Rows tap (hitRow): a tap moves the cursor,
+// a tap on the selected row is OK.
+export function drawPause(r, rows, n, index, tac, pens) {
+  const h = 38 + n * PZ_ROW, y0 = Math.round(VIEW_H / 2 - h / 2), cx = VIEW_W / 2;
+  panel(r, Math.round(cx - PZ_W / 2), y0, PZ_W, h);
+  labelC(r, 'PAUSED', cx, y0 + 8, C.WHITE, 2);
+  for (let i = 0; i < n; i++) {
+    const y = y0 + 32 + i * PZ_ROW, sel = i === index, k = rows[i];
+    if (k === PAUSE_ROW.TACTIC) {
+      const t = tac === 0 || tac === 2 ? tac : 1, name = TACTIC_NAMES[t];
+      const w = (8 + name.length) * 6, x = Math.round(cx - w / 2);
+      hitRow(x - 14, y - 2, w + 28, 11, sel, 0);
+      label(r, 'TACTIC', x, y, sel ? C.WHITE : C.STEEL, 1);
+      label(r, name, x + 48, y, TACTIC_TINT[t], 1);
+      if (sel) { label(r, '<', x - 12, y, C.YELLOW, 1); label(r, '>', x + w + 6, y, C.YELLOW, 1); }
+    } else {
+      menuRow(r, k === PAUSE_ROW.RESUME ? 'RESUME' : k === PAUSE_ROW.SIM ? (pens ? 'SIM SHOOT-OUT' : 'SIM TO FULL TIME') : 'QUIT TO TITLE', cx, y, sel);
+    }
   }
-  labelC(r, 'ENTER - RESUME', VIEW_W / 2, 92, C.CHALK, 1);
-  labelC(r, 'Q - QUIT TO TITLE', VIEW_W / 2, 103, C.STEEL, 1);
-  hitKeyC('ENTER - RESUME', VIEW_W / 2, 92, UI_OK);
-  hitKeyC('Q - QUIT TO TITLE', VIEW_W / 2, 103, UI_QUIT);
 }
 
 // Small frame-time readout (debug overlay), along the bottom of the view drawn into

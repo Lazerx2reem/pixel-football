@@ -749,7 +749,7 @@ async function runSuite(browser, run, cs) {
     const asPro = await page.evaluate(() => __pf.match.teams.map((t) => t.autoSwitch).join());
     await page.evaluate(() => __pf.step(200));
     await R.press('Escape');
-    await R.press('ArrowDown');
+    await R.press('ArrowUp');                     // wraps to SIM TO FULL TIME (RESUME, TACTIC, SIM)
     await R.press('Enter');                       // SIM TO FULL TIME
     const rep2 = await R.waitScreen('report');
     const r2 = await R.records();

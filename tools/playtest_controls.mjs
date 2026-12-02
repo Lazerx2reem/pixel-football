@@ -261,7 +261,7 @@ async function runSuite(browser) {
       const { PLAYER } = await import('./src/config.js');
       __pf.step(20);
       const m = __pf.match, t = m.teams[0], p = t.players[t.selected], has = m.ball.owner === p;
-      const k = t.skill.speed * p.spd * m.speed;
+      const k = t.skill.speed * p.spd * p.sta * m.speed;      // p.sta: fatigue (6.6a), 1 when off
       return { sprint: __pf.slot.sprint, p2: __pf.slot2.sprint, v: Math.round(Math.hypot(p.vx, p.vy) * 10) / 10,
         run: Math.round(PLAYER.run * k * (has ? PLAYER.ballRunMul : 1) * 10) / 10, want: Math.round(PLAYER.sprint * k * (has ? PLAYER.ballSprintMul : 1) * 10) / 10 };
     });
@@ -331,7 +331,8 @@ async function runSuite(browser) {
     for (const code of ['ShiftLeft', 'ShiftRight', 'KeyK', 'KeyB']) sp[code] = await R.sprint(code);
     check('1P: left SHIFT and right SHIFT sprint (the player at the sprint speed, not the run speed); K and B still do',
       Object.values(sp).every((x) => x.sprint && x.v > x.run * 1.2 && Math.abs(x.v - x.want) < 3), JSON.stringify(sp));
-    // the pause panel: ENTER resumes, and that press (held on) does not charge or shoot
+    // the pause panel (its rows, 6.6a: RESUME, TACTIC, QUIT TO TITLE): ENTER on RESUME resumes,
+    // and that press (held on) does not charge or shoot
     const p0 = await R.prep();
     await R.press('Escape');
     await R.frames(2);
@@ -348,8 +349,8 @@ async function runSuite(browser) {
     });
     await page.keyboard.up('Enter');
     const shots = await page.evaluate(() => { __pf.step(30); return __pf.match.shots[0]; });
-    check('pause panel (ENTER - RESUME): ENTER resumes; the press that resumed, held on, neither charges nor shoots',
-      p0.owner && pz && /ENTER - RESUME/.test(pt) && pIss.length === 0 && !held.paused && held.owner && !held.shoot && !held.charging && shots === p0.shots,
+    check('pause panel (RESUME selected): ENTER resumes; the press that resumed, held on, neither charges nor shoots',
+      p0.owner && pz && /RESUME\|(>\|<\|)?TACTIC\|BALANCED\|QUIT TO TITLE/.test(pt) && pIss.length === 0 && !held.paused && held.owner && !held.shoot && !held.charging && shots === p0.shots,
       JSON.stringify({ pz, held, shots, before: p0.shots, pIss }));
   }
 
