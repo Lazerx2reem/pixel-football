@@ -19,8 +19,9 @@ import { LEAGUES, TEAM_CLUBS } from './data.js';
 import * as T from './teams.js';
 import { keyLabel, keysLine, arrowsToo } from '../keys.js';
 
-// Both players' keys, one line ('P1 WASD SPACE J K L  -  P2 ARROWS , . / ;'), from the bindings.
-export function bothKeysLine() { return 'P1 ' + keysLine(0) + '  -  P2 ' + keysLine(1); }
+// Both players' keys, one line ('P1 WASD SPACE J L-SHIFT L  -  P2 ARROWS , . / ;'), from the
+// bindings: the 2-player keys (ENTER and right Shift are not player 1's there).
+export function bothKeysLine() { return 'P1 ' + keysLine(0, true) + '  -  P2 ' + keysLine(1, true); }
 
 const FY = FOOT + 5;
 

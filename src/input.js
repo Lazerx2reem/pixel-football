@@ -6,9 +6,14 @@
 // setBindings(b) builds a table of key indices once, and tick() reads it. The menu and global
 // keys (_uiKey), text mode and the pads stay fixed. Capture mode (the CONTROLS screen) hands
 // the next key's raw code to takeCaptured() instead of the game.
+//
+// ENTER is a menu key (UI.OK) and, in 1-player play, player 1's SHOOT too (as are SPACE and J,
+// his PASS and SHOOT, everywhere). So the panels a match shows read OK with takeOk(): the press
+// that confirms is dropped from play (no shot when the match goes on), and the panels that
+// appear on their own (half time, the result, a replay) wait OK_GUARD before they take a press.
 
 import { makeInputSlot } from './sim/match.js';
-import { KEY_LIST, NA, liveCodes, setBindings as setKeyBindings, currentKeys } from './keys.js';
+import { KEY_LIST, NA, MAX_LIVE, liveCodes, setBindings as setKeyBindings, currentKeys } from './keys.js';
 
 // Key indices
 const K = {
@@ -30,8 +35,11 @@ const CODE = new Map([
 let nKeys = 30;
 for (const [code] of KEY_LIST) if (!CODE.has(code)) CODE.set(code, nKeys++);
 const NKEYS = nKeys;
-const KPA = 2;                              // key indices per action in the table: its key, an extra
+const KPA = MAX_LIVE;                       // key indices per action in the table: its key, its extras
 const TBL_P = NA * KPA, TBL_MODE = 2 * TBL_P;
+// Seconds a panel that appears on its own in a match (half time, the result, a goal replay)
+// ignores OK (and a replay any press): a shot pressed as it appears does not skip it.
+export const OK_GUARD = 0.4;
 // Gamepad rumble (vibrationActuator 'dual-rumble'): [duration ms, weak, strong]
 export const RUMBLE = { KICK: 0, TACKLE: 1, GOAL: 2 };
 const RUMBLE_FX = [[70, 0.35, 0], [140, 0.55, 0.45], [450, 0.85, 0.9]];
@@ -83,9 +91,16 @@ export class Input {
     // kept as its raw code for takeCaptured() and goes nowhere else (no down, latch or UI edge).
     this.capture = false;
     this.captured = '';
+    // A screen that must act inside the press itself sets this (EXTRAS -> SAVES: IMPORT opens
+    // the file chooser, which browsers allow only from the user's own event): called in the
+    // keydown of a menu OK key (ENTER, SPACE, J) with no arguments, and by src/touch.js in a
+    // menu tap's touchend with the tap's view x, y. It returns true when it acted: the press
+    // is then handled (no UI edge, no queued tap). null: no such screen.
+    this.onActivate = null;
     // The key table (setBindings): [mode: 1 player, 2 players][player][action][KPA] key indices,
-    // -1 none. Built once per change of bindings, read by tick().
+    // -1 none. Built once per change of bindings, read by tick(). kpa: KPA (tests).
     this.bind = new Int16Array(2 * TBL_MODE).fill(-1);
+    this.kpa = KPA;
     this.setBindings(currentKeys());
     // Rumble: VIBRATION setting, the pad state driving each player slot (tick(), -1 none), and
     // one options object for every effect.
@@ -132,6 +147,7 @@ export class Input {
       if (!e.metaKey && !e.ctrlKey && !e.altKey) e.preventDefault();
       if (e.repeat) return;
       this.down[k] = 1; this.latch[k] = 1;
+      if ((k === K.ENTER || k === K.SPACE || k === K.J) && this.onActivate !== null && this.onActivate()) { this._first(); return; }
       this._uiKey(k);
       this._first();
     });
@@ -159,9 +175,14 @@ export class Input {
         for (let a = 0; a < NA; a++) {
           const codes = liveCodes(b, p, a, mode === 1);
           const o = mode * TBL_MODE + p * TBL_P + a * KPA;
-          for (let k = 0; k < codes.length && k < KPA; k++) {
+          // each key index once (ENTER and the numpad ENTER share one)
+          let n = 0;
+          for (let k = 0; k < codes.length && n < KPA; k++) {
             const i = CODE.get(codes[k]);
-            t[o + k] = i === undefined ? -1 : i;
+            if (i === undefined) continue;
+            let dup = false;
+            for (let j = 0; j < n; j++) if (t[o + j] === i) dup = true;
+            if (!dup) t[o + n++] = i;
           }
         }
       }
@@ -264,8 +285,8 @@ export class Input {
     const p0 = this.padState[0], p1 = this.padState[1];
     const base = two ? TBL_MODE : 0;
 
-    // Player 1: the bound keys (by default WASD + Space/C pass, J/V shoot, K/B sprint, L skill,
-    // the arrows too in 1P).
+    // Player 1: the bound keys (by default WASD + Space/C pass, J/V shoot, left Shift/K/B
+    // sprint, L skill; in 1P the arrows, Enter shoot and right Shift sprint too).
     this._keys(s0, t, base, d, l);
     // Pads: with two players and a single pad, the pad belongs to player 2.
     const padFor0 = two ? (p1.on ? p0 : null) : (p0.on ? p0 : null);
@@ -296,10 +317,11 @@ export class Input {
       this._held(t, o + 4 * KPA, l), this._held(t, o + 5 * KPA, l), this._held(t, o + 6 * KPA, l), this._held(t, o + 7 * KPA, l));
   }
 
-  // 1 if any key of the action at table offset i is set in `arr` (down or latch), else 0.
+  // 1 if any key of the action at table offset i is set in `arr` (down or latch), else 0. Reads
+  // the KPA (4) entries of the action.
   _held(t, i, arr) {
-    const a = t[i], b = t[i + 1];
-    return (a >= 0 ? arr[a] : 0) | (b >= 0 ? arr[b] : 0);
+    const a = t[i], b = t[i + 1], c = t[i + 2], d = t[i + 3];
+    return (a >= 0 ? arr[a] : 0) | (b >= 0 ? arr[b] : 0) | (c >= 0 ? arr[c] : 0) | (d >= 0 ? arr[d] : 0);
   }
 
   // Gamepad rumble for the pad driving player slot `slot` (0 / 1): RUMBLE.KICK, TACKLE or GOAL.
@@ -349,6 +371,26 @@ export class Input {
   take(action) {
     if (this.ui[action]) { this.ui[action] = 0; return true; }
     return false;
+  }
+
+  // OK on a panel in a match (pause, half time, the result, the online guest's menu): the edge,
+  // consumed, and the press that made it dropped from play. ENTER shoots in 1-player play and
+  // SPACE / J pass and shoot, so a key that confirmed would otherwise charge a shot (or pass)
+  // when play goes on: the OK keys and pad A count again only once pressed again.
+  takeOk() {
+    if (!this.ui[UI.OK]) return false;
+    this.ui[UI.OK] = 0;
+    this.dropOk();
+    return true;
+  }
+
+  // The menu OK keys (ENTER, SPACE, J) let go as far as play is concerned (held keys count again
+  // when pressed again), and pad A's pass press forgotten.
+  dropOk() {
+    const d = this.down, l = this.latch;
+    d[K.ENTER] = 0; l[K.ENTER] = 0; d[K.SPACE] = 0; l[K.SPACE] = 0; d[K.J] = 0; l[K.J] = 0;
+    const ps = this.padState;
+    ps[0].passLatch = false; ps[1].passLatch = false;
   }
 
   endFrame() { this.ui.fill(0); }

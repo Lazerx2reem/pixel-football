@@ -5,9 +5,9 @@
 import { DT, MAX_STEPS_PER_FRAME, TEAM_INFO, REPLAY } from './config.js';
 import { Renderer } from './renderer.js';
 import { Scene } from './scene.js';
-import { Input, UI, RUMBLE } from './input.js';
+import { Input, UI, RUMBLE, OK_GUARD } from './input.js';
 import { loadKeys } from './keys.js';
-import { Sfx } from './audio.js';
+import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, matchOver, stageFoul } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
@@ -20,6 +20,7 @@ import { createTeamsUi } from './teams/ui.js';
 import * as Teams from './teams/teams.js';
 import { TEAM_CLUBS } from './teams/data.js';
 import { createExtrasUi } from './extras/ui.js';
+import { createFiles } from './extras/files.js';
 import { createTournamentUi } from './tournament/ui.js';
 import { createTrainingUi } from './training/ui.js';
 import { drillOpts } from './training/logic.js';
@@ -37,6 +38,7 @@ import { createHostSnap, createGuestInput, SNAP_HZ, X_FLAGS, X_RPROG, X_EVN, X_E
 const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7 };
 const MENU_ROWS = 7;            // 1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TOURNAMENT, TEAMS, EXTRAS
 const RESULT_DELAY = 1.6;       // seconds of celebration before the result panel
+const RESULT_OK = RESULT_DELAY + OK_GUARD;   // ... and before it takes OK (ENTER shoots in 1P)
 const TOAST_TIME = 2;           // seconds each ACHIEVEMENT! toast stays up
 const NO_TOASTS = [];
 const FT_RING = 256;
@@ -125,7 +127,9 @@ async function boot() {
   }
   applySettings(settings);
   input.setBindings(loadKeys(storage));
-  const extrasUi = createExtrasUi({ input, sfx, storage, onSettings: (s) => { s.difficulty = app.diff; settings = s; applySettings(s); } });
+  // EXTRAS -> SAVES downloads and reads save files through the browser side (src/extras/files.js).
+  const extrasUi = createExtrasUi({ input, sfx, storage, files: createFiles(window),
+    onSettings: (s) => { s.difficulty = app.diff; settings = s; applySettings(s); } });
   // ONLINE (src/online/): the connection, the lobby screens, the host's snapshot and the guest's
   // input messages (made once, here).
   const net = createNet();
@@ -956,6 +960,7 @@ async function boot() {
     replay.stop();
     app.replay = false;
     input.clearLatches();
+    input.dropOk();
     scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
   }
@@ -963,11 +968,16 @@ async function boot() {
   // ---- per-frame UI handling ------------------------------------------------
   function handleUi() {
     const m = app.match;
-    // the key capture (CONTROLS) never outlives the EXTRAS screens
+    // the key capture (CONTROLS) and the press-time hook (SAVES) never outlive the EXTRAS screens
     if (input.capture && app.screen !== SCREEN.EXTRAS) input.capture = false;
+    if (input.onActivate !== null && app.screen !== SCREEN.EXTRAS) input.onActivate = null;
     if (app.replay) {
-      // any key or pad button ends it; the UI edges that press made are dropped with it
-      if (input.presses !== app.replayPress) endReplay();
+      // any key or pad button ends it; the UI edges that press made are dropped with it. Not in
+      // its first OK_GUARD s: a press then (a shot on its way as it starts) is let go.
+      if (input.presses !== app.replayPress) {
+        if (replay.elapsed >= OK_GUARD) endReplay();
+        else app.replayPress = input.presses;
+      }
       return;
     }
     if (input.take(UI.MUTE)) sfx.toggleMute();
@@ -1067,16 +1077,18 @@ async function boot() {
       }
       if (app.guestMenu) {
         if (input.take(UI.QUIT)) { sfx.blip(true); toTitle(); return; }
-        if (input.take(UI.OK) || input.take(UI.PAUSE)) { app.guestMenu = false; sfx.blip(true); }
+        // ENTER back to it (the guest's own ESC opened it): that press does not shoot as well
+        if (input.takeOk() || input.take(UI.PAUSE)) { app.guestMenu = false; sfx.blip(true); }
         return;
       }
       if (input.take(UI.PAUSE)) { app.guestMenu = true; sfx.blip(false); }
       return;
     }
     if (app.online === ROLE.HOST && matchOver(m)) {
-      // the host: ENTER a rematch (same clubs and choices), ESC / Q leave
+      // the host: ENTER a rematch (same clubs and choices; from OK_GUARD after the panel shows),
+      // ESC / Q leave
       if (m.stateT > RESULT_DELAY) {
-        if (input.take(UI.OK)) { sfx.blip(true); startOnlineHost(app.onlineSetup); }
+        if (m.stateT >= RESULT_OK && input.takeOk()) { sfx.blip(true); startOnlineHost(app.onlineSetup); }
         else if (input.take(UI.BACK) || input.take(UI.QUIT)) { sfx.blip(false); toTitle(); }
       }
       return;
@@ -1101,13 +1113,15 @@ async function boot() {
         // LEFT/RIGHT: result <-> stats (no other result key uses them, in any mode)
         const l = input.take(UI.LEFT), r = input.take(UI.RIGHT);
         if ((l || r) && settings.statsPage !== 'off') { app.resultPage ^= 1; sfx.blip(false); }
+        // OK from OK_GUARD after the panel shows (a shot pressed at the whistle does not skip it)
+        const ok = m.stateT >= RESULT_OK && input.takeOk();
         if (career) {
           // The result is already in: OK only goes on to the report; BACK and QUIT do nothing.
-          if (input.take(UI.OK)) { sfx.blip(true); careerUi.afterMatch(); endCareerMatch(); }
+          if (ok) { sfx.blip(true); careerUi.afterMatch(); endCareerMatch(); }
         } else if (cup) {
           // the same: OK goes back to the cup (its round's next match, or the round's results)
-          if (input.take(UI.OK)) { sfx.blip(true); endTournamentMatch(); }
-        } else if (input.take(UI.OK)) {
+          if (ok) { sfx.blip(true); endTournamentMatch(); }
+        } else if (ok) {
           // rematch: the same clubs and sides (club match), or the same mode
           sfx.blip(true);
           if (app.teams !== null) startTeamsMatch(app.teams);
@@ -1121,7 +1135,7 @@ async function boot() {
       // RESUME / SIM TO FULL TIME, as the career's
       const up = input.take(UI.UP), down = input.take(UI.DOWN);
       if (up || down) { app.pauseIdx = 1 - app.pauseIdx; sfx.blip(false); }
-      const ok = input.take(UI.OK), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
+      const ok = input.takeOk(), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
       if (pz) { app.paused = false; app.pauseIdx = 0; sfx.blip(true); }
       else if (q || (ok && app.pauseIdx === 1)) {
         sfx.blip(true);
@@ -1136,10 +1150,11 @@ async function boot() {
     if (app.paused && career) {
       // RESUME / SIM TO FULL TIME (SIM SHOOT-OUT in or before a shoot-out; Q is a shortcut
       // for the second). PAUSE is read before
-      // OK: a pad's START sets both, and must only resume.
+      // OK: a pad's START sets both, and must only resume. (takeOk: the ENTER that resumes does
+      // not also shoot.)
       const up = input.take(UI.UP), down = input.take(UI.DOWN);
       if (up || down) { app.pauseIdx = 1 - app.pauseIdx; sfx.blip(false); }
-      const ok = input.take(UI.OK), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
+      const ok = input.takeOk(), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
       if (pz) { app.paused = false; app.pauseIdx = 0; sfx.blip(true); }
       else if (q || (ok && app.pauseIdx === 1)) {
         sfx.blip(true);
@@ -1154,11 +1169,14 @@ async function boot() {
     }
     if (app.paused) {
       if (input.take(UI.QUIT)) { toTitle(); return; }
-      if (input.take(UI.OK) || input.take(UI.PAUSE)) { app.paused = false; sfx.blip(true); }
+      // ENTER resumes, as ever; that press does not also shoot once play goes on
+      if (input.takeOk() || input.take(UI.PAUSE)) { app.paused = false; sfx.blip(true); }
       return;
     }
     if (input.take(UI.PAUSE)) { app.paused = true; app.pauseIdx = 0; sfx.blip(false); return; }
-    if (m.state === ST.HALFTIME && input.take(UI.OK)) m.skip = true;
+    // Half time: OK skips the break from OK_GUARD into it (a shot pressed at the whistle does
+    // not), and the press is dropped from the second half's kick-off.
+    if (m.state === ST.HALFTIME && m.stateT >= OK_GUARD && input.takeOk()) m.skip = true;
   }
 
   function noop() {}
@@ -1349,6 +1367,10 @@ async function boot() {
       scene.alpha = app.replay ? replay.alpha : app.paused ? 1 : T[ACC] / DT;
     }
     if (app.online === ROLE.HOST && app.screen === SCREEN.MATCH) hostSend();
+    // The music this screen wants (src/audio.js only acts on a change): the title piece on the
+    // title, the menu piece on every menu screen (TRAINING's menu, the online lobby included),
+    // silence in a match or a drill (SCREEN.MATCH: its pause, replay and result panels too).
+    sfx.setMusic(app.screen === SCREEN.TITLE ? TRACK.TITLE : app.screen === SCREEN.MATCH ? TRACK.NONE : TRACK.MENU);
     render();
 
     input.endFrame();
@@ -1463,6 +1485,10 @@ async function boot() {
         return { vol: Object.assign({}, sfx.vol), want: Object.assign({}, sfx.gains), muted: sfx.muted, ctx: !!sfx.ctx,
           music: n(sfx.music), sfx: n(sfx.sfx), crowd: n(sfx.crowd), master: n(sfx.master) };
       },
+      // The music (src/audio.js musicState): the wanted and playing track, per piece whether it
+      // is rendered (length, rate, render stats), its track gain, source, fade and start count
+      music: () => sfx.musicState(),
+      TRACK,
       // Goal replays: the replay object (src/replay.js), whether one plays, how many started,
       // and `off` (no replays whatever the setting; a page can also set window.__pfReplaysOff
       // = true before it loads, e.g. from addInitScript, so reloads keep them off).

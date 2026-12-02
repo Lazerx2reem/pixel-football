@@ -28,6 +28,8 @@
     "test:training-ui": "node tools/playtest_training.mjs",
     "test:touch": "node tools/playtest_touch.mjs",
     "test:controls": "node tools/playtest_controls.mjs",
+    "test:saves": "node tools/playtest_saves.mjs",
+    "test:music": "node tools/playtest_music.mjs",
     "server": "node server/server.mjs",
     "test:online": "node tools/online_test.mjs",
     "test:ws": "node tools/ws_test.mjs",
