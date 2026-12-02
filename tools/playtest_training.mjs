@@ -52,7 +52,7 @@ async function waitForServer() {
 // The scripted player, installed in the page: app.tickHook sets the keys for the coming tick
 // (input.down held, input.latch pressed since the last tick) from the session's state, and
 // input.tick() folds them into the slot as it does real key presses. Keys: WASD 0..3, SPACE 8,
-// J 9, K 10, L 28.
+// J 9, K 10 (SPRINT's extra key; left Shift is its default since 6.1b), L 28.
 function installDriver(G) {
   const dn = __pf.input.down, la = __pf.input.latch;
   const st = { on: false, n: 0, step: -1, kind: -1, wp: 0, phase: -1 };
@@ -244,7 +244,8 @@ async function main(browser) {
       u.app === 1 && u.training && u.mode === 'training' && u.kind === 0 && u.step === 0 && m0.drill === 'tutorial' && m0.feel && m0.off === 9 && m0.marks,
       JSON.stringify({ app: u.app, step: u.step, ...m0 }));
     // each step: its prompt (keyboard keys) on screen, then completed by the scripted keys
-    const KEYS = [/WASD - MOVE/, /HOLD K - SPRINT/, /TAP SPACE/, /TAP J - SHOOT/, /HOLD J, RELEASE/, /K NEAR HIM/, /HOLD L AND J/, /HOLD L - TAP SPACE/, /TAP L - KEEP RUNNING/];
+    // player 1's 1-player keys at the defaults (6.1b: ENTER shoots and SHIFT sprints in 1-player play)
+    const KEYS = [/WASD - MOVE/, /HOLD SHIFT - SPRINT/, /TAP SPACE/, /TAP ENTER - SHOOT/, /HOLD ENTER, RELEASE/, /SHIFT NEAR HIM/, /HOLD L AND ENTER/, /HOLD L - TAP SPACE/, /TAP L - KEEP RUNNING/];
     const rows = [];
     let allOk = true, promptsOk = true;
     for (let st = 0; st < L.N_STEPS; st++) {
@@ -350,7 +351,8 @@ async function main(browser) {
         time: m.time, half: m.half, state: m.state, pens: Array.from(m.pensScore), taken: m.pk ? Array.from(m.pk.taken) : null };
     });
     await drv(false);
-    await page.evaluate(() => __pf.step(70));
+    // the result panel shows 0.9 s after the end and takes ENTER from 1.3 s (6.1b: OK_GUARD)
+    await page.evaluate(() => __pf.step(90));
     await R.frames(3);
     const u2 = await R.tr();
     const t2 = await R.litTexts();

@@ -568,6 +568,8 @@ try {
     await sleep(700);
     await page.screenshot({ path: resolve(OUT, '07-halftime.png') });
     check('half time reached after 90 s of play', st.half);
+    // ENTER skips the break from 0.4 s into it (a shot pressed at the whistle does not)
+    await page.waitForFunction(() => __pf.match.stateT >= 0.45, null, { timeout: 5000 }).catch(() => {});
     await page.keyboard.press('Enter');
     await sleep(900);
     check('half time skippable, second half starts', await page.evaluate(() => __pf.match.half === 2));
@@ -581,6 +583,8 @@ try {
     await sleep(2200);
     await page.screenshot({ path: resolve(OUT, '08-result.png') });
     check('full time -> result screen', ft.full && await page.evaluate(() => __pf.match.stateT > 1.6), `score ${ft.s.join('-')}`);
+    // the panel shows from 1.6 s and takes ENTER from 2.0 s (a shot at the whistle does not skip it)
+    await page.waitForFunction(() => __pf.match.stateT >= 2.05, null, { timeout: 5000 }).catch(() => {});
     await press('Enter');
     await sleep(300);
     check('rematch starts a fresh match (same clubs and sides)', await page.evaluate(() =>
@@ -1250,6 +1254,8 @@ try {
       await page.evaluate(() => { __pf.app.tickHook = null; return __forceGoal(); });
       const on = await waitActive(true, 6000);
       await sleep(400);
+      // a press in the replay's first 0.4 s is let go (6.1b): this one comes after
+      await page.waitForFunction(() => !__pf.replay.active || __pf.replay.r.elapsed >= 0.5, null, { timeout: 5000 }).catch(() => {});
       await page.evaluate(() => {
         const inp = __pf.input;
         window.__latched = 0; window.__shots = __pf.match.shots[0] + __pf.match.shots[1];
