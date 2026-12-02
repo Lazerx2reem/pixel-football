@@ -1,7 +1,8 @@
 // Engine checks: the career-mode hooks (spec section 2.6), auto-switch (l), shoot-outs (m),
 // the human skill moves (n), weather (o), the feel option (p), co-op (q), the training
 // drills (r: the opt-in `drill` and p.off), the indoor cage (s: the opt-in `cage`) and fouls,
-// free kicks and penalties (t: the opt-in `fouls`).
+// free kicks and penalties (t: the opt-in `fouls`), fatigue and in-match tactics (u: the opt-in
+// `stamina` and `tactics`).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -9,12 +10,16 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall, resetPlayer, takeBall, stageFoul } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall, resetPlayer, takeBall, stageFoul, setTactic, tire } from '../src/sim/match.js';
 import { rollPrediction } from '../src/sim/ai.js';
 import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
 import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
 import { ST, PS, EV, ACT, PSTAT, PSTAT_N, oppGoalX, inOwnArea } from '../src/sim/defs.js';
-import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R } from '../src/config.js';
+import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R, STAMINA, TACTIC, PROFILE_KEYS } from '../src/config.js';
+import { readFileSync } from 'node:fs';
+import { tacticProfiles, MAP, teamSetup } from '../src/career/model.js';
+import * as Teams from '../src/teams/teams.js';
+import * as F from '../src/career/flow.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const t0 = Date.now();
@@ -120,8 +125,8 @@ function drivePadsT(ps) {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
   // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op,
-  // 3 cage and 5 fouls, appended
-  report('a', r.status === 0 && /^62\/62 cases identical/.test(line), `fingerprint: ${line}`);
+  // 3 cage, 5 fouls and 5 fatigue / tactics, appended
+  report('a', r.status === 0 && /^67\/67 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
@@ -2558,6 +2563,326 @@ function drivePro(m, team, pro, slot, st) {
     setFoul({});
   }
   report('t', ok && nanSeen === 0, `fouls: ${R.join('; ')}`);
+}
+
+// ---- (u) fatigue and in-match tactics: the opt-in `stamina` and `tactics` (docs/specs/phase6-6a-fatigue-tactics.md) ----
+// Neutral when off; tire()'s rates, the floor, keepers, half time, only while the clock runs; the
+// AI's predicted speed is a tired player's real speed; the starting profiles equal today's (club,
+// career and plain sides); setTactic only repoints team.skill; the AI[...] objects are never
+// written; the CPU's late changes; career's walk-out keeps the tactics; determinism.
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(msg); if (!c) ok = false; };
+  const same = (a, b) => PROFILE_KEYS.every((k) => a[k] === b[k]) && Object.keys(a).join() === PROFILE_KEYS.join() && Object.keys(b).join() === PROFILE_KEYS.join();
+  const plainSets = (a, b) => [tacticProfiles(AI[a]), tacticProfiles(AI[b])];
+
+  // -- 1 off means identical: no option = stamina false = no tactics; p.sta stays exactly 1
+  {
+    let n = 0, eq = 0, ones = true;
+    for (const seed of [8101, 8102]) {
+      for (const mode of ['1p', 'demo']) {
+        const mk = (x) => createMatch(Object.assign({ mode, difficulty: 'normal', seed, ctrl0: makeInputSlot() }, x));
+        const a = mk({}), b = mk({ stamina: false, tactics: undefined });
+        const ha = play(a, { skip: true }), hb = play(b, { skip: true });
+        n++; if (ha === hb) eq++;
+        for (const p of a.players) if (p.sta !== 1) ones = false;
+      }
+    }
+    const m = createMatch({ mode: '1p', seed: 1 });
+    need(eq === n && ones && m.stamina === false && m.tactics === null && m.players.every((p) => p.sta === 1),
+      `off: ${eq}/${n} matches identical with stamina false; p.sta exactly 1 throughout; m.stamina false, m.tactics null by default`);
+  }
+
+  // -- 2 tire(): the rates, the floor, keepers (a player's state set by hand, one call a tick)
+  {
+    const m = createMatch({ mode: 'demo', seed: 3, stamina: true });
+    const p = m.teams[0].players[3], k = m.teams[0].players[0];
+    const tick = (pl, vx, sprint, n) => { pl.vx = vx; pl.vy = 0; pl.cmd.sprint = sprint; for (let i = 0; i < n; i++) tire(pl); };
+    p.sta = 1; tick(p, 82, true, 600);
+    const sprint10 = 1 - p.sta;                                  // 10 s sprinting
+    p.sta = 1; tick(p, 60, false, 600);
+    const run10 = 1 - p.sta;                                     // 10 s running
+    p.sta = 1; tick(p, 30, true, 600);
+    const slowSprint = p.sta;                                    // sprint held, slower than runFrom: walking
+    p.sta = 0.9; tick(p, 0, false, 600);
+    const rest10 = p.sta - 0.9;                                  // 10 s standing
+    p.sta = 1; tick(p, 82, true, 60 * 200);
+    const floor = p.sta;
+    p.sta = 0.99; tick(p, 0, false, 60 * 60);
+    const top = p.sta;
+    k.sta = 1; tick(k, 82, true, 600);
+    const keeper10 = 1 - k.sta;
+    p.sta = 1; p.state = PS.SLIDE; tick(p, 0, false, 60); p.state = PS.NORMAL;
+    const slide1 = 1 - p.sta;
+    const near = (a, b) => Math.abs(a - b) < 1e-9;
+    need(near(sprint10, 600 * DT * STAMINA.sprint) && near(run10, 600 * DT * STAMINA.run) && slowSprint === 1 && near(rest10, 600 * DT * STAMINA.rest) &&
+      floor === STAMINA.floor && top === 1 && near(keeper10, 600 * DT * STAMINA.sprint * STAMINA.keeper) && near(slide1, 60 * DT * STAMINA.sprint) &&
+      STAMINA.sprint > STAMINA.run && STAMINA.run > 0 && STAMINA.rest > 0,
+      `tire(): 10 s sprinting -${sprint10.toFixed(4)}, running -${run10.toFixed(4)}, standing +${rest10.toFixed(4)}, sprint held below ${STAMINA.runFrom} px/s ${slowSprint}, ` +
+      `a keeper sprinting -${keeper10.toFixed(4)} (x${STAMINA.keeper}), 1 s sliding -${slide1.toFixed(4)}; floor ${floor}, never above ${top}`);
+  }
+
+  // -- 3 in a match: changes only on PLAY ticks, each one tire()'s; half time gives STAMINA.half back
+  {
+    const m = createMatch({ mode: 'demo', seed: 8121, stamina: true });
+    const before = new Float64Array(10);
+    let frozen = 0, frozenBad = 0, halfOk = 0, halfN = 0, live = 0, agree = 0, g = 0;
+    while (m.state !== ST.FULLTIME && g++ < 60 * 900) {
+      for (let i = 0; i < 10; i++) before[i] = m.players[i].sta;
+      const st = m.state;
+      stepMatch(m);
+      if (st === ST.HALFTIME && m.state !== ST.HALFTIME) {
+        for (let i = 0; i < 10; i++) { halfN++; if (Math.abs(m.players[i].sta - (before[i] + (1 - before[i]) * STAMINA.half)) < 1e-12) halfOk++; }
+      } else if (st !== ST.PLAY) {
+        for (let i = 0; i < 10; i++) { frozen++; if (m.players[i].sta !== before[i]) frozenBad++; }
+      } else {
+        // replay tire() on a copy of the player as he was after his update (velocity, state, sprint)
+        for (let i = 0; i < 10; i++) {
+          const p = m.players[i];
+          const c = { vx: p.vx, vy: p.vy, state: p.state, keeper: p.keeper, sta: before[i], cmd: { sprint: p.cmd.sprint } };
+          tire(c);
+          live++; if (c.sta === p.sta) agree++;
+        }
+      }
+      if (m.state === ST.HALFTIME) m.skip = true;
+    }
+    // (possession after tire() can stun a carrier or end a keeper's dive: a handful of ticks differ)
+    need(frozenBad === 0 && halfN === 10 && halfOk === 10 && agree > live * 0.995,
+      `a CPU match: stamina unchanged on ${frozen} stopped player-ticks; half time gives back ${STAMINA.half} of the missing part (${halfOk}/10); ` +
+      `${agree}/${live} live player-ticks exactly tire()'s; end ${m.players.map((p) => p.sta.toFixed(3)).join(' ')}`);
+  }
+
+  // -- 4 the AI's predicted speed is a tired player's real speed: tired players (p.sta 0.85 set by
+  //    hand; no drain without the option), each chaser's intercept (p.ai.it on interceptTime's grid,
+  //    from the perceived ball at think time and his position then, p.px / py) brackets the speed it
+  //    assumed; the real sprint speed (updatePlayer) must lie in every bracket.
+  {
+    const TIRED = 0.85, out = [0, 0];
+    const real = (sta) => {
+      const m = createMatch({ mode: 'demo', seed: 5 });
+      const p = m.teams[0].players[3];
+      p.sta = sta; p.x = FIELD.x0 + 20; p.y = FIELD.cy; p.vx = 0; p.vy = 0;
+      for (let i = 0; i < 40; i++) { p.cmd.mx = 1; p.cmd.my = 0; p.cmd.sprint = true; updatePlayer(m, p, DT); }
+      return p.vx / (m.teams[0].skill.speed * p.spd * m.speed);    // per unit of skill.speed x spd x m.speed
+    };
+    const vT = real(TIRED), vF = real(1);
+    let checked = 0, inside = 0, freshOut = 0, g = 0;
+    const m = createMatch({ mode: 'demo', seed: 8131 });
+    for (const p of m.players) p.sta = TIRED;
+    while (checked < 300 && m.state !== ST.FULLTIME && g++ < 30000) {
+      const loose = m.ball.owner === null, shot = m.ball.shotId;
+      stepMatch(m);
+      if (m.state === ST.HALFTIME) m.skip = true;
+      if (!loose || m.ball.owner !== null || m.ball.shotId !== shot || m.state !== ST.PLAY) continue;
+      for (const team of m.teams) {
+        const pc = team.perc, sk = team.skill.speed * m.speed;
+        for (let i = 1; i < 5; i++) {
+          const p = team.players[i], it = p.ai.it;
+          if (p === team.cover || !(it > 0 && it < 2.1)) continue;
+          const k = Math.round((it - 0.03) / 0.14);
+          if (Math.abs(0.03 + k * 0.14 - it) > 1e-9) continue;
+          let lo = 0, hi = 1e9;
+          for (let j = 0; j <= k; j++) {
+            const t = 0.03 + j * 0.14;
+            rollPrediction(m, pc, t, out);
+            const d = Math.hypot(out[0] - p.px, out[1] - p.py) - PLAYER.controlR;
+            if (j === k) lo = d / t; else hi = Math.min(hi, d / t);
+          }
+          const v = vT * sk * p.spd, f = vF * sk * p.spd;
+          checked++;
+          if (v >= lo - 1e-6 && v < hi + 1e-6) inside++;
+          if (!(f >= lo - 1e-6 && f < hi + 1e-6)) freshOut++;
+        }
+      }
+    }
+    const src = readFileSync(resolve(ROOT, 'src/sim/ai.js'), 'utf8');
+    const copies = (src.match(/p\.spd \* p\.sta \* S\[WSPD\]/g) || []).length, bare = (src.match(/p\.spd \* S\[WSPD\]/g) || []).length;
+    need(Math.abs(vT / vF - TIRED) < 1e-9 && checked >= 150 && inside === checked && freshOut > checked * 0.3 && copies === 3 && bare === 0,
+      `tired players (p.sta ${TIRED}): real sprint speed x${(vT / vF).toFixed(3)}; the AI's assumed speed brackets it in ${inside}/${checked} chaser intercepts ` +
+      `(a fresh player's speed falls outside ${freshOut}); ai.js has p.sta in all ${copies} speed products (keeper rush, receive run, chaser), none without`);
+  }
+
+  // -- 5 the starting profiles equal today's, field for field: club matches (1P, co-op, 2P, every
+  //    level, every club tactic), career fixtures (manager and pro, every difficulty), plain sides
+  {
+    const e = Teams.defaultEdits();
+    let n = 0, eq = 0, ordered = 0;
+    for (let lv = 0; lv < 5; lv++) {
+      for (const humans of [[true, false], [2, 0], [true, true], [false, true]]) {
+        for (const tc of [0, 1, 2]) {
+          const ed = Teams.defaultEdits();
+          Teams.setTactic(ed, 3, tc); Teams.setTactic(ed, 9, (tc + 1) % 3);
+          const sp = Teams.matchSpec(ed, 3, 9, humans, lv, 100 + lv);
+          for (let t = 0; t < 2; t++) {
+            n++;
+            const st = sp.tacSets[t][sp.tactics[t]];
+            if (same(st, sp.profiles[t]) && st !== sp.profiles[t]) eq++;
+            if (sp.tacSets[t].every((x) => Object.keys(x).join() === PROFILE_KEYS.join())) ordered++;
+          }
+        }
+      }
+    }
+    let cn = 0, ceq = 0, cai = 0;
+    for (const [mode, diff, club] of [['manager', 0, 4], ['manager', 1, 6], ['manager', 2, 1], ['player', 0, 7], ['player', 2, 6]]) {
+      const st = mode === 'manager' ? F.newCareer({ seed: 40 + club, mode, difficulty: diff, club }) :
+        F.newCareer({ seed: 40 + club, mode, difficulty: diff, club, pro: { first: 'ADAM', name: 'TESTER', pos: 2, look: 0 } });
+      F.closeWindow(st);
+      while (!F.matchSpec(st)) F.playRound(st, null);
+      const sp = F.matchSpec(st);
+      for (let t = 0; t < 2; t++) {
+        cn++;
+        if (same(sp.tacSets[t][sp.tactics[t]], sp.profiles[t])) ceq++;
+        if (same(sp.aiTacSets[t][sp.tactics[t]], sp.aiProfiles[t])) cai++;
+      }
+    }
+    let pn = 0, peq = 0, steps = true;
+    for (const k of ['easy', 'normal', 'hard', 'mate']) {
+      const set = tacticProfiles(AI[k]);
+      pn++; if (same(set[1], AI[k]) && set[1] !== AI[k]) peq++;
+      for (const t of [0, 2]) {
+        const x = set[t], b = AI[k];
+        const want = Math.min(Math.max(b.aggression + MAP.aggression[t] - MAP.aggression[1], 0), 1);
+        if (Math.abs(x.aggression - want) > 1e-12 || Math.abs(x.push - (b.push + MAP.push[t] - MAP.push[1])) > 1e-12 ||
+          Math.abs(x.drop - (b.drop + MAP.drop[t] - MAP.drop[1])) > 1e-12 || x.reaction !== b.reaction || x.speed !== b.speed) steps = false;
+      }
+    }
+    // a club's DEFENSIVE / ATTACKING sides, plain: the steps career's tactics take (teamSetup)
+    const ps = Teams.club(e, 3).lineup.map((i) => Object.assign({ fit: 100 }, Teams.club(e, 3).players[i]));
+    const tsd = teamSetup(ps, 0).profile, tsb = teamSetup(ps, 1).profile;
+    const cSteps = Math.abs((tsd.slide - tsb.slide) - (MAP.tSlide[0] - MAP.tSlide[1])) < 1e-12 && tsd.aggression === MAP.aggression[0];
+    need(eq === n && ordered === n && ceq === cn && cai === cn && peq === pn && steps && cSteps,
+      `club sides: the starting tactic's profile equals spec.profiles field for field in ${eq}/${n} (5 levels x 1P / co-op / 2P / P2 x 3 tactics; all PROFILE_KEYS order ${ordered}/${n}); ` +
+      `career fixtures ${ceq}/${cn} (plain ${cai}/${cn}); plain sides: BALANCED a copy equal to AI[...] ${peq}/${pn}, DEFENSIVE / ATTACKING move by career's steps ${steps && cSteps}`);
+  }
+
+  // -- 6 a match with tactics where nobody changes is identical to one without until the CPU's
+  //    window (TACTIC.lateFrom); a club match's starting skill is its spec profile's values
+  {
+    const e = Teams.defaultEdits();
+    let n = 0, eq = 0;
+    for (const seed of [8141, 8142, 8143]) {
+      const sp = Teams.matchSpec(e, 3, 11, [true, false], 2, seed);
+      const mk = (tac) => {
+        const o = Teams.matchOpts(sp, makeInputSlot(), null, false);
+        o.feel = true;
+        if (tac) { o.tactics = sp.tacSets; o.tactic = sp.tactics; }
+        return createMatch(o);
+      };
+      const a = mk(false), b = mk(true);
+      const pads = [{ s: seed, hold: 0, slot: a.teams[0].ctrl }], padsB = [{ s: seed, hold: 0, slot: b.teams[0].ctrl }];
+      const stop = Math.floor(2 * a.halfSeconds * TACTIC.lateFrom * 60) - 60;
+      let ha = 2166136261, hb = 2166136261, g = 0, played = 0;
+      while (played < stop && g++ < 60 * 900) {
+        drivePadsT(pads); drivePadsT(padsB);
+        if (a.state === ST.PLAY) played++;
+        stepMatch(a); stepMatch(b);
+        if (a.state === ST.HALFTIME) { a.skip = true; b.skip = true; }
+        if (a.tick % 300 === 0) { ha = hashState(ha, a); hb = hashState(hb, b); }
+      }
+      n++; if (ha === hb && same(b.teams[0].skill, sp.profiles[0]) && same(b.teams[1].skill, sp.profiles[1])) eq++;
+    }
+    need(eq === n, `club 1P matches with tactics on (nobody changes) identical to the same matches without, to ${(TACTIC.lateFrom * 100).toFixed(0)}% of the match: ${eq}/${n}`);
+  }
+
+  // -- 7 setTactic: team.skill points at the prebuilt object (no copy), nothing allocated; the
+  //    shared AI[...] objects are never written, by a whole match with changes
+  {
+    const before = JSON.stringify(AI);
+    const sets = plainSets('mate', 'hard');
+    const m = createMatch({ mode: '1p', difficulty: 'hard', seed: 8151, ctrl0: makeInputSlot(), stamina: true, tactics: sets });
+    const start = m.teams[0].skill === sets[0][1] && m.teams[1].skill === sets[1][1] && m.tactics.sets[0] !== sets[0];
+    const a = setTactic(m, 0, 2), sameT = setTactic(m, 0, 2), bad = setTactic(m, 0, 3);
+    const points = a && !sameT && !bad && m.teams[0].skill === sets[0][2] && m.tactics.cur[0] === 2 && m.tactics.note[0] === 0 && m.tactics.note[1] === 2;
+    // many switches: no growth of the heap beyond noise
+    const h0 = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 200000; i++) setTactic(m, i & 1, i % 3);
+    const grow = process.memoryUsage().heapUsed - h0;
+    setTactic(m, 0, 1); setTactic(m, 1, 1);
+    let sw = 0;
+    play(m, { skip: true, each: (mm) => { if (mm.tick % 1500 === 0) { setTactic(mm, 0, (mm.tick / 1500) % 3); sw++; } } });
+    const untouched = JSON.stringify(AI) === before && m.teams.every((t) => !Object.values(AI).includes(t.skill));
+    need(start && points && grow < 256 * 1024 && untouched && sw > 3,
+      `setTactic points team.skill at the prebuilt profile (start ${start}, switch ${points}; the same tactic or a bad one refused), 200000 switches grew the heap ${(grow / 1024).toFixed(0)} KB; ` +
+      `AI[...] unchanged after a match with ${sw} changes, never a side's skill`);
+  }
+
+  // -- 8 the CPU's late changes (CPU v CPU, both sides the CPU's): only from TACTIC.lateFrom, ATTACKING
+  //    only while losing, DEFENSIVE only from holdFrom ahead by one, at most cpuMax; a human side never
+  {
+    let att = 0, def = 0, wrong = 0, matches = 0, maxCh = 0, humanCh = 0, rolls = 0;
+    for (let i = 0; i < 40; i++) {
+      const m = createMatch({ mode: 'demo', seed: 8200 + i * 31, stamina: true, tactics: plainSets('normal', 'normal') });
+      const cur = [1, 1];
+      let g = 0;
+      while (m.state !== ST.FULLTIME && g++ < 60 * 900) {
+        if (m.state === ST.HALFTIME) m.skip = true;
+        stepMatch(m);
+        for (let t = 0; t < 2; t++) {
+          if (m.tactics.cur[t] === cur[t]) continue;
+          const hs = m.halfSeconds, played = (m.half === 1 ? 0 : 0.5) + (hs - m.time) / hs * 0.5, d = m.score[t] - m.score[1 - t];
+          const k = m.tactics.cur[t];
+          if (k === 2) { att++; if (!(played >= TACTIC.lateFrom && d < 0)) wrong++; }
+          else if (k === 0) { def++; if (!(played >= TACTIC.holdFrom && d === 1)) wrong++; }
+          else wrong++;
+          if (m.tactics.note[0] !== t || m.tactics.note[1] !== k || m.tactics.note[2] !== m.tick) wrong++;
+          cur[t] = k;
+        }
+      }
+      matches++;
+      maxCh = Math.max(maxCh, m.tactics.changes[0], m.tactics.changes[1]);
+      if (m.tactics.rolled[0] >= 0 || m.tactics.rolled[1] >= 0) rolls++;
+    }
+    // 1P: the human side (team 0) is never the CPU's, whatever the score
+    for (let i = 0; i < 6; i++) {
+      const pads = [{ s: 77 + i, hold: 0, slot: makeInputSlot() }];
+      const m = createMatch({ mode: '1p', difficulty: 'hard', seed: 8300 + i, ctrl0: pads[0].slot, stamina: true, tactics: plainSets('mate', 'hard') });
+      play(m, { skip: true, each: () => drivePadsT(pads) });
+      if (m.tactics.cur[0] !== 1 || m.tactics.changes[0] !== 0 || m.tactics.cpu[0] !== 0 || m.tactics.cpu[1] !== 1) humanCh++;
+    }
+    need(att > 5 && def > 2 && wrong === 0 && maxCh <= TACTIC.cpuMax && humanCh === 0,
+      `CPU v CPU, ${matches} matches: ${att} changes to ATTACKING (losing, from ${TACTIC.lateFrom}), ${def} to DEFENSIVE (ahead by one, from ${TACTIC.holdFrom}; rolled in ${rolls} matches), ` +
+      `${wrong} out of the rules, at most ${maxCh} a side; 1P: the human side never changed by the CPU (${6 - humanCh}/6)`);
+  }
+
+  // -- 9 career: walking out (SIM TO FULL TIME) keeps each side's tactic, the CPU's plain set on easy;
+  //    the spec's sets are never written
+  {
+    const errs = [];
+    for (const diff of [0, 2]) {
+      const st = F.newCareer({ seed: 61 + diff, mode: 'manager', difficulty: diff, club: 5 });
+      F.closeWindow(st);
+      while (!F.matchSpec(st)) F.playRound(st, null);
+      const sp = F.matchSpec(st), h = sp.human, c = 1 - h;
+      const snap = JSON.stringify(sp.tacSets);
+      const o = F.matchOpts(sp, makeInputSlot());
+      o.tactics = sp.tacSets; o.tactic = sp.tactics; o.stamina = true;
+      const m = createMatch(o);
+      for (let i = 0; i < 900; i++) stepMatch(m);
+      const pick = (sp.tactics[h] + 1) % 3;
+      setTactic(m, h, pick);
+      const set0 = sp.tacSets[h];
+      F.abandon(m, sp);
+      if (m.state !== ST.FULLTIME) errs.push('not finished');
+      if (m.tactics.cur[h] !== pick || m.teams[h].skill !== set0[pick]) errs.push(`human side lost its tactic (diff ${diff})`);
+      const cs = m.teams[c].skill, ck = m.tactics.cur[c];
+      if (cs !== (diff === 0 ? sp.aiTacSets[c][ck] : sp.tacSets[c][ck])) errs.push(`CPU side's profile (diff ${diff})`);
+      if (JSON.stringify(sp.tacSets) !== snap) errs.push('spec sets written');
+    }
+    need(errs.length === 0, `career SIM TO FULL TIME with tactics: the human's tactic holds, the CPU plays its tacSets (plain on easy), the spec untouched${errs.length ? ': ' + errs.join('; ') : ''}`);
+  }
+
+  // -- 10 determinism: both options on, the same seed twice (1P with changes, co-op, a club match)
+  {
+    const run1 = () => {
+      const pads = [{ s: 5, hold: 0, slot: makeInputSlot() }, { s: 9, hold: 0, slot: makeInputSlot() }];
+      const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 8401, ctrl0: pads[0].slot, ctrl0b: pads[1].slot, feel: true, fouls: true, stamina: true, tactics: plainSets('mate', 'normal') });
+      return play(m, { skip: true, each: (mm) => { drivePadsT(pads); if (mm.tick === 4000) setTactic(mm, 0, 2); } });
+    };
+    const a = run1(), b = run1();
+    need(a === b && nanSeen === 0, `deterministic: the same co-op match with both on and a change, twice: ${a === b}; nan ${nanSeen}`);
+  }
+  report('u', ok && nanSeen === 0, `fatigue and tactics: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

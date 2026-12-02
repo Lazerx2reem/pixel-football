@@ -31,6 +31,8 @@ const EX = 21, EY = 22;          // in: segment end for segDist(), query point f
 const OUT = 23;                  // out: segDist() / nearestOpp() distance
 // The ball's ground friction and the players' speed factor in this match (m.grip, m.speed:
 // the weather; exactly BALL.rollDecel, BALL.groundDrag and 1 without it), set once per think.
+// Every runner speed here is match.js updatePlayer's product, p.sta (fatigue: exactly 1 without
+// the opt-in `stamina`) included, so the AI's predictions use a tired player's real pace.
 const GA = 24, GK = 25, WSPD = 26;
 let _pass = null;
 
@@ -370,7 +372,7 @@ function keeperThink(m, team, opp, p, dt) {
 
   // Claim a loose ball near goal if we get there first.
   if (loose && (dg < KEEPER.rushDist || inOwnArea(team, pc)) && pc.z < KEEPER.reachZ + 10) {
-    S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd * S[WSPD]; interceptTime(p);
+    S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd * p.sta * S[WSPD]; interceptTime(p);
     const tk = S[IT], kx = S[IX], ky = S[IY];
     if (Math.sqrt((kx - gx) * (kx - gx) + (ky - gy) * (ky - gy)) < KEEPER.rushDist + 6) {
       let to = 1e9;
@@ -529,7 +531,7 @@ function jockey(m, team, p, owner, dt) {
 // it - the earliest point he reaches at run pace (sprinting when that is tight) - and once he
 // is on the ball's line ahead of it, waits there for it (no head-on rush: a hot ball ricochets).
 function receiveRun(team, p) {
-  const run = PLAYER.run * team.skill.speed * p.spd * S[WSPD];
+  const run = PLAYER.run * team.skill.speed * p.spd * p.sta * S[WSPD];
   if (S[BSP] > 1) {
     const rx = p.x - S[BX], ry = p.y - S[BY];
     const along = rx * S[BDX] + ry * S[BDY];
@@ -615,7 +617,7 @@ export function thinkTeam(m, team, dt) {
       // The locked player is only a candidate while a pass is on its way to him.
       if (!assist && i === human && p !== m.passTarget) { p.ai.it = 9; continue; }
       if (p.state !== PS.NORMAL || p.off) { p.ai.it = 9; continue; }
-      S[MAXSP] = PLAYER.sprint * sk.speed * p.spd * S[WSPD];
+      S[MAXSP] = PLAYER.sprint * sk.speed * p.spd * p.sta * S[WSPD];
       interceptTime(p);
       let t = S[IT];
       p.ai.it = t; p.ai.ix = S[IX]; p.ai.iy = S[IY];

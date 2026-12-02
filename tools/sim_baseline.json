@@ -308,5 +308,30 @@
   "hash": "e8861d8a",
   "score": "1-1",
   "ticks": 11916
+ },
+ "stamina/1p": {
+  "hash": "a26af6b2",
+  "score": "1-14",
+  "ticks": 15396
+ },
+ "tactics/1p": {
+  "hash": "b10c598a",
+  "score": "0-15",
+  "ticks": 15396
+ },
+ "tactics/coop": {
+  "hash": "34292daa",
+  "score": "3-19",
+  "ticks": 17540
+ },
+ "tactics/demo": {
+  "hash": "41f2a345",
+  "score": "1-0",
+  "ticks": 11368
+ },
+ "tactics/club": {
+  "hash": "82d41b17",
+  "score": "2-16",
+  "ticks": 16300
  }
 }

@@ -2,19 +2,20 @@
 //   frame(): poll input -> fixed 60 Hz sim ticks (accumulator) -> one interpolated draw.
 // The loop itself allocates nothing; everything it touches is created once here.
 
-import { DT, MAX_STEPS_PER_FRAME, TEAM_INFO, REPLAY } from './config.js';
+import { DT, MAX_STEPS_PER_FRAME, TEAM_INFO, REPLAY, AI } from './config.js';
 import { Renderer } from './renderer.js';
 import { Scene } from './scene.js';
 import { Input, UI, RUMBLE, OK_GUARD } from './input.js';
 import { loadKeys } from './keys.js';
 import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
-import { createMatch, stepMatch, matchOver, stageFoul } from './sim/match.js';
+import { createMatch, stepMatch, matchOver, stageFoul, setTactic } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
-import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi } from './ui.js';
+import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi, pauseRows, PAUSE_ROW } from './ui.js';
 import { Touch, TOUCH } from './touch.js';
 import { createCareerUi } from './career/ui.js';
 import { matchOpts } from './career/flow.js';
+import { tacticProfiles, tacticOf } from './career/model.js';
 import { CLUBS } from './career/data.js';
 import { createTeamsUi } from './teams/ui.js';
 import * as Teams from './teams/teams.js';
@@ -195,7 +196,10 @@ async function boot() {
     frames: 0,
     ticks: 0,
     side: -1,             // career: the human's engine team (0 home, 1 away)
-    pauseIdx: 0,          // career pause menu row: 0 RESUME, 1 SIM TO FULL TIME
+    pauseIdx: 0,          // pause menu: the cursor's row (an index into pRows)
+    pRows: new Uint8Array(4),   // pause menu: its rows this frame (PAUSE_ROW kinds; ui.js pauseRows)
+    pRowsN: 0,
+    tacPick: 1,           // pause menu: the TACTIC row's choice (0..2), applied when play resumes
     pens0: -1, pens1: -1, // the shoot-out shown when level at full time (career: the report's;
                           // 1P / 2P: the one played, m.pensScore)
     committed: false,     // career: this match's result is in the career (playRound + save)
@@ -214,6 +218,7 @@ async function boot() {
     replayPress: 0,       // input.presses when it started: any press after that ends it
     replays: 0,           // replays started (tests)
     noReplays: false,     // test hook: no replays whatever the setting (__pf.replay.off)
+    noVsCpu: false,       // test hook: club / career / cup matches without fatigue and tactics
     cond: null,           // this match's weather and time of day (src/weather.js), null = CLEAR NIGHT
     noWeather: false,     // test hook: RANDOM weather / time (friendlies, career) is CLEAR / NIGHT
     tickHook: null,       // test hook: called with the match before every tick's input.tick()
@@ -318,6 +323,17 @@ async function boot() {
     return null;
   }
 
+  // A club match against the CPU (club 1P / co-op, career, a cup match with a CPU side): fatigue
+  // (createMatch `stamina`) and in-match tactics (`tactics`: the spec's three profiles per side,
+  // each side starting on its club's tactic). Never 2 PLAYERS VERSUS, online, training, the title
+  // demo or a simulated match. (app.noVsCpu: tests only, both off.)
+  function vsCpu(o, spec) {
+    if (app.noVsCpu) return;
+    o.stamina = true;
+    o.tactics = spec.tacSets;
+    o.tactic = [tacticOf(spec.tactics[0]), tacticOf(spec.tactics[1])];
+  }
+
   function startMatch(mode, difficulty, opts) {
     // Back to the default kits, camera and keys after a career match.
     if (kitsPainted) {
@@ -355,6 +371,13 @@ async function boot() {
     if ((mode === '1p' || mode === '2p' || coop) && settings.fouls === true) o.fouls = true;
     if (opts && opts.halfSeconds) o.halfSeconds = opts.halfSeconds;
     if (opts && opts.skills) o.skills = opts.skills;
+    // Against the CPU (1 PLAYER, co-op): fatigue and in-match tactics (the difficulty profiles
+    // played as BALANCED; tests may turn either off with opts.stamina / opts.tactics false)
+    if (mode === '1p' || coop) {
+      if (!(opts && opts.stamina === false)) o.stamina = true;
+      const sk = o.skills || ['mate', difficulty || 'normal'];
+      if (!(opts && opts.tactics === false)) o.tactics = [tacticProfiles(AI[sk[0]]), tacticProfiles(AI[sk[1]])];
+    }
     // Weather only when asked for (tests: opts.weather / opts.time names); the attract match
     // and a plain start are CLEAR NIGHT, with no option passed to the engine. Tests may ask for
     // the indoor cage (opts.cage; never the attract match): CLEAR under the hall's lights.
@@ -434,6 +457,7 @@ async function boot() {
     o.feel = true;                                      // space on the ball and passing (config FEEL)
     if (settings.drawPens === true) o.pens = true;      // SHOOT-OUTS setting
     if (settings.fouls === true) o.fouls = true;        // FOULS setting
+    if (!two) vsCpu(o, spec);                           // fatigue and tactics (not 2 PLAYERS VERSUS)
     if (app.teams.cage) o.cage = true;                  // PITCH CAGE: the indoor cage
     o.weather = app.teams.cage ? cageConditions(spec.seed) : weatherFor(app.teams.weather, app.teams.time, spec.seed);
     applyConditions(o.weather);
@@ -468,6 +492,7 @@ async function boot() {
     // Cup ties the user plays: a level score goes to a played shoot-out (committed at match over).
     o.pens = spec.kind !== 'L';
     if (settings.fouls === true) o.fouls = true;        // FOULS setting (the CPU fixtures never)
+    vsCpu(o, spec);                                     // fatigue and tactics (the CPU fixtures never)
     // The weather of a played fixture: seeded from it (the CPU fixtures stay CLEAR NIGHT).
     const pw = pickWeather(spec.seed);
     o.weather = weatherFor(pw.weather, pw.time, spec.seed);
@@ -523,6 +548,7 @@ async function boot() {
     o.feel = true;                                      // space on the ball and passing (config FEEL)
     if (x.ko) o.pens = true;                            // a level knockout: a played shoot-out
     if (settings.fouls === true) o.fouls = true;        // FOULS setting (the simulated ties never)
+    if (!two) vsCpu(o, spec);                           // fatigue and tactics (not a 2P tie)
     if (app.cupHalf > 0) o.halfSeconds = app.cupHalf;   // tests
     o.weather = weatherFor('RANDOM', 'RANDOM', spec.seed);   // pickWeather(seed) (tests: CLEAR NIGHT)
     applyConditions(o.weather);
@@ -965,6 +991,32 @@ async function boot() {
     T[ACC] = 0;
   }
 
+  // ---- the pause menu ----------------------------------------------------------
+  // The side whose tactic the human sets (in-match tactics: the side that is not the CPU's), or -1.
+  function tacSide(m) {
+    const tac = m.tactics;
+    if (tac === null) return -1;
+    return tac.cpu[0] === 0 ? 0 : tac.cpu[1] === 0 ? 1 : -1;
+  }
+  // This match's pause rows into app.pRows (no TACTIC in a shoot-out); returns how many.
+  function pauseMenu(m) {
+    const pens = m.state === ST.PENS || m.pensDue;
+    app.pRowsN = pauseRows(app.pRows, !pens && tacSide(m) >= 0, app.mode === 'career' || app.cup);
+    return app.pRowsN;
+  }
+  // The menu opens on RESUME, the TACTIC row on the tactic played now.
+  function openPause(m) {
+    app.paused = true; app.pauseIdx = 0;
+    const t = tacSide(m);
+    app.tacPick = t >= 0 ? m.tactics.cur[t] : 1;
+  }
+  // Play goes on (or is simulated): a tactic changed on the TACTIC row applies now.
+  function resume(m) {
+    app.paused = false; app.pauseIdx = 0;
+    const t = tacSide(m);
+    if (t >= 0 && app.tacPick !== m.tactics.cur[t]) setTactic(m, t, app.tacPick);
+  }
+
   // ---- per-frame UI handling ------------------------------------------------
   function handleUi() {
     const m = app.match;
@@ -1131,49 +1183,41 @@ async function boot() {
       }
       return;
     }
-    if (app.paused && cup) {
-      // RESUME / SIM TO FULL TIME, as the career's
-      const up = input.take(UI.UP), down = input.take(UI.DOWN);
-      if (up || down) { app.pauseIdx = 1 - app.pauseIdx; sfx.blip(false); }
-      const ok = input.takeOk(), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
-      if (pz) { app.paused = false; app.pauseIdx = 0; sfx.blip(true); }
-      else if (q || (ok && app.pauseIdx === 1)) {
-        sfx.blip(true);
-        commitTournamentMatch(m, true);     // the rest simulated from where it is
-        recordFinished(m);                  // it has reached full time: it counts
-        app.paused = false;
-        app.pauseIdx = 0;
-        endTournamentMatch();
-      } else if (ok) { app.paused = false; app.pauseIdx = 0; sfx.blip(true); }
-      return;
-    }
-    if (app.paused && career) {
-      // RESUME / SIM TO FULL TIME (SIM SHOOT-OUT in or before a shoot-out; Q is a shortcut
-      // for the second). PAUSE is read before
-      // OK: a pad's START sets both, and must only resume. (takeOk: the ENTER that resumes does
-      // not also shoot.)
-      const up = input.take(UI.UP), down = input.take(UI.DOWN);
-      if (up || down) { app.pauseIdx = 1 - app.pauseIdx; sfx.blip(false); }
-      const ok = input.takeOk(), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
-      if (pz) { app.paused = false; app.pauseIdx = 0; sfx.blip(true); }
-      else if (q || (ok && app.pauseIdx === 1)) {
-        sfx.blip(true);
-        commitCareerMatch(m, true);     // the rest simulated from the current minute
-        recordFinished(m);              // it has reached full time: it counts
-        app.paused = false;
-        app.pauseIdx = 0;
-        careerUi.afterMatch();
-        endCareerMatch();
-      } else if (ok) { app.paused = false; app.pauseIdx = 0; sfx.blip(true); }
-      return;
-    }
     if (app.paused) {
-      if (input.take(UI.QUIT)) { toTitle(); return; }
-      // ENTER resumes, as ever; that press does not also shoot once play goes on
-      if (input.takeOk() || input.take(UI.PAUSE)) { app.paused = false; sfx.blip(true); }
+      // The pause menu, one for every match (pauseMenu builds its rows): RESUME, TACTIC (against
+      // the CPU), SIM TO FULL TIME / SIM SHOOT-OUT (career and cup) or QUIT TO TITLE (the rest).
+      // UP/DOWN move round the rows; LEFT/RIGHT or OK on TACTIC change the choice, applied when
+      // play resumes. PAUSE is read before OK: a pad's START sets both, and must only resume. Q:
+      // SIM TO FULL TIME in career and the cup, QUIT TO TITLE otherwise. (takeOk: the ENTER that
+      // resumes does not also shoot.)
+      const n = pauseMenu(m), rows = app.pRows;
+      if (app.pauseIdx >= n) app.pauseIdx = 0;
+      const up = input.take(UI.UP), down = input.take(UI.DOWN);
+      if (up || down) { app.pauseIdx = (app.pauseIdx + (down ? 1 : n - 1)) % n; sfx.blip(false); }
+      const row = rows[app.pauseIdx];
+      const l = input.take(UI.LEFT), r = input.take(UI.RIGHT);
+      if (row === PAUSE_ROW.TACTIC && (l || r)) { app.tacPick = (app.tacPick + (r ? 1 : 2)) % 3; sfx.blip(false); }
+      const ok = input.takeOk(), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
+      const sim = career || cup;
+      if (pz || (ok && row === PAUSE_ROW.RESUME)) { resume(m); sfx.blip(true); }
+      else if (ok && row === PAUSE_ROW.TACTIC) { app.tacPick = (app.tacPick + 1) % 3; sfx.blip(false); }
+      else if (sim && (q || (ok && row === PAUSE_ROW.SIM))) {
+        sfx.blip(true);
+        resume(m);                          // (a changed tactic is the one the rest is simulated with)
+        if (cup) {
+          commitTournamentMatch(m, true);   // the rest simulated from where it is
+          recordFinished(m);                // it has reached full time: it counts
+          endTournamentMatch();
+        } else {
+          commitCareerMatch(m, true);       // the rest simulated from the current minute
+          recordFinished(m);                // it has reached full time: it counts
+          careerUi.afterMatch();
+          endCareerMatch();
+        }
+      } else if (!sim && (q || (ok && row === PAUSE_ROW.QUIT))) toTitle();
       return;
     }
-    if (input.take(UI.PAUSE)) { app.paused = true; app.pauseIdx = 0; sfx.blip(false); return; }
+    if (input.take(UI.PAUSE)) { openPause(m); sfx.blip(false); return; }
     // Half time: OK skips the break from OK_GUARD into it (a shot pressed at the whistle does
     // not), and the press is dropped from the second half's kick-off.
     if (m.state === ST.HALFTIME && m.stateT >= OK_GUARD && input.takeOk()) m.skip = true;
@@ -1289,7 +1333,7 @@ async function boot() {
           const i = Math.floor((cur.stateT - RESULT_DELAY) / TOAST_TIME);
           if (i >= 0 && i < n) drawToast(renderer, app.toasts[i]);
         }
-      } else if (app.paused) drawPause(renderer, career || app.cup, app.pauseIdx, pens);
+      } else if (app.paused) drawPause(renderer, app.pRows, pauseMenu(cur), app.pauseIdx, app.tacPick, pens);
       else if (guest && app.guestMenu) drawGuestMenu(renderer);
       else if (guest && app.hostPaused) drawHostPaused(renderer);
     }
@@ -1389,7 +1433,7 @@ async function boot() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) endReplay();
     if (document.hidden && app.screen === SCREEN.MATCH && !matchOver(app.match) && app.online !== ROLE.GUEST) {
-      app.paused = true; app.pauseIdx = 0;
+      if (!app.paused) openPause(app.match);
       // online host: tell the guest now (no frame runs while the tab is hidden)
       if (app.online === ROLE.HOST) { T[FDT] = 0; T[OS] = 1; hostSend(); }
     }

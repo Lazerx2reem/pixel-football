@@ -454,7 +454,7 @@ function drive(pad) {
 
 {
   const errs = [], e = T.defaultEdits();
-  const SPEC_KEYS = ['seed', 'home', 'away', 'humans', 'difficulty', 'kits', 'players', 'profiles', 'info', 'names', 'strengths', 'tactics'];
+  const SPEC_KEYS = ['seed', 'home', 'away', 'humans', 'difficulty', 'kits', 'players', 'profiles', 'info', 'names', 'strengths', 'tactics', 'tacSets'];
   const KITSPEC_KEYS = Object.keys(kitSpec(GK_KITS[0], LOOKS[0], true));
   T.setTactic(e, 3, 2);
   const sp = T.matchSpec(e, 3, 12, [true, false], 3, 777);
@@ -482,6 +482,15 @@ function drive(pad) {
       const wantP = t ? T.levelProfile(su.profile, 3) : T.mateProfile(su.profile, 3);
       if (!same(sp.profiles[t], wantP)) errs.push(`profile ${t}`);
       if (!same(Object.keys(sp.profiles[t]), PROFILE_KEYS)) errs.push(`profile keys ${t}`);
+      // in-match tactics (6.6a): the side's profile at each tactic, built as `profiles` is; the
+      // club's own tactic's equals the profile played, field for field
+      const ts = sp.tacSets[t];
+      if (!Array.isArray(ts) || ts.length !== 3) { errs.push(`tacSets shape ${t}`); continue; }
+      for (let q = 0; q < 3; q++) {
+        const w = q === (t ? 1 : 2) ? wantP : t ? T.levelProfile(teamSetup(ps, q).profile, 3) : T.mateProfile(teamSetup(ps, q).profile, 3);
+        if (!same(ts[q], w) || !same(Object.keys(ts[q]), PROFILE_KEYS)) errs.push(`tacSets ${t}.${q}`);
+      }
+      if (ts[0] === ts[1] || ts[1] === ts[2] || ts.includes(sp.profiles[t])) errs.push(`tacSets shared objects ${t}`);
     }
     if (!same(sp.info, [{ name: 'HOL', chip: k.home.chip }, { name: TEAM_CLUBS[12].code, chip: k.away.chip }])) errs.push('info');
     if (!same(sp.strengths, [STR[3], STR[12]]) || !same(sp.tactics, [2, 1])) errs.push('strengths / tactics');
@@ -523,7 +532,7 @@ function drive(pad) {
       if ('ctrl0b' in T.matchOpts(b, s0, s1, true)) errs.push('1p has ctrl0b');
     }
   }
-  check('match-spec', errs.length === 0, `matchSpec shape, kits, names, mods (CPU tak x level), profiles (mateProfile / levelProfile), info, strengths, tactics; co-op [2, 0] (profiles as 1P, ctrl0 + ctrl0b on team 0); ` +
+  check('match-spec', errs.length === 0, `matchSpec shape, kits, names, mods (CPU tak x level), profiles (mateProfile / levelProfile), info, strengths, tactics, tacSets (each tactic's profile; the club's own equals the profile); co-op [2, 0] (profiles as 1P, ctrl0 + ctrl0b on team 0); ` +
     `matchOpts 1p and 2p (engine difficulty per level, mateDefend for human sides, autoSwitch for sides with a slot); bad args -> null` +
     (errs.length ? ' :: ' + errs.join('; ') : ''));
 }
@@ -679,7 +688,7 @@ function drive(pad) {
   let out = '', okv = false;
   try {
     out = execFileSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
-    okv = /62\/62 cases identical/.test(out);   // 34 + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls cases
+    okv = /67\/67 cases identical/.test(out);   // 34 + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls + 5 fatigue / tactics cases
   } catch (err) { out = String(err.stdout || err.message); }
   const last = out.trim().split('\n').pop();
   check('fingerprint', okv, `tools/sim_fingerprint.mjs: ${last}`);

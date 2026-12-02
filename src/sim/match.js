@@ -4,7 +4,7 @@
 
 import {
   DT, FIELD, WALL_PAD, BOARD_H, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, AI, FORMATION,
-  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R,
+  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R, STAMINA, TACTIC,
 } from '../config.js';
 import { Rng } from './rng.js';
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
@@ -49,6 +49,8 @@ function makePlayer(team, idx) {
     sheet: team.idx * 4 + (idx === 0 ? 3 : (idx - 1) % 3),
     // Per-player multipliers (career): pace, shot error, shot power, pass error, tackling.
     spd: D, aim: D, pow: D, pas: D, tak: D,
+    // fatigue (m.stamina): the speed multiplier, 1 fresh .. STAMINA.floor; exactly 1 without it
+    sta: D,
     x: D, y: D, px: D, py: D, vx: D, vy: D, fx: D, fy: D,
     state: PS.NORMAL, stateT: D, stateDur: D,
     sdx: D, sdy: D, slideV0: D, slideV1: D, slideHit: false,
@@ -79,7 +81,7 @@ function makePlayer(team, idx) {
     },
   };
   const c = p.cmd, a = p.ai;
-  p.spd = 1; p.aim = 1; p.pow = 1; p.pas = 1; p.tak = 1;
+  p.spd = 1; p.aim = 1; p.pow = 1; p.pas = 1; p.tak = 1; p.sta = 1;
   p.x = p.y = p.px = p.py = p.vx = p.vy = p.fy = 0; p.fx = team.side;
   p.stateT = p.stateDur = p.sdx = p.sdy = p.slideV0 = p.slideV1 = 0;
   p.kickCd = p.stealCd = p.kickAnim = p.charge = p.animT = 0;
@@ -223,6 +225,18 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        the fouling side defends (pens.js startPenalty, m.pk), then PLAY with
 //                        the ball struck. m.fouls = fouls committed per team (Uint8Array(2));
 //                        absent or false: null, and every path is exactly as without it.
+//   stamina    bool      fatigue (docs/specs/phase6-6a-fatigue-tactics.md, config STAMINA): each
+//                        player's p.sta drains while he sprints or runs and recovers while he walks
+//                        or stands (tire, in PLAY only), half time gives part of it back
+//                        (halfRest); p.sta multiplies his speed (updatePlayer, and the AI's copies
+//                        of that product). m.stamina. Absent or false: p.sta stays exactly 1.
+//   tactics    [[d, b, a], [d, b, a]]  in-match tactics (the same spec, config TACTIC): per side
+//                        the DEFENSIVE / BALANCED / ATTACKING profiles (keys: PROFILE_KEYS), built
+//                        before kick-off; they replace `profiles` / `skills`. tactic [i0, i1] (0..2,
+//                        default [1, 1]) picks each side's starting one. A change (setTactic for a
+//                        human, cpuTactics for the CPU's side late in the match) only points
+//                        team.skill at another of them. m.tactics (see makeTactics); absent: null,
+//                        and every path is exactly as without it.
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
@@ -245,6 +259,8 @@ export function createMatch(opts) {
   if (opts.skills) { s0 = opts.skills[0]; s1 = opts.skills[1]; }
   let k0 = AI[s0], k1 = AI[s1];
   if (opts.profiles) { k0 = checkProfile(opts.profiles[0]); k1 = checkProfile(opts.profiles[1]); }
+  const tac = opts.tactics ? makeTactics(opts.tactics, opts.tactic) : null;
+  if (tac !== null) { k0 = tac.sets[0][tac.cur[0]]; k1 = tac.sets[1][tac.cur[1]]; }
 
   const m = {
     mode, difficulty: diff, rng: new Rng(opts.seed || 1), tick: 0,
@@ -278,6 +294,8 @@ export function createMatch(opts) {
     cage: !!opts.cage,              // opt-in `cage` (see above)
     fouls: opts.fouls ? new Uint8Array(2) : null,   // opt-in `fouls`: fouls committed per team (see above)
     drill: opts.drill ? makeDrill(opts.drill) : null,     // opt-in `drill` (see above)
+    stamina: !!opts.stamina,        // opt-in `stamina` (see above)
+    tactics: tac,                   // opt-in `tactics` (see above, makeTactics)
   };
   m.grip = 1; m.speed = 1; m.windX = 0; m.windY = 0;
   if (opts.weather) {
@@ -311,6 +329,9 @@ export function createMatch(opts) {
   for (let t = 0; t < 2; t++) {
     m.teams[t].autoSwitch = !!(opts.autoSwitch && opts.autoSwitch[t]);
     m.teams[t].mateDefend = !!(opts.mateDefend && opts.mateDefend[t]);
+    // tactics: the CPU's side is the one with no human at kick-off (fixed for the match: a human
+    // who leaves later - SIM TO FULL TIME - keeps his side's tactic, never handed to cpuTactics)
+    if (tac !== null) tac.cpu[t] = m.teams[t].ctrl === null && m.teams[t].h2.ctrl === null ? 1 : 0;
   }
   if (m.pens || m.fouls !== null) m.pk = makePens(m);     // (fouls: a penalty uses it too)
   setupKickoff(m, 0);
@@ -370,6 +391,87 @@ function num(v, key) {
 function checkProfile(k) {
   for (let i = 0; i < PROFILE_KEYS.length; i++) num(k[PROFILE_KEYS[i]], PROFILE_KEYS[i]);
   return k;
+}
+
+// ---- in-match tactics (opt-in createMatch `tactics`) ------------------------------------------
+// m.tactics, built once at createMatch with every field in its final type:
+//   sets      [[d, b, a], [d, b, a]]  each side's three profiles (fresh arrays; the objects are the
+//             caller's, never written)
+//   cur       Uint8Array(2)   each side's tactic now (0 DEFENSIVE, 1 BALANCED, 2 ATTACKING)
+//   cpu       Uint8Array(2)   1: the CPU's side (no human at kick-off), changed by cpuTactics
+//   changes   Uint8Array(2)   changes cpuTactics has made (at most TACTIC.cpuMax)
+//   rolled    Int16Array(2)   the goal total at the CPU's last DEFENSIVE roll (-1 none)
+//   note      Int32Array(3)   the last change, for the HUD: [team, tactic, tick] (team -1: none)
+function makeTactics(T, start) {
+  const sets = [];
+  for (let t = 0; t < 2; t++) {
+    const s = T[t];
+    if (!Array.isArray(s) || s.length !== 3) throw new Error('createMatch: tactics needs three profiles per side');
+    sets.push([checkProfile(s[0]), checkProfile(s[1]), checkProfile(s[2])]);
+  }
+  const cur = new Uint8Array(2);
+  for (let t = 0; t < 2; t++) {
+    const k = start ? start[t] : 1;
+    if (!(k === 0 || k === 1 || k === 2)) throw new Error(`createMatch: bad tactic ${k}`);
+    cur[t] = k;
+  }
+  const rolled = new Int16Array(2), note = new Int32Array(3);
+  rolled[0] = -1; rolled[1] = -1; note[0] = -1; note[2] = -100000;
+  return { sets, cur, cpu: new Uint8Array(2), changes: new Uint8Array(2), rolled, note };
+}
+
+// Side t plays tactic k from now on (0 DEFENSIVE, 1 BALANCED, 2 ATTACKING): team.skill points at
+// that prebuilt profile (nothing allocated, nothing copied) and the HUD note starts, when it is a
+// change. The pause menu's choice for the human's side (main.js), cpuTactics for the CPU's.
+export function setTactic(m, t, k) {
+  const tac = m.tactics;
+  if (tac === null || !(k === 0 || k === 1 || k === 2) || !(t === 0 || t === 1) || tac.cur[t] === k) return false;
+  tac.cur[t] = k;
+  m.teams[t].skill = tac.sets[t][k];
+  tac.note[0] = t; tac.note[1] = k; tac.note[2] = m.tick;
+  return true;
+}
+
+// The CPU's side manages the end of the match (every PLAY tick): from TACTIC.lateFrom of the match
+// it goes ATTACKING while losing; from TACTIC.holdFrom, winning by exactly one, it may go DEFENSIVE
+// (one m.rng roll per score). At most TACTIC.cpuMax changes. A human side is never touched.
+function cpuTactics(m) {
+  const tac = m.tactics, hs = m.halfSeconds;
+  const played = (m.half === 1 ? 0 : 0.5) + (hs - m.time) / hs * 0.5;
+  if (played < TACTIC.lateFrom) return;
+  for (let t = 0; t < 2; t++) {
+    if (tac.cpu[t] === 0 || tac.changes[t] >= TACTIC.cpuMax) continue;
+    const d = m.score[t] - m.score[1 - t];
+    if (d < 0) {
+      if (tac.cur[t] !== 2 && setTactic(m, t, 2)) tac.changes[t]++;
+    } else if (d === 1 && played >= TACTIC.holdFrom && tac.cur[t] !== 0) {
+      const goals = m.score[0] + m.score[1];
+      if (tac.rolled[t] !== goals) {
+        tac.rolled[t] = goals;
+        if (m.rng.next() < TACTIC.holdChance && setTactic(m, t, 0)) tac.changes[t]++;
+      }
+    }
+  }
+}
+
+// ---- fatigue (opt-in createMatch `stamina`) -----------------------------------------------------
+// One live tick of a player's stamina (after updatePlayer): see config STAMINA. (dt is always DT,
+// read here: no fractional argument boxed per call.) (exported for tools/engine_test.mjs)
+export function tire(p) {
+  const v2 = p.vx * p.vx + p.vy * p.vy, R = STAMINA.runFrom;
+  let d;
+  if (p.state === PS.SLIDE || p.state === PS.DIVE || (p.cmd.sprint && v2 > R * R)) d = -STAMINA.sprint;
+  else if (v2 > R * R) d = -STAMINA.run;
+  else d = STAMINA.rest;
+  if (d < 0 && p.keeper) d *= STAMINA.keeper;
+  let s = p.sta + d * DT;
+  if (s > 1) s = 1; else if (s < STAMINA.floor) s = STAMINA.floor;
+  p.sta = s;
+}
+
+// Half time: every player gets back STAMINA.half of what he is missing.
+function halfRest(m) {
+  for (let i = 0; i < 10; i++) { const p = m.players[i]; p.sta += (1 - p.sta) * STAMINA.half; }
 }
 
 // ---- statistics -------------------------------------------------------------
@@ -741,7 +843,8 @@ export function updatePlayer(m, p, dt) {   // (used by pens.js)
     let ml = Math.sqrt(mx * mx + my * my);
     if (ml > 1) { mx /= ml; my /= ml; ml = 1; }
     let max = p.keeper ? (c.sprint ? PLAYER.sprint * 0.95 : KEEPER.speed) : (c.sprint ? PLAYER.sprint : PLAYER.run);
-    max *= team.skill.speed * p.spd * m.speed;
+    // (p.sta: fatigue, exactly 1 without it; the AI's copies of this product in ai.js match it)
+    max *= team.skill.speed * p.spd * p.sta * m.speed;
     if (hasBall) max *= c.sprint ? PLAYER.ballSprintMul : PLAYER.ballRunMul;
     if (p.charging) max *= PLAYER.chargeMoveMul;
     if (p.holding) max *= 0.5;
@@ -1559,6 +1662,8 @@ function simulate(m, dt, live) {
     p.px = p.x; p.py = p.y;
     if (!p.off) updatePlayer(m, p, dt);
   }
+  // fatigue (m.stamina): only while the clock runs (live ticks are PLAY ticks)
+  if (live && m.stamina) for (let i = 0; i < 10; i++) { const p = m.players[i]; if (!p.off) tire(p); }
   separatePlayers(m);
   updateBall(m, dt);
   if (m.state === ST.PLAY && !m.ball.out && m.ball.inGoal === 0) possession(m);
@@ -1670,6 +1775,7 @@ export function stepMatch(m) {
         // (fouls: a penalty kick in flight is played out first; the half ends after it)
         if (m.time <= 0) { m.time = 0; if (m.fouls === null || !m.pk.flight) endHalf(m); }
       }
+      if (m.tactics !== null && m.state === ST.PLAY) cpuTactics(m);   // tactics: the CPU's late changes
       break;
     case ST.GOAL:
       simulate(m, dt, false);
@@ -1687,6 +1793,7 @@ export function stepMatch(m) {
       if (m.stateT >= MATCH.halftimeDelay || (m.skip && m.stateT > 0.6)) {
         m.teams[0].side = -m.teams[0].side; m.teams[1].side = -m.teams[1].side;
         m.half = 2; m.time = m.halfSeconds;
+        if (m.stamina) halfRest(m);       // fatigue: half time gives some of it back
         setupKickoff(m, 1 - m.firstKick);
       }
       break;

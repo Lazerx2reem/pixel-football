@@ -11,9 +11,12 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, setTactic } from '../src/sim/match.js';
 import { ST } from '../src/sim/defs.js';
+import { AI } from '../src/config.js';
 import { conditions } from '../src/weather.js';
+import { tacticProfiles } from '../src/career/model.js';
+import * as Teams from '../src/teams/teams.js';
 
 const BASELINE = resolve(dirname(fileURLToPath(import.meta.url)), 'sim_baseline.json');
 const f64 = new Float64Array(1), u32 = new Uint32Array(f64.buffer);
@@ -41,6 +44,8 @@ function hashState(h, m) {
   h = mix(h, m.teams[0].selected); h = mix(h, m.teams[1].selected);
   if (m.teams[0].h2.ctrl !== null) h = mix(h, m.teams[0].h2.selected);   // co-op cases only
   if (m.fouls !== null) { h = mix(h, m.fouls[0]); h = mix(h, m.fouls[1]); }   // fouls cases only
+  if (m.stamina) for (const p of m.players) h = mix(h, p.sta);                // stamina cases only
+  if (m.tactics !== null) { h = mix(h, m.tactics.cur[0]); h = mix(h, m.tactics.cur[1]); }   // tactics cases only
   return h;
 }
 
@@ -78,11 +83,28 @@ function run(c) {
   if (c.coop) opts.ctrl0b = p1.slot;        // co-op: P2 is team 0's second human (mode '1p')
   if (c.cage) opts.cage = true;
   if (c.fouls) opts.fouls = true;
+  if (c.stamina) opts.stamina = true;
+  if (c.tactics) {
+    // plain sides: the AI[...] profiles as BALANCED (as main.js startMatch); a club match: the
+    // spec's three profiles per side, each side on its club's tactic (as main.js vsCpu)
+    if (c.club) {
+      const spec = Teams.matchSpec(Teams.defaultEdits(), c.club[0], c.club[1], [c.mode !== 'demo', false], 2, c.seed);
+      Object.assign(opts, Teams.matchOpts(spec, opts.ctrl0, null, false));
+      opts.tactics = spec.tacSets; opts.tactic = spec.tactics;
+      if (c.feel) opts.feel = true;
+      if (c.stamina) opts.stamina = true;
+      if (c.autoSwitch) opts.autoSwitch = c.autoSwitch;
+    } else {
+      const sk = c.skills || (c.mode === 'demo' ? ['normal', 'normal'] : ['mate', c.difficulty]);
+      opts.tactics = [tacticProfiles(AI[sk[0]]), tacticProfiles(AI[sk[1]])];
+    }
+  }
   const m = createMatch(opts);
   let h = 2166136261, guard = 0;
   while (m.state !== ST.FULLTIME) {
     if (m.state === ST.HALFTIME && (c.seed & 1)) m.skip = true;
     if (c.mode !== 'demo') { drive(p0); if (c.mode === '2p' || c.coop) drive(p1); }
+    if (c.switchAt) for (const [tk, t, k] of c.switchAt) if (m.tick === tk) setTactic(m, t, k);   // the pause menu's change
     stepMatch(m);
     if (m.tick % 600 === 0) h = hashState(h, m);
     if (++guard > 60 * 900) throw new Error(`match did not finish: ${c.id}`);
@@ -127,6 +149,15 @@ cases.push({ id: 'fouls/2p', mode: '2p', difficulty: 'normal', seed: 9808, feel:
 cases.push({ id: 'fouls/demo', mode: 'demo', difficulty: 'normal', seed: 9901, skills: ['hard', 'hard'], fouls: true });
 cases.push({ id: 'fouls/coop', mode: '1p', difficulty: 'normal', seed: 10014, feel: true, coop: true, fouls: true });
 cases.push({ id: 'fouls/cage', mode: '2p', difficulty: 'normal', seed: 10187, feel: true, cage: true, fouls: true });
+// Opt-in fatigue and in-match tactics (createMatch stamina / tactics; docs/specs/phase6-6a-fatigue-
+// tactics.md), appended after the 62 above: stamina alone; both in 1P with the human changing
+// tactic mid-match (setTactic, as the pause menu); co-op; a CPU v CPU match where the CPU's late
+// change happens (both sides are the CPU's); a club match (the spec's three profiles per side).
+cases.push({ id: 'stamina/1p', mode: '1p', difficulty: 'normal', seed: 10301, feel: true, stamina: true });
+cases.push({ id: 'tactics/1p', mode: '1p', difficulty: 'hard', seed: 10313, feel: true, fouls: true, stamina: true, tactics: true, switchAt: [[3000, 0, 2], [9000, 0, 0]] });
+cases.push({ id: 'tactics/coop', mode: '1p', difficulty: 'easy', seed: 10331, feel: true, coop: true, stamina: true, tactics: true, switchAt: [[5000, 0, 0]] });
+cases.push({ id: 'tactics/demo', mode: 'demo', difficulty: 'normal', seed: 10357, stamina: true, tactics: true });
+cases.push({ id: 'tactics/club', mode: '1p', difficulty: 'normal', seed: 10369, feel: true, stamina: true, tactics: true, club: [3, 11], autoSwitch: [true, false] });
 
 const out = {};
 for (const c of cases) out[c.id] = run(c);
