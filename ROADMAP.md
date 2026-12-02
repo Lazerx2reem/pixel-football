@@ -73,7 +73,7 @@ Order changed: 3.2 co-op first (the tournament offers co-op), then 3.1, then 3.3
 - **Online:** no shoot-outs or stats page; online matches are not recorded. The first real `npm run server` may trigger the macOS incoming-connections prompt (the user's choice).
 - **Replay length** (~9.3 s) and **auto-switch eagerness** were never confirmed by the user.
 - **Stray file outside the project:** an empty `smoke.mjs` in the system temp folder, left by a Phase 4 agent (path in local memory). The user was told; delete only if they say so.
-- **Flaky checks:** "title: 60 fps" and the per-frame allocation checks (1P, co-op, shoot-out, drill, online host). Re-run once before investigating. The drill one once read 205 B/frame, then 13.
+- **Flaky checks:** "title: 60 fps" and the per-frame allocation checks (1P, co-op, shoot-out, drill, online host). Re-run once before investigating. The drill one once read 205 B/frame, then 13. The online host check has the thinnest margin: about 20 B/frame always sits at `runFrame`'s entry line on the host (since at least sw v19), so a busy machine can push its best window past 32 (36.4 once at v20, then 23.0 on the re-run). Worth a look if it starts failing twice in a row.
 
 ## Phase 6: the user's picks (4 Dec 2026, IN PROGRESS)
 The user asked "what new things can we add/improve?" and picked these from a menu, answering follow-up questions. Each step gets a spec `docs/specs/phase6-N-<name>.md` (the spec wins over this list), one Opus agent, my verification, then a local commit. **Push only with the user's OK, at the end.**
