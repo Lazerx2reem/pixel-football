@@ -431,39 +431,153 @@ async function runSuite(browser) {
     check('result panel: ENTER pressed at the final whistle and held, or pressed as the panel appears (1.75 s), does not skip it; a fresh press 1 s in plays the rematch',
       ft.whistle.same && ft.whistle.st === 5 && ft.early.same && ft.early.st === 5 && ft.held.same && ft.held.st === 5 && ft.held.t >= 2.6 &&
       !ft.re.same && !ft.re.tag && ft.re.st !== 5 && ft.re.screen === 1, JSON.stringify(ft));
-    // a goal replay: a press in its first 0.4 s is let go; one after ends it
-    const rp = await page.evaluate(() => {
+    // a goal replay (phase 6, quicker replays): a tap does not skip it, a 0.5 s hold does; ENTER
+    // pressed as it starts (its first 0.4 s) or held from before it counts only once pressed again
+    await page.evaluate(() => {
       const { ST } = __pf, F = 1000 / 60;
-      const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Enter', key: 'Enter' }));
-      __pf.replay.off = false;
-      __pf.start('1p', 'normal', { seed: 5 });
-      const m = __pf.match, b = m.ball;
-      let g = 0;
-      const toPlay = () => { while (m.state !== ST.PLAY && g++ < 4000) { m.skip = true; __pf.step(1); } };
-      toPlay();
-      for (let k = 0; k < 260 && g < 4000; k++) { __pf.step(1); toPlay(); }
-      const dir = m.teams[0].side, gx = dir > 0 ? 512 : 64;
-      for (let t = 0; t < 2; t++) for (let i = 1; i < 5; i++) { const o = m.teams[t].players[i]; o.x = o.px = 288 - dir * (t ? 90 : 10); o.y = o.py = 100 + i * 40; o.vx = o.vy = 0; }
-      const kp = m.teams[1].players[0]; kp.kickCd = 3; kp.y = kp.py = 150;
-      b.owner = null; b.x = b.px = gx - dir * 42; b.y = b.py = 192; b.z = b.pz = 0; b.vx = 300 * dir; b.vy = 0; b.vz = 0; b.spin = 0;
-      b.out = false; b.inGoal = 0; b.lastTouch = m.teams[0].players[4]; b.shotId++;
-      g = 0; while (m.state !== ST.GOAL && g++ < 240) __pf.step(1);
-      const goal = m.state === ST.GOAL;
-      g = 0; while (!__pf.replay.active && g++ < 300) __pf.drive(1, F);
-      const on = __pf.replay.active, r = __pf.replay.r;
-      const e0 = r.elapsed;
-      key('keydown'); __pf.drive(3, F); key('keyup');
-      const early = { active: __pf.replay.active, at: e0 };
-      g = 0; while (__pf.replay.active && r.elapsed < 0.5 && g++ < 200) __pf.drive(1, F);
-      const e1 = r.elapsed;
-      key('keydown'); __pf.drive(2, F);
-      const late = { active: __pf.replay.active, at: e1, shoot: __pf.slot.shoot };
-      key('keyup');
-      __pf.replay.off = true;
-      return { goal, on, early, late };
+      window.__ckey = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code }));
+      // a fresh match of `mode`, a goal for team 0 (`before()` runs as it goes in), then frames
+      // until its replay is `el` s in
+      window.__rpGoal = (mode, el, before) => {
+        __pf.replay.off = false;
+        __pf.start(mode, 'normal', { seed: 5 });
+        const m = __pf.match, b = m.ball;
+        let g = 0;
+        const toPlay = () => { while (m.state !== ST.PLAY && g++ < 4000) { m.skip = true; __pf.step(1); } };
+        toPlay();
+        for (let k = 0; k < 260 && g < 4000; k++) { __pf.step(1); toPlay(); }
+        const dir = m.teams[0].side, gx = dir > 0 ? 512 : 64;
+        for (let t = 0; t < 2; t++) for (let i = 1; i < 5; i++) { const o = m.teams[t].players[i]; o.x = o.px = 288 - dir * (t ? 90 : 10); o.y = o.py = 100 + i * 40; o.vx = o.vy = 0; }
+        const kp = m.teams[1].players[0]; kp.kickCd = 3; kp.y = kp.py = 150;
+        b.owner = null; b.x = b.px = gx - dir * 42; b.y = b.py = 192; b.z = b.pz = 0; b.vx = 300 * dir; b.vy = 0; b.vz = 0; b.spin = 0;
+        b.out = false; b.inGoal = 0; b.lastTouch = m.teams[0].players[4]; b.shotId++;
+        g = 0; while (m.state !== ST.GOAL && g++ < 240) __pf.step(1);
+        const goal = m.state === ST.GOAL;
+        if (before) before();
+        g = 0; while (!__pf.replay.active && g++ < 300) __pf.drive(1, F);
+        const r = __pf.replay.r;
+        while (__pf.replay.active && r.elapsed < el - 1e-9 && g++ < 1000) __pf.drive(1, F);
+        return goal && __pf.replay.active;
+      };
+      // `code` held for at most n frames, or until the replay ends: the frames it took
+      window.__holdKey = (code, n) => {
+        __ckey('keydown', code);
+        let f = 0;
+        while (__pf.replay.active && f < n) { __pf.drive(1, F); f++; }
+        __ckey('keyup', code); __pf.drive(1, F);
+        return f;
+      };
     });
-    check('goal replay: ENTER pressed as it starts (in its first 0.4 s) is let go and the replay plays on; a press 0.5 s in ends it (and is no shot)',
-      rp.goal && rp.on && rp.early.at < 0.1 && rp.early.active && rp.late.at >= 0.5 && !rp.late.active && !rp.late.shoot, JSON.stringify(rp));
+    const rp = await page.evaluate(() => {
+      const F = 1000 / 60, r = __pf.replay.r;
+      const on = __rpGoal('1p', 0);
+      const e0 = r.elapsed;
+      __ckey('keydown', 'Enter'); __pf.drive(3, F);
+      const early = { active: __pf.replay.active, at: e0, skipT: __pf.app.skipT };
+      __pf.drive(27, F); __ckey('keyup', 'Enter'); __pf.drive(1, F);
+      const late = { active: __pf.replay.active, at: r.elapsed, skipT: __pf.app.skipT };
+      __ckey('keydown', 'Enter'); __pf.drive(3, F); __ckey('keyup', 'Enter'); __pf.drive(20, F);
+      const tap = { active: __pf.replay.active, skipT: __pf.app.skipT };
+      __ckey('keydown', 'Enter');
+      let n = 0;
+      while (__pf.replay.active && n < 60) { __pf.drive(1, F); n++; }
+      __pf.drive(20, F);                           // held on into play: no shot
+      const t = __pf.match.teams[0], p = t.players[t.selected];
+      const hold = { active: __pf.replay.active, frames: n, shoot: __pf.slot.shoot, charging: !!p.charging, paused: __pf.app.paused };
+      __ckey('keyup', 'Enter');
+      // ENTER held as the goal goes in (a shot charging), on into the replay
+      const on2 = __rpGoal('1p', 0, () => __ckey('keydown', 'Enter'));
+      __pf.drive(60, F);
+      const stale = { on: on2, active: __pf.replay.active, skipT: __pf.app.skipT, at: r.elapsed };
+      __ckey('keyup', 'Enter');
+      __pf.replay.off = true;
+      return { on, early, late, tap, hold, stale };
+    });
+    check('goal replay: ENTER pressed as it starts (its first 0.4 s) is let go, held on to 0.5 s it does not skip; a tap 0.5 s in does not; a 0.5 s hold does (and is no shot); held from before the goal it does not count (1 s)',
+      rp.on && rp.early.at < 0.1 && rp.early.active && rp.late.active && rp.late.skipT === 0 && rp.late.at >= 0.5 && rp.tap.active && rp.tap.skipT === 0 &&
+      !rp.hold.active && Math.abs(rp.hold.frames - 30) <= 1 && !rp.hold.shoot && !rp.hold.charging && !rp.hold.paused &&
+      rp.stale.on && rp.stale.active && rp.stale.skipT === 0 && rp.stale.at > 0.95, JSON.stringify(rp));
+    // which keys skip: in 1 player ENTER, the numpad's ENTER, SPACE (PASS), J and C (his PASS
+    // extra); not K (SPRINT) or D (move); in 2 players also P2's PASS (,), not his SHOOT (.)
+    const which = await page.evaluate(() => {
+      const out = {};
+      for (const [mode, code] of [['1p', 'NumpadEnter'], ['1p', 'Space'], ['1p', 'KeyJ'], ['1p', 'KeyC'], ['1p', 'KeyK'], ['1p', 'KeyD'],
+        ['2p', 'Comma'], ['2p', 'Space'], ['2p', 'Enter'], ['2p', 'Period']]) {
+        const on = __rpGoal(mode, 0.5);
+        const f = __holdKey(code, 45);
+        out[mode + ' ' + code] = on ? (__pf.replay.active ? 'no' : f) : 'no replay';
+        __pf.replay.end();
+      }
+      __pf.replay.off = true;
+      return out;
+    });
+    const skips = (k) => typeof which[k] === 'number' && Math.abs(which[k] - 30) <= 1;
+    check('goal replay: held 0.5 s, NUMPAD ENTER, SPACE, J and C (P1 PASS) skip it in 1P, K and D do not; in 2P P2\'s PASS (,), SPACE and ENTER skip, P2\'s SHOOT (.) does not',
+      skips('1p NumpadEnter') && skips('1p Space') && skips('1p KeyJ') && skips('1p KeyC') && which['1p KeyK'] === 'no' && which['1p KeyD'] === 'no' &&
+      skips('2p Comma') && skips('2p Space') && skips('2p Enter') && which['2p Period'] === 'no', JSON.stringify(which));
+    // the hints: 1 player HOLD ENTER - SKIP, 2 players HOLD SPACE OR ENTER - SKIP (screenshots)
+    const hint1 = await page.evaluate(() => __rpGoal('1p', 0.5));
+    const h1 = await R.texts(), h1p = await R.pal('replay-hint-1p'), h1i = await R.issues(/HOLD/);
+    await page.evaluate(() => __pf.replay.end());
+    const hint2 = await page.evaluate(() => __rpGoal('2p', 0.5));
+    const h2 = await R.texts(), h2p = await R.pal('replay-hint-2p'), h2i = await R.issues(/HOLD/);
+    await page.evaluate(() => { __pf.replay.end(); __pf.replay.off = true; });
+    check('goal replay hints: HOLD ENTER - SKIP in 1P, HOLD SPACE OR ENTER - SKIP in 2P; palette-exact, clear of the HUD',
+      hint1 && hint2 && /\|HOLD ENTER - SKIP\|/.test('|' + h1 + '|') && /\|HOLD SPACE OR ENTER - SKIP\|/.test('|' + h2 + '|') && h1p.off === 0 && h2p.off === 0 &&
+      h1i.length === 0 && h2i.length === 0, `${h1} / ${h2}; ${h1p.off} + ${h2p.off} off-palette px; ${h1i.concat(h2i).join('; ')}`);
+    // a pad: A held 0.5 s skips, a tap of A does not, nor B (SHOOT) held; A held from before the
+    // goal counts only once let go; START skips at once; the hint says HOLD A - SKIP
+    await page.evaluate(() => {
+      const btn = () => ({ pressed: false, value: 0 });
+      window.__fakePads = [{ index: 0, id: 'fake', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, btn) }];
+      navigator.getGamepads = () => window.__fakePads;
+      __pf.input.pads = 1;
+    });
+    const pad = await page.evaluate(() => {
+      const F = 1000 / 60, b = window.__fakePads[0].buttons, r = __pf.replay.r;
+      const btnFrames = (i, n) => { b[i].pressed = true; let f = 0; while (__pf.replay.active && f < n) { __pf.drive(1, F); f++; } b[i].pressed = false; __pf.drive(1, F); return f; };
+      const on = __rpGoal('1p', 0.5);
+      btnFrames(0, 2); __pf.drive(10, F);
+      const tap = { active: __pf.replay.active, last: __pf.input.lastPad };
+      btnFrames(1, 45);
+      const shootHeld = __pf.replay.active;
+      const hold = btnFrames(0, 45);
+      const holdOk = !__pf.replay.active;
+      // A held as the goal goes in, on into the replay
+      const on2 = __rpGoal('1p', 0, () => { b[0].pressed = true; });
+      __pf.drive(60, F);
+      const stale = { active: __pf.replay.active, skipT: __pf.app.skipT, at: r.elapsed };
+      b[0].pressed = false; __pf.drive(2, F);
+      const again = btnFrames(0, 45);
+      const againOk = !__pf.replay.active;
+      // START (button 9): at once
+      const on3 = __rpGoal('1p', 0.5);
+      const st = btnFrames(9, 1);
+      const start = { active: __pf.replay.active, frames: st, paused: __pf.app.paused };
+      __pf.replay.off = true;
+      return { on, tap, shootHeld, hold, holdOk, on2, stale, again, againOk, on3, start };
+    });
+    check('goal replay, a pad: a tap of A and B held do not skip; A held 0.5 s does; A held from before the goal counts only once let go and pressed again; START skips at once (no pause)',
+      pad.on && pad.tap.active && pad.tap.last && pad.shootHeld && pad.holdOk && Math.abs(pad.hold - 30) <= 1 && pad.on2 && pad.stale.active && pad.stale.skipT === 0 &&
+      pad.stale.at > 0.95 && pad.againOk && Math.abs(pad.again - 30) <= 1 && pad.on3 && !pad.start.active && pad.start.frames === 1 && !pad.start.paused, JSON.stringify(pad));
+    // the pad's hint, and its bar filling (A held: the frame grabbed as the hold passes 0.2 s)
+    const hintP = await page.evaluate(() => { const ok = __rpGoal('1p', 0.5); window.__fakePads[0].buttons[1].pressed = true; __pf.drive(2, 1000 / 60); window.__fakePads[0].buttons[1].pressed = false; __pf.drive(2, 1000 / 60); return ok && __pf.input.lastPad; });
+    const hp = await R.texts(), hpp = await R.pal('replay-hint-pad'), hpi = await R.issues(/HOLD/);
+    const barP = await page.evaluate(() => {
+      const F = 1000 / 60, b = window.__fakePads[0].buttons;
+      b[0].pressed = true;
+      let f = 0;
+      while (__pf.replay.active && __pf.app.skipT < 0.25 && f++ < 40) __pf.drive(1, F);
+      const L = __pf.layout();
+      const bar = L.items.filter((i) => i.k === 'g' && i.s === 'bar' && i.y > 150).map((i) => [i.x, i.y, i.w]);
+      const st = __pf.app.skipT;
+      b[0].pressed = false; __pf.drive(1, F);
+      return { active: __pf.replay.active, st, bar, after: __pf.app.skipT };
+    });
+    await page.evaluate(() => { __pf.replay.end(); __pf.replay.off = true; __pf.input.pads = 0; window.__fakePads = []; });
+    check('goal replay hint with a pad: HOLD A - SKIP, palette-exact, clear of the HUD; A held fills its bar and letting go empties it',
+      hintP && /\|HOLD A - SKIP\|/.test('|' + hp + '|') && hpp.off === 0 && hpi.length === 0 && barP.active && barP.st >= 0.25 && barP.bar.length === 1 &&
+      barP.bar[0][2] === 13 * 6 && barP.after === 0, `${hp}; ${hpp.off} off-palette px; ${hpi.join('; ')}; ${JSON.stringify(barP)}`);
     // the shoot-out: the human taker shoots with ENTER; it does nothing else there
     await page.evaluate(() => { __pf.settings.drawPens = true; __pf.start('1p', 'normal', { seed: 77, halfSeconds: 3 }); });
     const pk0 = await page.evaluate(() => {
