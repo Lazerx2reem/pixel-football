@@ -17,8 +17,9 @@ export const ATLAS_H = 1024;
 //   rows: 0 facing down, 1 facing up, 2 facing right (mirror for left)
 //   cols: idle 0-1, run 2-5, kick 6-7, tackle 8-9, celebrate 10-11
 //   sheets (default modes): 0-2 home outfield, 3 home keeper, 4-6 away outfield,
-//   7 away keeper. Sheets 8-9 are only used by career matches, where every sheet is
-//   repainted by paintKits (sheet = teamIdx * 5 + slot).
+//   7 away keeper. Sheets 8-9 are only used by club and career matches, where every sheet is
+//   repainted by paintKits (sheet = teamIdx * 5 + slot); 10-15 are their substitutes' (createMatch
+//   `bench`: 10 + teamIdx * 3 + j), painted with them at kick-off.
 export const CELL = 16;
 export const SHEET_COLS = 12;
 export const SHEET_H = 48;
@@ -28,7 +29,7 @@ export const FR = { IDLE: 0, RUN: 2, KICK: 6, TACKLE: 8, CELE: 10 };
 // code-drawn sheets use 16px cells. Generated sheets may use larger cells (up to 32);
 // those go in the lower half of the atlas (see applyExternalArt) and the scene reads
 // the cell size from here.
-export const KIT_COUNT = 10;
+export const KIT_COUNT = 16;
 export const KIT_BIG_Y = 512;
 export const KIT = {
   x: new Int16Array(KIT_COUNT), y: new Int16Array(KIT_COUNT), cell: new Int16Array(KIT_COUNT),
@@ -1007,9 +1008,10 @@ export function captureDefaultKits(atlasCanvas) {
   kitSnapX.set(KIT.x); kitSnapY.set(KIT.y); kitSnapCell.set(KIT.cell);
 }
 
-// specs: KIT_COUNT entries of { shirt, shirtD, shorts, shortsD, socks, trim, skin,
-// skinD, hair, hairHi, gk } (palette indices; gk boolean). Sets KIT.x/y/cell for all
-// sheets. The caller re-uploads the texture (Renderer.updateTexture).
+// specs: up to KIT_COUNT entries of { shirt, shirtD, shorts, shortsD, socks, trim, skin,
+// skinD, hair, hairHi, gk } (palette indices; gk boolean), by sheet; a missing or null entry
+// leaves its sheet as it is (a side with fewer substitutes, or a list of the first ten). Sets
+// KIT.x/y/cell for the sheets painted. The caller re-uploads the texture (Renderer.updateTexture).
 export function paintKits(atlasCanvas, specs) {
   if (kitSnap === null) captureDefaultKits(atlasCanvas);   // still the default atlas here
   const ctx = atlasCanvas.getContext('2d');
@@ -1031,6 +1033,7 @@ export function paintKits(atlasCanvas, specs) {
     const remap = new Uint8Array(32);
     for (let i = 0; i < KIT_COUNT; i++) {
       const s = specs[i];
+      if (!s) continue;
       for (let k = 0; k < 32; k++) remap[k] = k;
       remap[C.SKY] = s.shirt; remap[C.BLUE] = s.shirtD; remap[C.CYAN] = s.shirt;
       remap[C.WHITE] = s.shorts; remap[C.CHALK] = s.shorts;
@@ -1057,6 +1060,7 @@ export function paintKits(atlasCanvas, specs) {
     const sheet = new Pix(SHEET_COLS * CELL, SHEET_H);
     for (let i = 0; i < KIT_COUNT; i++) {
       const s = specs[i];
+      if (!s) continue;
       const k = {
         shirt: s.shirt, shirtD: s.shirtD, shorts: s.shorts, socks: s.socks, trim: s.trim,
         boots: C.INK, skin: s.skin, skinD: s.skinD, hair: s.hair,

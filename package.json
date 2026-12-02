@@ -19,6 +19,7 @@
     "measure:career": "node tools/career_season_sim.mjs",
     "measure:fouls": "node tools/fouls_measure.mjs",
     "measure:stamina": "node tools/stamina_measure.mjs",
+    "measure:subs": "node tools/subs_measure.mjs",
     "test:records": "node tools/records_test.mjs",
     "test:replay": "node tools/replay_test.mjs",
     "test:extras": "node tools/playtest_extras.mjs",

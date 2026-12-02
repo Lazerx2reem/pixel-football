@@ -3,7 +3,10 @@
 //   createCommentary() -> {
 //     reset(m, on)   at kick-off. on = false for the attract match (nothing is commentated).
 //                    Builds every line this match can show, for its ten names (m.pname) and
-//                    team names (m.info): the only place strings are made.
+//                    team names (m.info): the only place strings are made. With a bench
+//                    (m.bench, substitutions) the lines are built per person (the starters and
+//                    the bench, m.bench.name) and a slot's line is the one of the person in it
+//                    now (m.bench.occ): a sub needs no new string.
 //     tick(m)        after every stepMatch: reads this tick's events (m.ev) and the state
 //                    change into the second half, and picks a line. Allocation-free.
 //     draw(r)        the strip, when a line is up. Allocation-free.
@@ -29,6 +32,7 @@
 
 import { ST, EV } from './sim/defs.js';
 import { TEAM_INFO } from './config.js';
+import { NPERS, personTeam, personLabel } from './sim/match.js';
 import { C } from './palette.js';
 import { panel, labelFit, num, numDigits } from './ui.js';
 
@@ -46,6 +50,7 @@ export function createCommentary() {
     goal: [], og: [], save: [], parry: [], post: [], tackle: [], chip: [],
     foul: [], penFoul: [], penGoal: [], penSave: [], penMiss: [],
     penShot: -1, penTaker: -1, penKeeper: -1,       // the penalty kick in flight (fouls)
+    occ: null,                                       // m.bench.occ (the person in each slot) or null
     teamGoal: ['', ''], ogAnon: 'OWN GOAL!', postAnon: ['OFF THE POST!', 'OFF THE WOODWORK!'],
     kickoff: '', secondPre: '', htPre: '', ftPre: '', suffix: '',
     // the line up now
@@ -55,21 +60,31 @@ export function createCommentary() {
     reset, tick, draw,
   };
 
+  // The name of slot gi's player; with a bench, of person gi (0..9 the starters, then the bench).
   function nameOf(m, gi) {
+    const info = m.info || TEAM_INFO;
+    if (m.bench !== null && m.bench !== undefined) {
+      const nm = m.bench.name;
+      if (nm && typeof nm[gi] === 'string' && nm[gi].length) return nm[gi];
+      return info[personTeam(gi)].name + ' ' + personLabel(null, gi);
+    }
     const pn = m.pname;
     if (pn && typeof pn[gi] === 'string' && pn[gi].length) return pn[gi];
-    const info = m.info || TEAM_INFO;
     return info[gi < 5 ? 0 : 1].name + ' NO. ' + ((gi % 5) + 1);
   }
+  // The index of slot gi's lines: gi, or with a bench the person in the slot now.
+  function at(gi) { return c.occ !== null ? c.occ[gi] : gi; }
 
   function reset(m, on) {
     c.on = !!on;
     c.left = 0; c.age = 0; c.pri = 0; c.kind = 0; c.line = ''; c.turn = 0; c.count = 0;
     c.last = m.state; c.penShot = -1; c.penTaker = -1; c.penKeeper = -1;
+    c.occ = m.bench !== null && m.bench !== undefined ? m.bench.occ : null;
     if (!c.on) return;
     const info = m.info || TEAM_INFO, h = info[0].name, a = info[1].name;
+    const np = c.occ !== null ? NPERS : 10;
     c.goal = []; c.og = []; c.save = []; c.parry = []; c.post = []; c.tackle = []; c.chip = [];
-    for (let gi = 0; gi < 10; gi++) {
+    for (let gi = 0; gi < np; gi++) {
       const n = nameOf(m, gi);
       c.goal.push('GOAL! ' + n + ' SCORES', n + ' FINDS THE NET', 'WHAT A FINISH BY ' + n);
       c.og.push('OWN GOAL BY ' + n, 'OWN GOAL! ' + n + ' TURNS IT IN');
@@ -81,7 +96,7 @@ export function createCommentary() {
     }
     c.foul = []; c.penFoul = []; c.penGoal = []; c.penSave = []; c.penMiss = [];
     if (m.fouls !== null && m.fouls !== undefined) {
-      for (let gi = 0; gi < 10; gi++) {
+      for (let gi = 0; gi < np; gi++) {
         const n = nameOf(m, gi);
         c.foul.push('FOUL BY ' + n + ' - FREE KICK', 'FREE KICK: A LATE ONE FROM ' + n);
         c.penFoul.push('PENALTY! FOUL BY ' + n, 'PENALTY! ' + n + ' BRINGS HIM DOWN');
@@ -109,7 +124,7 @@ export function createCommentary() {
   function pick(list, gi, per) {
     const k = c.turn % per;
     c.turn++;
-    return list[gi * per + k];
+    return list[at(gi) * per + k];
   }
 
   function onGoal(m, team) {
@@ -126,7 +141,7 @@ export function createCommentary() {
         else say(c.ogAnon, 0, PRI.HIGH, m);
         return;
       }
-      if (gi >= 0 && gi < 10 && g.chip && g.chip[n - 1]) { say(c.chip[gi], 0, PRI.HIGH, m); return; }   // a human's chip
+      if (gi >= 0 && gi < 10 && g.chip && g.chip[n - 1]) { say(c.chip[at(gi)], 0, PRI.HIGH, m); return; }   // a human's chip
       if (gi >= 0 && gi < 10) { say(pick(c.goal, gi, 3), 0, PRI.HIGH, m); return; }
     }
     say(c.teamGoal[team === 1 ? 1 : 0], 0, PRI.HIGH, m);
@@ -146,7 +161,7 @@ export function createCommentary() {
       } else if (type === EV.FOUL) {
         if (a >= 0 && a < 10) say(m.restart.kind === 2 ? pick(c.penFoul, a, 2) : pick(c.foul, a, 2), 0, m.restart.kind === 2 ? PRI.HIGH : PRI.MID, m);
       } else if (type === EV.OUT) {
-        if (c.penShot >= 0 && b.shotId === c.penShot && b.lastTouch !== null && b.lastTouch.gi === c.penTaker) say(c.penMiss[c.penTaker], 0, PRI.HIGH, m);
+        if (c.penShot >= 0 && b.shotId === c.penShot && b.lastTouch !== null && b.lastTouch.gi === c.penTaker) say(c.penMiss[at(c.penTaker)], 0, PRI.HIGH, m);
       } else if (type === EV.POST) {
         const p = b.lastTouch;
         if (p !== null) say(pick(c.post, p.gi, 2), 0, PRI.MID, m);

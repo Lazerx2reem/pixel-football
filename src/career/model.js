@@ -13,6 +13,7 @@
 //   makePlayer(rng, { id, pos, age, ovr, pot?, look?, club }) -> player (overall within +-1 of ovr)
 //   makePro({ id, first, name, pos, look, club }) -> the 17-year-old pro (pot 90)
 //   teamSetup(players5, tactic, isProArr?) -> { profile, mods: [5 x { spd, aim, pow, pas, tak }] }
+//   slotMods(p, keeper, isPro?) -> one player's mods (teamSetup's, in goal or outfield; a bench player's)
 //   humanProfile(profile) -> profile      (the human side's AI team-mates)
 //   difficultyProfile(profile, diff) -> profile   (CPU opponent in a played match; 0 easy, 1 normal, 2 hard)
 //   TACTICS = ['DEFENSIVE', 'BALANCED', 'ATTACKING'], TACTICS_ENABLED
@@ -204,13 +205,7 @@ export function teamSetup(players5, tactic, isProArr) {
   for (let i = 0; i < 5; i++) {
     const p = players5[i], pro = !!(isProArr && isProArr[i]), f = fitFactor(p, pro);
     if (i > 0) { sO += effOverall(p, i, pro); sPas += p.pas * f; sDef += p.def * f; }
-    mods.push({
-      spd: i === 0 ? attrMod(p.gk * f, M.gkSpd, 0.7, 1.3) : attrMod(p.pac * f, M.spd, 0.7, 1.3),
-      aim: attrMod(p.sho * f, M.aim, 0.2, 2.5),
-      pow: attrMod(p.sho * f, M.pow, 0.7, 1.3),
-      pas: attrMod(p.pas * f, M.pas, 0.2, 2.5),
-      tak: attrMod(p.def * f, M.tak, 0.2, 2.5),
-    });
+    mods.push(slotMods(p, i === 0, pro));
   }
   const k0 = players5[0];
   const G = k0.gk * fitFactor(k0, !!(isProArr && isProArr[0]));
@@ -239,6 +234,19 @@ function orderProfile(src) {
   const o = {};
   for (let i = 0; i < PROFILE_KEYS.length; i++) o[PROFILE_KEYS[i]] = src[PROFILE_KEYS[i]];
   return o;
+}
+
+// One player's engine multipliers (teamSetup's mods) as he plays in goal (keeper: pace from his gk)
+// or outfield; a bench player's for the slot he would come on in (createMatch `bench`).
+export function slotMods(p, keeper, isPro) {
+  const M = MAP, f = fitFactor(p, !!isPro);
+  return {
+    spd: keeper ? attrMod(p.gk * f, M.gkSpd, 0.7, 1.3) : attrMod(p.pac * f, M.spd, 0.7, 1.3),
+    aim: attrMod(p.sho * f, M.aim, 0.2, 2.5),
+    pow: attrMod(p.sho * f, M.pow, 0.7, 1.3),
+    pas: attrMod(p.pas * f, M.pas, 0.2, 2.5),
+    tak: attrMod(p.def * f, M.tak, 0.2, 2.5),
+  };
 }
 
 // A stored tactic as teamSetup reads it: 0..2, BALANCED (1) when missing.

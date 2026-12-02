@@ -49,7 +49,8 @@
 //       'career': the career's own difficulty 0..2 (EASY, NORMAL, HARD),
 //     goals: [{ t, name, og, chip }] in the order scored (name '' when unknown; chip: scored
 //       with a chip shot, never an own goal; a summary without it counts as false),
-//     players: [10 x { t, name, goals, assists }] (from m.pstat; name '' when unknown),
+//     players: [10 x { t, name, goals, assists }] (from m.pstat; name '' when unknown; with a bench,
+//              substitutions, one per person who played, each his own spells),
 //     clubs: [id, id] | null, stars: [s, s] | null, pens: [p0, p1] | null,
 //     shootout: [p0, p1] | null }   shootout: a shoot-out PLAYED to the end in this match
 //                                   (m.pensDone); a simulated one (abandoned) is not counted

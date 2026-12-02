@@ -4,7 +4,7 @@
 
 import {
   DT, FIELD, WALL_PAD, BOARD_H, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, AI, FORMATION,
-  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R, STAMINA, TACTIC,
+  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R, STAMINA, TACTIC, SUBS,
 } from '../config.js';
 import { Rng } from './rng.js';
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
@@ -237,6 +237,18 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        human, cpuTactics for the CPU's side late in the match) only points
 //                        team.skill at another of them. m.tactics (see makeTactics); absent: null,
 //                        and every path is exactly as without it.
+//   bench      [[e..], [e..]]  substitutions (docs/specs/phase6-6b-subs.md, config SUBS): per side 0..
+//                        SUBS.bench bench players, e = { spd, aim, pow, pas, tak, sheet, pos, name? }
+//                        (pos 0 a keeper, 1 a defender, 2 a forward; name his 'J. SURNAME', used with
+//                        `names`). Up to SUBS.max subs a side, made only as play restarts after a
+//                        stoppage (stoppageSubs): the human's picks queued from the pause menu
+//                        (queueSub), the CPU's late ones (cpuSub). A sub copies the bench player's
+//                        values into the slot's player object (no new object, no new field) and
+//                        sets p.sta back to 1; m.pname (then the match's own copy) follows. People
+//                        are numbered 0..9 the starters (their gi), 10 + t * SUBS.bench + j the
+//                        bench; who held which slot when is logged, so the stats stay per person
+//                        (benchStats). m.bench (see makeBench); absent: null, and every path is
+//                        exactly as without it.
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
@@ -273,8 +285,9 @@ export function createMatch(opts) {
     restart: { x: D, y: D, team: 0, keeper: false, kind: 0 },
     passTarget: null, passT: D, skip: false,
     passSeq: 0,                     // targeted passes played so far (autoSwitch reads it)
-    // Career presentation: team names/chips for the HUD, player names by gi (or null).
-    info: opts.info || TEAM_INFO, pname: opts.names || null,
+    // Career presentation: team names/chips for the HUD, player names by gi (or null). With a
+    // bench the match keeps its own copy (a sub writes the newcomer's name into it).
+    info: opts.info || TEAM_INFO, pname: opts.names ? (opts.bench ? opts.names.slice() : opts.names) : null,
     // Statistics, written by the sim and never read by it.
     pstat: new Int16Array(10 * PSTAT_N),
     glog: {
@@ -296,6 +309,7 @@ export function createMatch(opts) {
     drill: opts.drill ? makeDrill(opts.drill) : null,     // opt-in `drill` (see above)
     stamina: !!opts.stamina,        // opt-in `stamina` (see above)
     tactics: tac,                   // opt-in `tactics` (see above, makeTactics)
+    bench: opts.bench ? makeBench(opts.bench, opts.names || null) : null,   // opt-in `bench` (makeBench)
   };
   m.grip = 1; m.speed = 1; m.windX = 0; m.windY = 0;
   if (opts.weather) {
@@ -332,6 +346,13 @@ export function createMatch(opts) {
     // tactics: the CPU's side is the one with no human at kick-off (fixed for the match: a human
     // who leaves later - SIM TO FULL TIME - keeps his side's tactic, never handed to cpuTactics)
     if (tac !== null) tac.cpu[t] = m.teams[t].ctrl === null && m.teams[t].h2.ctrl === null ? 1 : 0;
+    // subs: the CPU makes them for a side with no human, and for a lock-mode side (a career pro:
+    // his manager makes them), never taking off the human's own player (keep)
+    if (m.bench !== null) {
+      const tm = m.teams[t];
+      m.bench.cpu[t] = (tm.ctrl === null && tm.h2.ctrl === null) || tm.lock >= 0 ? 1 : 0;
+      m.bench.keep[t] = tm.lock;
+    }
   }
   if (m.pens || m.fouls !== null) m.pk = makePens(m);     // (fouls: a penalty uses it too)
   setupKickoff(m, 0);
@@ -472,6 +493,275 @@ export function tire(p) {
 // Half time: every player gets back STAMINA.half of what he is missing.
 function halfRest(m) {
   for (let i = 0; i < 10; i++) { const p = m.players[i]; p.sta += (1 - p.sta) * STAMINA.half; }
+}
+
+// ---- substitutions (opt-in createMatch `bench`) --------------------------------------------------
+// People: 0..9 the starters (their gi), 10 + t * SUBS.bench + j side t's bench player j. Each person
+// plays in one slot at most (a sub takes the slot of the man he replaces, and keeps it).
+const BN = SUBS.bench;
+export const NPERS = 10 + 2 * BN;
+export function benchPerson(t, j) { return 10 + t * BN + j; }
+export function personTeam(pi) { return pi < 10 ? (pi < 5 ? 0 : 1) : (pi - 10 < BN ? 0 : 1); }
+// The name a person goes by: his 'J. SURNAME' (bench.name) or, without names, his number (NO. 1 ..
+// NO. 5 the starters by slot, NO. 6 .. the bench).
+export function personLabel(names, pi) {
+  if (names !== null && typeof names[pi] === 'string' && names[pi].length) return names[pi];
+  return 'NO. ' + (pi < 10 ? (pi % 5) + 1 : 6 + ((pi - 10) % BN));
+}
+// Why a sub is refused (subWhy / queueSub): 0 it is fine.
+export const SUB_WHY = { OK: 0, NONE: 1, KEEPER: 2, USED: 3, LOCK: 4, BAD: 5, QUEUED: 6 };
+
+// m.bench, built once at createMatch with every field in its final type (b = t * BN + j, a bench
+// player; pi a person):
+//   n          Uint8Array(2)        bench players per side
+//   spd .. tak Float64Array(2 BN)   their multipliers (as `players`), sheet Int16Array, pos Uint8Array
+//   name       string[NPERS] | null every person's name (the starters' from `names`)
+//   label      string[NPERS]        what the SUBS panel shows for each: his name, or NO. k
+//   calls      string[2 BN * NPERS] the HUD call for bench player b on for person pi: 'SUB: <IN> ON,
+//              <OUT> OFF' at (b * NPERS + pi) (null for impossible pairs)
+//   occ        Int8Array(10)        the person in slot gi now
+//   at         Int8Array(NPERS)     the slot a person plays (or played) in; -1 never on
+//   st         Uint8Array(NPERS)    0 not on (yet), 1 on the pitch, 2 subbed off
+//   on, off    Int32Array(NPERS)    m.playTicks when he came on / went off (minutes played)
+//   made, cpu  Uint8Array(2)        subs made; 1: the CPU makes this side's (no human, or lock mode)
+//   keep       Int8Array(2)         a slot the CPU never subs (the lock-mode human's own player)
+//   qn, qgi, qin                    the queue: per side up to SUBS.max picks (slot gi, person on)
+//   ln, lt, lgi, lout, lin, lgoal, lmin, ltick   the log of subs made: side, slot, off, on, the goal
+//              log length then (goals before it), the minute and tick
+//   pst        Int16Array(NPERS * PSTAT_N)   each person's stats from spells already over
+//   base       Int16Array(10 * PSTAT_N)      the slot's m.pstat when its man now came on
+//   note       Int32Array(4)        the last sub, for the HUD: [team, on, off, tick] (team -1: none)
+function makeBench(B, names) {
+  if (!Array.isArray(B) || B.length !== 2) throw new Error('createMatch: bench needs two sides');
+  for (let t = 0; t < 2; t++) {
+    if (!Array.isArray(B[t]) || B[t].length > BN) throw new Error(`createMatch: bench side ${t} needs 0..${BN} players`);
+  }
+  // every person's name (starters from `names`, the bench from its entries), and the HUD calls
+  let nm = null;
+  if (names) {
+    nm = [];
+    for (let gi = 0; gi < 10; gi++) nm.push(typeof names[gi] === 'string' ? names[gi] : '');
+    for (let t = 0; t < 2; t++) for (let j = 0; j < BN; j++) { const e = B[t][j]; nm.push(e && typeof e.name === 'string' ? e.name : ''); }
+  }
+  const n2 = 2 * BN, mx = 2 * SUBS.max;
+  const label = [];
+  for (let pi = 0; pi < NPERS; pi++) label.push(personLabel(nm, pi));
+  const calls = [];
+  for (let k = 0; k < n2 * NPERS; k++) calls.push(null);
+  for (let t = 0; t < 2; t++) {
+    const n = B[t].length;
+    for (let j = 0; j < n; j++) {
+      const pin = benchPerson(t, j), a = personLabel(nm, pin);
+      for (let pi = 0; pi < NPERS; pi++) {
+        if (pi === pin || personTeam(pi) !== t || (pi >= 10 && pi - 10 - t * BN >= n)) continue;
+        calls[(pin - 10) * NPERS + pi] = 'SUB: ' + a + ' ON, ' + personLabel(nm, pi) + ' OFF';
+      }
+    }
+  }
+  const b = {
+    n: new Uint8Array(2),
+    spd: new Float64Array(n2), aim: new Float64Array(n2), pow: new Float64Array(n2),
+    pas: new Float64Array(n2), tak: new Float64Array(n2),
+    sheet: new Int16Array(n2), pos: new Uint8Array(n2),
+    name: nm, label, calls,
+    occ: new Int8Array(10), at: new Int8Array(NPERS), st: new Uint8Array(NPERS),
+    on: new Int32Array(NPERS), off: new Int32Array(NPERS),
+    made: new Uint8Array(2), cpu: new Uint8Array(2), keep: new Int8Array(2),
+    qn: new Uint8Array(2), qgi: new Int8Array(mx), qin: new Int8Array(mx),
+    ln: 0, lt: new Uint8Array(mx), lgi: new Int8Array(mx), lout: new Int8Array(mx), lin: new Int8Array(mx),
+    lgoal: new Uint8Array(mx), lmin: new Uint8Array(mx), ltick: new Int32Array(mx),
+    pst: new Int16Array(NPERS * PSTAT_N), base: new Int16Array(10 * PSTAT_N),
+    note: new Int32Array(4),
+  };
+  for (let t = 0; t < 2; t++) {
+    const side = B[t];
+    b.n[t] = side.length;
+    for (let j = 0; j < BN; j++) {
+      const k = t * BN + j;
+      if (j < side.length) {
+        const e = side[j];
+        b.spd[k] = num(e.spd, 'bench spd'); b.aim[k] = num(e.aim, 'bench aim'); b.pow[k] = num(e.pow, 'bench pow');
+        b.pas[k] = num(e.pas, 'bench pas'); b.tak[k] = num(e.tak, 'bench tak');
+        if (!Number.isInteger(e.sheet) || e.sheet < 0) throw new Error(`createMatch: bad bench sheet ${e.sheet}`);
+        if (!(e.pos === 0 || e.pos === 1 || e.pos === 2)) throw new Error(`createMatch: bad bench pos ${e.pos}`);
+        b.sheet[k] = e.sheet; b.pos[k] = e.pos;
+      } else {
+        b.spd[k] = 1; b.aim[k] = 1; b.pow[k] = 1; b.pas[k] = 1; b.tak[k] = 1;
+      }
+    }
+  }
+  for (let gi = 0; gi < 10; gi++) b.occ[gi] = gi;
+  for (let pi = 0; pi < NPERS; pi++) { b.at[pi] = pi < 10 ? pi : -1; b.st[pi] = pi < 10 ? 1 : 0; b.on[pi] = pi < 10 ? 0 : -1; b.off[pi] = -1; }
+  b.qgi.fill(-1); b.qin.fill(-1); b.lgi.fill(-1); b.lout.fill(-1); b.lin.fill(-1);
+  b.note[0] = -1; b.note[3] = -100000;
+  return b;
+}
+
+// Can bench person pin come on for slot gi of side t now (the queue aside)? A SUB_WHY code.
+export function subWhy(m, t, gi, pin) {
+  const b = m.bench;
+  if (b === null || !(t === 0 || t === 1) || !Number.isInteger(gi) || gi < t * 5 || gi >= t * 5 + 5) return SUB_WHY.BAD;
+  if (!Number.isInteger(pin) || pin < benchPerson(t, 0) || pin >= benchPerson(t, b.n[t])) return SUB_WHY.BAD;
+  if (b.st[pin] !== 0) return SUB_WHY.USED;
+  if (b.made[t] >= SUBS.max) return SUB_WHY.NONE;
+  if ((gi % 5 === 0) !== (b.pos[pin - 10] === 0)) return SUB_WHY.KEEPER;      // a keeper only for a keeper
+  if (gi % 5 === b.keep[t] || m.teams[t].lock >= 0) return SUB_WHY.LOCK;      // lock mode: the manager's
+  return SUB_WHY.OK;
+}
+
+// The pause menu's pick: pin comes on for slot gi at the next stoppage (stoppageSubs). A SUB_WHY
+// code; 0 when queued. Each slot and each bench player at most once in the queue, and the queue
+// never holds more than the subs left.
+export function queueSub(m, t, gi, pin) {
+  const w = subWhy(m, t, gi, pin);
+  if (w !== SUB_WHY.OK) return w;
+  const b = m.bench, q = b.qn[t], o = t * SUBS.max;
+  if (b.made[t] + q >= SUBS.max) return SUB_WHY.NONE;
+  for (let i = 0; i < q; i++) if (b.qgi[o + i] === gi || b.qin[o + i] === pin) return SUB_WHY.QUEUED;
+  b.qgi[o + q] = gi; b.qin[o + q] = pin; b.qn[t] = q + 1;
+  return SUB_WHY.OK;
+}
+
+// Takes slot gi's pick out of side t's queue; true when there was one.
+export function unqueueSub(m, t, gi) {
+  const b = m.bench;
+  if (b === null || !(t === 0 || t === 1)) return false;
+  const q = b.qn[t], o = t * SUBS.max;
+  for (let i = 0; i < q; i++) {
+    if (b.qgi[o + i] !== gi) continue;
+    for (let k = i; k < q - 1; k++) { b.qgi[o + k] = b.qgi[o + k + 1]; b.qin[o + k] = b.qin[o + k + 1]; }
+    b.qgi[o + q - 1] = -1; b.qin[o + q - 1] = -1; b.qn[t] = q - 1;
+    return true;
+  }
+  return false;
+}
+
+// The person queued to come on for slot gi of side t, or -1.
+export function queuedFor(m, t, gi) {
+  const b = m.bench;
+  if (b === null) return -1;
+  const o = t * SUBS.max;
+  for (let i = 0; i < b.qn[t]; i++) if (b.qgi[o + i] === gi) return b.qin[o + i];
+  return -1;
+}
+
+// The minute now, as the goal log counts it (1..90).
+function minuteNow(m) {
+  const hs = m.halfSeconds;
+  return Math.min(45, Math.floor((hs - m.time) / hs * 45) + 1) + (m.half === 2 ? 45 : 0);
+}
+
+// Person pin (side t's bench) comes on for whoever is in slot gi: the outgoing man's spell is
+// banked (bench.pst), the slot's player object takes the newcomer's values and is set fresh on his
+// spot (stamina 1, no slide, stun or plan carried over), and the sub is logged, noted for the HUD
+// and announced (EV.SUB).
+function applySub(m, t, gi, pin) {
+  const b = m.bench, N = PSTAT_N, pout = b.occ[gi], j = pin - 10, p = m.players[gi];
+  for (let k = 0; k < N; k++) {
+    const i = gi * N + k;
+    b.pst[pout * N + k] += m.pstat[i] - b.base[i];
+    b.base[i] = m.pstat[i];
+  }
+  b.st[pout] = 2; b.off[pout] = m.playTicks;
+  b.st[pin] = 1; b.on[pin] = m.playTicks; b.at[pin] = gi; b.occ[gi] = pin;
+  p.spd = b.spd[j]; p.aim = b.aim[j]; p.pow = b.pow[j]; p.pas = b.pas[j]; p.tak = b.tak[j];
+  p.sheet = b.sheet[j];
+  p.sta = 1;
+  if (b.name !== null && m.pname !== null) m.pname[gi] = b.name[pin];
+  resetPlayer(p, p.x, p.y);
+  const L = b.ln;
+  b.lt[L] = t; b.lgi[L] = gi; b.lout[L] = pout; b.lin[L] = pin;
+  b.lgoal[L] = m.glog.n; b.lmin[L] = minuteNow(m); b.ltick[L] = m.tick;
+  b.ln = L + 1;
+  b.made[t]++;
+  b.note[0] = t; b.note[1] = pin; b.note[2] = pout; b.note[3] = m.tick;
+  emit(m, EV.SUB, pin, gi, t);
+}
+
+// The CPU's sub for side t at this stoppage: from SUBS.lateFrom of the match, its most tired
+// outfield player below SUBS.tired who has a man of his role (slots 1-2 defenders, 3-4 forwards)
+// waiting on the bench; then one m.rng roll (SUBS.chance). Never the keep slot.
+function cpuSub(m, t) {
+  const b = m.bench, hs = m.halfSeconds;
+  if (b.made[t] >= SUBS.max) return;
+  const played = (m.half === 1 ? 0 : 0.5) + (hs - m.time) / hs * 0.5;
+  if (played < SUBS.lateFrom) return;
+  const tm = m.teams[t];
+  let best = -1, bin = -1, low = SUBS.tired;
+  for (let s = 1; s < 5; s++) {
+    if (s === b.keep[t]) continue;
+    const p = tm.players[s];
+    if (p.off || !(p.sta < low)) continue;
+    const role = s < 3 ? 1 : 2;
+    let pin = -1;
+    for (let j = 0; j < b.n[t]; j++) {
+      const q = benchPerson(t, j);
+      if (b.st[q] === 0 && b.pos[q - 10] === role) { pin = q; break; }
+    }
+    if (pin < 0) continue;
+    best = s; bin = pin; low = p.sta;
+  }
+  if (best < 0) return;
+  if (m.rng.next() < SUBS.chance) applySub(m, t, t * 5 + best, bin);
+}
+
+// Play restarts after a stoppage (stepMatch: the kick-off after a goal or half time, a dead ball's
+// restart or a penalty's set piece): each side's queued picks, in the order made (one no longer
+// possible is dropped), then the CPU's.
+function stoppageSubs(m) {
+  const b = m.bench;
+  for (let t = 0; t < 2; t++) {
+    const q = b.qn[t], o = t * SUBS.max;
+    for (let i = 0; i < q; i++) {
+      const gi = b.qgi[o + i], pin = b.qin[o + i];
+      if (subWhy(m, t, gi, pin) === SUB_WHY.OK) applySub(m, t, gi, pin);
+      b.qgi[o + i] = -1; b.qin[o + i] = -1;
+    }
+    b.qn[t] = 0;
+    if (b.cpu[t] === 1) cpuSub(m, t);
+  }
+}
+
+// Every person's match, for the records, the career and the stats page (allocates: once, at full
+// time or after an abandoned match has been run out). null without a bench. Per person pi:
+//   team, slot (the gi he played in, -1 never on), share (of the match's PLAY ticks he was on the
+//   pitch, exactly 1 for the whole match), on / off (the minute he came on / went off; 0 a starter,
+//   off 0 still on at the end), pstat rows (PSTAT_N each: his spells only); and per goal-log entry
+//   the person who scored (scorer) and assisted (assist, -1 none), as glog.scorer / assist by gi.
+export function benchStats(m) {
+  const b = m.bench;
+  if (b === null) return null;
+  const N = PSTAT_N, pt = m.playTicks, g = m.glog;
+  const out = {
+    team: new Uint8Array(NPERS), slot: new Int8Array(NPERS), share: new Float64Array(NPERS),
+    on: new Uint8Array(NPERS), off: new Uint8Array(NPERS), pstat: new Int16Array(NPERS * N),
+    scorer: new Int8Array(g.n), assist: new Int8Array(g.n),
+  };
+  for (let pi = 0; pi < NPERS; pi++) {
+    out.team[pi] = personTeam(pi);
+    const gi = b.at[pi];
+    out.slot[pi] = gi;
+    if (gi < 0) continue;
+    for (let k = 0; k < N; k++) {
+      let v = b.pst[pi * N + k];
+      if (b.st[pi] === 1) v += m.pstat[gi * N + k] - b.base[gi * N + k];
+      out.pstat[pi * N + k] = v;
+    }
+    const end = b.st[pi] === 2 ? b.off[pi] : pt, from = b.on[pi];
+    out.share[pi] = pt > 0 ? (end - from) / pt : (from === 0 && end === 0 ? 1 : 0);
+  }
+  for (let L = 0; L < b.ln; L++) { out.on[b.lin[L]] = b.lmin[L]; out.off[b.lout[L]] = b.lmin[L]; }
+  // the goals: who held each slot when it went in (the subs logged before it)
+  const occ = new Int8Array(10);
+  for (let gi = 0; gi < 10; gi++) occ[gi] = gi;
+  let L = 0;
+  for (let k = 0; k < g.n; k++) {
+    while (L < b.ln && b.lgoal[L] <= k) { occ[b.lgi[L]] = b.lin[L]; L++; }
+    const s = g.scorer[k], a = g.assist[k];
+    out.scorer[k] = s >= 0 && s < 10 ? occ[s] : -1;
+    out.assist[k] = a >= 0 && a < 10 ? occ[a] : -1;
+  }
+  return out;
 }
 
 // ---- statistics -------------------------------------------------------------
@@ -1779,12 +2069,16 @@ export function stepMatch(m) {
       break;
     case ST.GOAL:
       simulate(m, dt, false);
-      if (m.stateT >= MATCH.goalDelay && m.drill === null) setupKickoff(m, 1 - m.lastGoalTeam);
+      if (m.stateT >= MATCH.goalDelay && m.drill === null) {
+        if (m.bench !== null) stoppageSubs(m);      // subs: as play restarts
+        setupKickoff(m, 1 - m.lastGoalTeam);
+      }
       break;
     case ST.DEAD:
       simulate(m, dt, false);
       // (fouls: after a foul the call stands FOUL.delay; a penalty is the set piece ST.PENALTY)
       if (m.stateT >= (m.restart.kind !== 0 ? FOUL.delay : MATCH.deadDelay) && m.drill === null) {
+        if (m.bench !== null) stoppageSubs(m);      // subs: as play restarts
         if (m.restart.kind === 2) startPenalty(m); else doRestart(m);
       }
       break;
@@ -1794,6 +2088,7 @@ export function stepMatch(m) {
         m.teams[0].side = -m.teams[0].side; m.teams[1].side = -m.teams[1].side;
         m.half = 2; m.time = m.halfSeconds;
         if (m.stamina) halfRest(m);       // fatigue: half time gives some of it back
+        if (m.bench !== null) stoppageSubs(m);      // subs: as the second half kicks off
         setupKickoff(m, 1 - m.firstKick);
       }
       break;

@@ -331,7 +331,7 @@ async function runSuite(browser) {
     for (const code of ['ShiftLeft', 'ShiftRight', 'KeyK', 'KeyB']) sp[code] = await R.sprint(code);
     check('1P: left SHIFT and right SHIFT sprint (the player at the sprint speed, not the run speed); K and B still do',
       Object.values(sp).every((x) => x.sprint && x.v > x.run * 1.2 && Math.abs(x.v - x.want) < 3), JSON.stringify(sp));
-    // the pause panel (its rows, 6.6a: RESUME, TACTIC, QUIT TO TITLE): ENTER on RESUME resumes,
+    // the pause panel (its rows, 6.6a / 6.6b: RESUME, TACTIC, SUBS, QUIT TO TITLE): ENTER on RESUME resumes,
     // and that press (held on) does not charge or shoot
     const p0 = await R.prep();
     await R.press('Escape');
@@ -350,7 +350,7 @@ async function runSuite(browser) {
     await page.keyboard.up('Enter');
     const shots = await page.evaluate(() => { __pf.step(30); return __pf.match.shots[0]; });
     check('pause panel (RESUME selected): ENTER resumes; the press that resumed, held on, neither charges nor shoots',
-      p0.owner && pz && /RESUME\|(>\|<\|)?TACTIC\|BALANCED\|QUIT TO TITLE/.test(pt) && pIss.length === 0 && !held.paused && held.owner && !held.shoot && !held.charging && shots === p0.shots,
+      p0.owner && pz && /RESUME\|(>\|<\|)?TACTIC\|BALANCED\|SUBS\|QUIT TO TITLE/.test(pt) && pIss.length === 0 && !held.paused && held.owner && !held.shoot && !held.charging && shots === p0.shots,
       JSON.stringify({ pz, held, shots, before: p0.shots, pIss }));
   }
 

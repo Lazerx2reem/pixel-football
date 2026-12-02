@@ -4,12 +4,12 @@
 //   node tools/career_test.mjs            (--extras: only the Phase 4 checks)
 // Deterministic (fixed seeds). One PASS/FAIL line per check; exits non-zero on any failure.
 
-import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
-import { ST } from '../src/sim/defs.js';
+import { createMatch, stepMatch, makeInputSlot, queueSub, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from '../src/sim/match.js';
+import { ST, PSTAT, PSTAT_N } from '../src/sim/defs.js';
 import { C } from '../src/palette.js';
 import {
   CLUBS, GK_KITS, LOOKS, FIRST_NAMES, SURNAMES, fixtureKits, ROUND_KIND, ROUNDS, SEASONS, PRICE,
-  START_BUDGET_MUL, SQUAD, LEAGUE_PRIZES,
+  START_BUDGET_MUL, SQUAD, LEAGUE_PRIZES, FITNESS,
 } from '../src/career/data.js';
 import {
   overall, overallExact, WEIGHTS, slotOverall, valueOf, teamSetup, proXp, XP_PER_POINT, humanProfile,
@@ -414,9 +414,20 @@ function economyChecks() {
 // ---- careers ----------------------------------------------------------------------------------
 const ABANDON_KINDS = ['tick1', 'goal', 'halftime', 'charging'];
 
+// As main.js plays it: fatigue, tactics and the bench (vsCpu); a manager queues one sub (the SUBS
+// panel) a quarter of the way in, on the first outfield slot with a man of its role on the bench.
+function careerOpts(spec, slot) {
+  const o = F.matchOpts(spec, slot);
+  o.stamina = true; o.tactics = spec.tacSets; o.tactic = spec.tactics; o.bench = spec.bench;
+  return o;
+}
+function queueOne(m, h) {
+  for (let gi = h * 5 + 1; gi < h * 5 + 5; gi++) for (let j = 0; j < m.bench.n[h]; j++) if (queueSub(m, h, gi, benchPerson(h, j)) === SUB_WHY.OK) return gi;
+  return -1;
+}
 function playUserMatch(state, spec, pad, abandonKind, stats) {
-  const m = createMatch(F.matchOpts(spec, pad.slot));
-  const h = spec.human;
+  const m = createMatch(careerOpts(spec, pad.slot));
+  const h = spec.human, qAt = Math.floor(m.halfSeconds * 30);
   if (m.teams[h].ctrl !== pad.slot || m.teams[1 - h].ctrl !== null || m.teams[h].lock !== spec.lock[h] || m.teams[1 - h].lock !== -1) {
     stats.errs.push(`matchOpts wiring (human ${h})`);
   }
@@ -433,6 +444,7 @@ function playUserMatch(state, spec, pad, abandonKind, stats) {
       if (m.half === 2 && m.time < 5) { cut = true; break; }       // condition never met: abandon late
     }
     if (m.state === ST.HALFTIME) m.skip = true;
+    if (m.tick === qAt && state.mode === 'manager') queueOne(m, h);
     drive(pad);
     stepMatch(m);
   }
@@ -681,6 +693,19 @@ function specErrors(state, spec) {
     if (spec.pids[spec.human * 5 + l] !== state.proId || spec.lock[1 - spec.human] !== -1) return 'pro lock';
   } else if (spec.lock[0] !== -1 || spec.lock[1] !== -1) return 'manager lock';
   if (spec.aiProfiles.length !== 2 || spec.profiles.length !== 2) return 'profiles';
+  // substitutions: up to 3 a side, available, not the pro, not in the line-up, own sheets and kits
+  if (!Array.isArray(spec.bench) || spec.bench.length !== 2 || spec.benchPids.length !== 2 || spec.benchKits.length !== 6) return 'bench shape';
+  for (let t = 0; t < 2; t++) {
+    const B = spec.bench[t], ids = spec.benchPids[t], P = state.players;
+    if (B.length > 3 || ids.length !== B.length) return 'bench size';
+    for (let j = 0; j < B.length; j++) {
+      const pid = ids[j], p = P[pid];
+      if (spec.pids.includes(pid) || pid === state.proId || p.inj > 0 || p.ban > 0 || p.club !== (t ? spec.away : spec.home)) return 'bench player';
+      if (B[j].sheet !== 10 + t * 3 + j || B[j].pos !== p.pos || B[j].name !== `${p.first[0]}. ${p.name}` || !spec.benchKits[t * 3 + j] || spec.benchKits[t * 3 + j].gk !== (p.pos === 0)) return 'bench entry';
+      if (j > 0 && B[j - 1].pos > B[j].pos) return 'bench order';
+    }
+    for (let j = B.length; j < 3; j++) if (spec.benchKits[t * 3 + j] !== null) return 'bench kit for nobody';
+  }
   if (spec.info[0].name !== CLUBS[spec.home].code || spec.info[1].name !== CLUBS[spec.away].code || spec.info[0].chip === spec.info[1].chip) return 'info';
   return '';
 }
@@ -1583,10 +1608,140 @@ function v1Checks() {
     `${errs.length ? ': ' + errs.slice(0, 4).join('; ') : ''}`);
 }
 
+// ---- 6.6b substitutions -----------------------------------------------------------------------------
+// A played match with subs (both sides): each player's stats, apps and goals his own; fitness lost
+// by the share of the match played (a sub less than a starter, an unused bench player nothing);
+// the report's subs; the save round trip (and a report from before subs loads, with none); bad
+// subs refused by the decoder; lock mode (the pro) refused, his manager subs the side, never him;
+// a page closed mid-match (abandon: the same live match run out) keeps the subs made and the ones
+// queued; recoverLive (no live match left) simulates the original line-ups and says so.
+function subsChecks() {
+  const errs = [], notes = [];
+  const P0 = (st) => st.players;
+  const rec = (x) => Math.min(100, x + Math.ceil(FITNESS.RECOVER * (100 - x)));
+  // -- a manager's match: two subs of his, the CPU's late ones
+  {
+    const st = F.newCareer({ seed: 71, mode: 'manager', difficulty: 1, club: 2 });
+    F.closeWindow(st);
+    while (!F.matchSpec(st)) F.playRound(st, null);
+    for (const pid of st.clubs[0].squad.concat(...st.clubs.map(c => c.squad))) if (pid !== st.proId) P0(st)[pid].fit = 64;
+    const sp = F.matchSpec(st), h = sp.human, pad = makePad(4242);
+    const m = createMatch(careerOpts(sp, pad.slot));
+    let q = 0, gn = 0;
+    const by = [];                                   // who scored each goal (the person in the slot)
+    while (m.state !== ST.FULLTIME) {
+      if (m.state === ST.HALFTIME) m.skip = true;
+      if (m.tick === 600) { if (queueOne(m, h) >= 0) q++; if (queueOne(m, h) >= 0) q++; }
+      drive(pad); stepMatch(m);
+      while (gn < m.glog.n) { const s = m.glog.scorer[gn]; by.push(s >= 0 ? m.bench.occ[s] : -1); gn++; }
+    }
+    const bs = benchStats(m), P = P0(st);
+    const pidOf = (pi) => (pi < 10 ? sp.pids[pi] : (sp.benchPids[pi - 10 < 3 ? 0 : 1][(pi - 10) % 3]));
+    const pre = new Map(), apps = new Map(), goals = new Map();
+    for (let pi = 0; pi < NPERS; pi++) {
+      const pid = pi < 10 || (pi - 10) % 3 < sp.benchPids[pi - 10 < 3 ? 0 : 1].length ? pidOf(pi) : -1;
+      if (pid >= 0) { pre.set(pi, P[pid].fit); apps.set(pi, P[pid].s.apps); goals.set(pi, P[pid].s.goals); }
+    }
+    const rep = F.playRound(st, m);
+    const f = rep.fixture;
+    let subsIn = 0, fitOk = 0, fitN = 0;
+    for (const [pi, f0] of pre) {
+      const pid = pidOf(pi), p = st.players[pid], on = bs.slot[pi] >= 0;
+      const loss = on ? Math.round((bs.slot[pi] % 5 === 0 ? FITNESS.LOSS_GK : FITNESS.LOSS) * bs.share[pi]) : 0;
+      fitN++; if (p.fit === rec(Math.max(0, f0 - loss))) fitOk++;
+      else errs.push(`fitness ${pi}: ${f0} -> ${p.fit}, want ${rec(Math.max(0, f0 - loss))} (share ${bs.share[pi].toFixed(2)})`);
+      if (p.s.apps - apps.get(pi) !== (on ? 1 : 0)) errs.push(`apps ${pi}`);
+      let g = 0;
+      for (let k = 0; k < m.glog.n; k++) if (!m.glog.og[k] && bs.scorer[k] === pi) g++;
+      if (p.s.goals - goals.get(pi) !== g) errs.push(`goals ${pi}: +${p.s.goals - goals.get(pi)}, log ${g}`);
+      if (pi >= 10 && on) {
+        subsIn++;
+        const x = f.subs.find(z => z.pid === pid);
+        if (bs.team[pi] === h && (!x || x.gi !== bs.slot[pi] || x.min !== Math.max(1, bs.on[pi]))) errs.push(`report sub ${pi}`);
+      }
+    }
+    const mineIn = f.subs.length, wantIn = m.bench.made[h] + m.bench.made[1 - h];
+    if (q !== 2 || m.bench.made[h] < 2 || m.bench.made[1 - h] < 1 || mineIn !== wantIn) errs.push(`subs: queued ${q}, made ${m.bench.made.join('/')}, report ${mineIn}`);
+    for (let k = 0; k < f.goals.length; k++) if (f.goals[k].pid !== (by[k] >= 0 && !m.glog.og[k] ? pidOf(by[k]) : f.goals[k].pid)) errs.push(`goal ${k} pid`);
+    const fullLoss = st.players[sp.pids[h * 5 + 2]];
+    notes.push(`manager match ${m.score.join('-')}: ${m.bench.made[h]} subs of his + ${m.bench.made[1 - h]} by the CPU, fitness by minutes ${fitOk}/${fitN}, ${subsIn} subs' apps / goals their own`);
+    // save round trip with subs; a report from before subs; bad subs refused
+    const d = decode(encode(st));
+    if (!d || encode(d) !== encode(st) || !d.report.fixture.subs.length) errs.push('round trip with subs');
+    const old = JSON.parse(encode(st)); delete old.report.fixture.subs;
+    const od = decode(JSON.stringify(old));
+    if (!od || !Array.isArray(od.report.fixture.subs) || od.report.fixture.subs.length !== 0) errs.push('old report without subs');
+    const bad = [
+      (r) => { r.fixture.subs[0].pid = r.fixture.pids[0]; },            // a starter
+      (r) => { r.fixture.subs.push(Object.assign({}, r.fixture.subs[0])); },   // twice
+      (r) => { r.fixture.subs[0].min = 0; },
+      (r) => { r.fixture.subs[0].gi = 10; },
+      (r) => { r.fixture.subs[0].rat = 101; },
+      (r) => { r.fixture.subs[0].extra = 1; },
+      (r) => { r.fixture.subs = {}; },
+    ];
+    let refused = 0;
+    for (const b of bad) { const x = JSON.parse(encode(st)); b(x.report); if (decode(JSON.stringify(x)) === null) refused++; }
+    if (refused !== bad.length) errs.push(`bad subs refused ${refused}/${bad.length}`);
+    notes.push(`save round trip with ${f.subs.length} subs, an old report loads with none, ${refused}/${bad.length} bad subs refused`);
+    void fullLoss;
+  }
+  // -- lock mode: refused; the manager subs the pro's side, never the pro
+  {
+    let mgr = 0, pro = 0, refused = 0, n = 0;
+    for (const seed of [81, 82, 83, 84]) {
+      const st = F.newCareer({ seed, mode: 'player', difficulty: 1, club: 5, pro: { first: 'ELI', name: 'NASH', pos: 2, look: 1 } });
+      F.closeWindow(st);
+      while (!F.matchSpec(st)) F.playRound(st, null);
+      const sp = F.matchSpec(st), h = sp.human, l = sp.lock[h], pad = makePad(seed);
+      const m = createMatch(careerOpts(sp, pad.slot));
+      if (subWhy(m, h, h * 5 + (l === 1 ? 2 : 1), benchPerson(h, 1)) === SUB_WHY.LOCK && queueSub(m, h, h * 5 + 4, benchPerson(h, 2)) === SUB_WHY.LOCK && m.bench.qn[h] === 0 && m.bench.cpu[h] === 1) refused++;
+      while (m.state !== ST.FULLTIME) { if (m.state === ST.HALFTIME) m.skip = true; drive(pad); stepMatch(m); }
+      n++;
+      mgr += m.bench.made[h];
+      for (let L = 0; L < m.bench.ln; L++) if (m.bench.lt[L] === h && m.bench.lgi[L] === h * 5 + l) pro++;
+      F.playRound(st, m);
+      if (st.players[st.proId].fit !== 100) errs.push('pro fitness');
+    }
+    if (refused !== n || pro !== 0 || mgr < 1) errs.push(`lock: refused ${refused}/${n}, manager subs ${mgr}, the pro subbed ${pro}`);
+    notes.push(`lock mode: refused ${refused}/${n}, the manager made ${mgr} subs, the pro never off (${pro})`);
+  }
+  // -- a page closed mid-match: abandon() runs out the same match (subs made and queued survive);
+  //    recoverLive (no live match) simulates the original line-ups and says so
+  {
+    const st = F.newCareer({ seed: 91, mode: 'manager', difficulty: 2, club: 4 });
+    F.closeWindow(st);
+    while (!F.matchSpec(st)) F.playRound(st, null);
+    const copy = clone(st);
+    const sp = F.matchSpec(st), h = sp.human, pad = makePad(17);
+    const m = createMatch(careerOpts(sp, pad.slot));
+    let made = 0;
+    while (m.state !== ST.FULLTIME && !(m.half === 2 && m.bench.made[h] >= 1)) {
+      if (m.state === ST.HALFTIME) m.skip = true;
+      if (m.tick === 600) queueOne(m, h);
+      drive(pad); stepMatch(m);
+    }
+    made = m.bench.made[h];
+    const second = queueOne(m, h);                     // picked just before the page closed
+    const occ = Array.from(m.bench.occ);
+    F.abandon(m, sp);
+    const kept = occ.every((pi, gi) => pi < 10 || gi === second || (gi / 5 | 0) !== h || m.bench.occ[gi] === pi);   // the human side's subs stay on (his own last pick aside)
+    const rep = F.playRound(st, m, { simFrom: 60 });
+    const nSubs = rep.fixture.subs.length;
+    if (made < 1 || !kept || m.bench.made[h] < made + (second >= 0 ? 1 : 0) || nSubs !== m.bench.made[0] + m.bench.made[1]) errs.push(`abandon: made ${made}, kept ${kept}, after ${m.bench.made[h]}, report ${nSubs}`);
+    copy.live = 1;
+    F.recoverLive(copy);
+    if (copy.report.fixture.subs.length !== 0 || copy.report.news.indexOf('MATCH ABANDONED - RESULT SIMULATED') < 0) errs.push('recoverLive');
+    notes.push(`page closed after ${made} sub(s) and one more picked: abandon kept them and made the pick (${m.bench.made[h]} for the human side, ${nSubs} in the report); ` +
+      `recoverLive with no live match: the original line-ups simulated, no subs, MATCH ABANDONED - RESULT SIMULATED`);
+  }
+  check('subs', errs.length === 0, `substitutions: ${notes.join('; ')}${errs.length ? ': ' + errs.slice(0, 6).join('; ') : ''}`);
+}
+
 // ---- main ---------------------------------------------------------------------------------------
 const ONLY_EXTRAS = process.argv.includes('--extras');
 if (ONLY_EXTRAS) {
-  injuryBanChecks(); extrasHookChecks(); availabilityChecks(); contractChecks(); academyChecks(); v1Checks();
+  injuryBanChecks(); extrasHookChecks(); availabilityChecks(); contractChecks(); academyChecks(); v1Checks(); subsChecks();
   console.log(`${failed ? 'FAILED' : 'OK'}: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
@@ -1643,6 +1798,7 @@ availabilityChecks();
 contractChecks();
 academyChecks();
 v1Checks();
+subsChecks();
 
 // save round trip + fuzz on states from many phases
 {
