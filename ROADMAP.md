@@ -137,7 +137,7 @@ The user asked "what new things can we add/improve?" and picked these from a men
 - **Audio lane** (the career worktree after step 3), `.worktrees/career` on `phase6-music`: 7a music.
 - **Engine lane,** `.worktrees/engine` on `phase6-engine`: 4 → 5 → 6a (fatigue, tactics, pause menu) → 6b (subs) → 7b celebrations.
 - `.worktrees/verify` is a detached checkout of main where I run the full verification.
-- Then 9 online last.
+- **Added when the user asked to run the other agents too:** 7b celebrations in `.worktrees/career` on `phase6-celebrate`, and 9 online in `.worktrees/keys` on `phase6-online` (both from main at 2c14826). The engine lane now does 6a, then 6b (subs) after 6a merges.
 
 **Stopped 4 Dec by the weekly usage limit (resets 6 Dec, 3am New York time).** The lane agents' work is saved, uncommitted, in their worktrees:
 - 5 fouls: resumed, finished, verified and merged by me (sw v20). The engine lane then started 6a.
