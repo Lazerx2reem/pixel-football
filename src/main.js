@@ -11,7 +11,8 @@ import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, matchOver, stageFoul } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
-import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi } from './ui.js';
+import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi,
+  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH } from './ui.js';
 import { Touch, TOUCH } from './touch.js';
 import { createCareerUi } from './career/ui.js';
 import { matchOpts } from './career/flow.js';
@@ -150,6 +151,10 @@ async function boot() {
   const stats = createStats();               // match stats, reset at every kick-off
   const commentary = createCommentary();     // the ticker's lines, built at every kick-off
   const replay = createReplay();             // the last 6 s of ticks, for goal replays
+  // the replay's skip hint (src/ui.js drawReplayHud): its words (SKIP_KB, SKIP_KB2, SKIP_PAD,
+  // SKIP_TOUCH) and how far the hold has got, 0..1 (born fractional, see match.js)
+  const skipHud = { hint: SKIP_KB, fill: 0.5 };
+  skipHud.fill = 0;
   let kitsPainted = false;
   // Weather pitches (built once per look, at kick-off) and the one on the pitch texture now.
   const pitchLooks = new Map();
@@ -211,7 +216,8 @@ async function boot() {
     // REPLAY.startDelay into the celebration, and while it plays the match is not stepped.
     replay: false,        // a replay is playing
     replayDue: false,     // a goal was scored this celebration; the replay starts after the delay
-    replayPress: 0,       // input.presses when it started: any press after that ends it
+    skipT: 0.5,           // seconds the replay's skip has been held (REPLAY.skipHold skips; born
+                          // fractional, zeroed below)
     replays: 0,           // replays started (tests)
     noReplays: false,     // test hook: no replays whatever the setting (__pf.replay.off)
     cond: null,           // this match's weather and time of day (src/weather.js), null = CLEAR NIGHT
@@ -243,6 +249,7 @@ async function boot() {
   let ftI = 0;
   const stat = { fps: 60, msAvg: 16.7, msMax: 16.7 };
   app.time = 0;
+  app.skipT = 0;
 
   function nextSeed() {
     app.seed = (Math.imul(app.seed, 1103515245) + 12345) & 0x7fffffff;
@@ -949,8 +956,16 @@ async function boot() {
     if (!replay.begin(replaySink)) return;
     app.replay = true;
     app.replays++;
-    app.replayPress = input.presses;
+    armSkip();
     T[ACC] = 0;
+  }
+
+  // The replay's skip hold starts afresh: a key, pad A or touch held now (a shot charging as the
+  // goal went in) does not count until it is pressed again.
+  function armSkip() {
+    input.armHold();
+    touch.letGo();
+    app.skipT = 0;
   }
 
   // Skipped, finished or the tab hidden: back to the live match, camera snapped to it, and no
@@ -971,15 +986,6 @@ async function boot() {
     // the key capture (CONTROLS) and the press-time hook (SAVES) never outlive the EXTRAS screens
     if (input.capture && app.screen !== SCREEN.EXTRAS) input.capture = false;
     if (input.onActivate !== null && app.screen !== SCREEN.EXTRAS) input.onActivate = null;
-    if (app.replay) {
-      // any key or pad button ends it; the UI edges that press made are dropped with it. Not in
-      // its first OK_GUARD s: a press then (a shot on its way as it starts) is let go.
-      if (input.presses !== app.replayPress) {
-        if (replay.elapsed >= OK_GUARD) endReplay();
-        else app.replayPress = input.presses;
-      }
-      return;
-    }
     if (input.take(UI.MUTE)) sfx.toggleMute();
     if (input.take(UI.FX)) renderer.fx = !renderer.fx;
     if (input.take(UI.DEBUG)) app.showDebug = !app.showDebug;
@@ -987,6 +993,22 @@ async function boot() {
       const d = document;
       if (d.fullscreenElement) d.exitFullscreen();
       else if (d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch(noop);
+    }
+    if (app.replay) {
+      // A goal replay: OK held for REPLAY.skipHold s skips it (ENTER, SPACE or J, a player's PASS
+      // keys, a pad's A: input.okHeld(); a touch anywhere). A tap does nothing, so mashing shoot
+      // as it starts cannot throw it away, and letting go early empties the bar. A hold begun in
+      // its first OK_GUARD s (a shot on its way), or held from before it, is let go: it counts
+      // once pressed again. ESC (and P, a pad's START: the pause keys) skips at once from
+      // OK_GUARD. endReplay drops whatever was pressed (no pause, latch or shot afterwards).
+      if (replay.elapsed >= OK_GUARD && input.take(UI.PAUSE)) { endReplay(); return; }
+      if (!input.okHeld() && touch.holds === 0) app.skipT = 0;
+      else if (replay.elapsed < OK_GUARD) armSkip();
+      else {
+        app.skipT += T[FDT];
+        if (app.skipT >= REPLAY.skipHold - 1e-6) endReplay();
+      }
+      return;
     }
 
     if (app.screen === SCREEN.CAREER) {
@@ -1192,12 +1214,12 @@ async function boot() {
   // are boxed on the heap by the engine, once per store.
   const T = new Float64Array(6);      // [LAST] previous rAF timestamp (ms), [ACC] unsimulated seconds
   const LAST = 0, ACC = 1, T0 = 2;    // [T0] frame start, when profiling
-  const FDT = 3, OT = 4, OS = 5;      // online: [FDT] this frame's dt, [OT] host time since kick-off, [OS] since the last snapshot
+  const FDT = 3, OT = 4, OS = 5;      // [FDT] this frame's dt; online: [OT] host time since kick-off, [OS] since the last snapshot
   let started = false;
 
   // What a touch does this frame (src/touch.js): play (the stick and buttons on the pitch), a
-  // goal replay (any touch ends it), or menu taps and swipes (title, menus, the pause and
-  // result panels).
+  // goal replay (a touch held anywhere skips it), or menu taps and swipes (title, menus, the
+  // pause and result panels).
   function touchMode() {
     if (app.replay) return TOUCH.REPLAY;
     if (app.screen !== SCREEN.MATCH) return TOUCH.MENU;
@@ -1243,7 +1265,14 @@ async function boot() {
       sfx.updateCrowd();
       scene.clock = app.time;
       scene.draw(app.replay ? replay.view : cur, 0);
-      drawReplayHud(renderer, cur, scene, app.replay ? replay : guestRp);
+      // the skip hint names the device used last (touch hides on a key or a pad press); the
+      // online guest's view of the host's replay has none (only the host skips)
+      if (app.replay) {
+        skipHud.hint = touch.visible ? SKIP_TOUCH : input.lastPad ? SKIP_PAD : input.twoPlayer ? SKIP_KB2 : SKIP_KB;
+        const f = app.skipT / REPLAY.skipHold;
+        skipHud.fill = f < 1 ? f : 1;
+      }
+      drawReplayHud(renderer, cur, scene, app.replay ? replay : guestRp, app.replay ? skipHud : null);
       if (app.showDebug) drawDebug(renderer, stat.fps, stat.msAvg, stat.msMax);
       renderer.flush(atlas);
       renderer.present();

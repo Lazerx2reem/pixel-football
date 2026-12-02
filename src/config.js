@@ -16,13 +16,14 @@ export const MAX_STEPS_PER_FRAME = 5;
 // Tick counts are sim ticks (60 per second).
 export const REPLAY = {
   ticks: 360,          // the ring: the last 6 s of play, one frame per tick
-  startDelay: 1.2,     // seconds of the live GOAL celebration before the replay starts
-  before: 240,         // real-speed part: from 4 s before the goal ...
-  after: 24,           // ... to 0.4 s after it
-  slowBefore: 90,      // slow-motion part: the last 1.5 s before the goal ...
-  slowAfter: 12,       // ... to 0.2 s after it
-  slow: 0.35,          // slow-motion speed
+  startDelay: 0.6,     // seconds of the live GOAL celebration before the replay starts
+  before: 150,         // real-speed part: from 2.5 s before the goal ...
+  after: 18,           // ... to 0.3 s after it (2.8 s)
+  slowBefore: 60,      // slow-motion part: the last 1 s before the goal ...
+  slowAfter: 12,       // ... to 0.2 s after it (3 s at 0.4x; 5.8 s in all)
+  slow: 0.4,           // slow-motion speed
   minTicks: 30,        // a goal with less than this much play recorded before it: no replay
+  skipHold: 0.5,       // seconds OK (ENTER, SPACE, a pad's A, a touch) is held to skip one (src/main.js)
 };
 
 // ---- World / pitch geometry -------------------------------------------------
