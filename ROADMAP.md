@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-5 are DONE and verified (3-5 not play-tested yet). PHASE 6 IS IN PROGRESS** (the user's picks, 4 Dec; see "Phase 6" below). It is built as a chain, each step verified before the next; it stops only to confirm the GitHub push and at the end for a play-test.
 
 - **Git:** everything through Phase 5 is committed and pushed (`main` = `origin/main` at bb424f3; the user committed it). From Phase 6 on: a local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 57 cases; sw.js VERSION v19 on main (v14 is live on Pages); 21 achievements; 23 test suites (table below).
+- **Current numbers:** fingerprint 62 cases; sw.js VERSION v20 on main (v14 is live on Pages); 21 achievements; 23 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ### Phase 1 and the first play-test fixes
@@ -109,6 +109,9 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - free kicks, and a penalty for a foul in the area (single-kick path in pens.js);
    - every human match, off in CPU sims and training;
    - career's simulated bookings unchanged.
+   - **DONE and verified.** Opt-in `fouls`: a slide that misses the ball but takes the carrier, and slides or standing tackles from behind; one rng draw per incident. After a foul the ball is dead 1.2 s, then a free kick through `doRestart` (opponents 38 px away), or in the area `ST.PENALTY` (= 7) through the shoot-out's pieces with the goal end as a parameter. `EV.FOUL` = 14; `m.fouls`; FOULS setting row (default ON, above CONTROLS: SETTINGS has 12 rows). On in 1P, 2P, co-op, career and cup played matches; off online, in training, the demo and sims. Fingerprint 62 (57 unchanged + 5 fouls). New `npm run measure:fouls`; `calibrate:difficulty --fouls` passes too. Merged in ba44437, sw v20. Decisions in docs/specs/phase6-5-fouls.md.
+   - **Measured** (300 matches a row): CPU NORMAL v NORMAL 2.23 fouls a match (easy 0.54, hard 5.42); club ROOKIE / NORMAL / EXPERT 0.85 / 1.19 / 1.44.
+   - **For the play-test, the user's call:** penalties are rare: about 1 in 75 CPU-v-CPU matches, 1 in 33 for a human who dribbles into the area (the spec hoped for 1 in 5-10). It is the shape of play, not the numbers: the CPU shoots from range and its keeper claims most balls in the D, so even every foul chance at 1 gives only 1 in 40. More penalties would need a design change (a penalty zone bigger than the D, or a CPU that carries the ball into the area).
 6. In-match tactics, fatigue and subs:
    - every match vs the CPU (1P, co-op, career, cup); the CPU uses them too;
    - opt-in `stamina` / `bench`; up to 3 subs;
@@ -137,7 +140,7 @@ The user asked "what new things can we add/improve?" and picked these from a men
 - Then 9 online last.
 
 **Stopped 4 Dec by the weekly usage limit (resets 6 Dec, 3am New York time).** The lane agents' work is saved, uncommitted, in their worktrees:
-- 5 fouls (`.worktrees/engine`): engine half done (no Decisions yet); resume that agent.
+- 5 fouls: resumed, finished, verified and merged by me (sw v20). The engine lane then started 6a.
 - 8 challenges (`.worktrees/ui`): started (src/challenge/, `start` in match.js); resume that agent.
 - 7a music and 1b keys: finished, verified and merged by me after the stop (sw v19).
 
@@ -165,7 +168,7 @@ How the lanes work:
   - Write a detailed spec for a phase, then build it, using an agent if large; **agents run on Opus only, never Sonnet**.
   - Verify the agent's work yourself: run the suites and look at screenshots.
 - **The engine must give identical results unless a feature is switched on.** Every engine change is opt-in: a new createMatch option, a new input-slot field, or a per-match multiplier that is exactly 1 by default.
-  - `node tools/sim_fingerprint.mjs` currently has **57 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage). All must stay identical.
+  - `node tools/sim_fingerprint.mjs` currently has **62 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls). All must stay identical.
   - Add new cases only after confirming the existing ones are unchanged, then `--write`.
   - `node tools/sim_matches.mjs` output must equal `tools/sim_reference.txt`, except the us/tick line.
   - The career calibration (`npm run calibrate`) and `calibrate:difficulty` must keep passing.
@@ -187,9 +190,9 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 92 |
-| `npm run test:engine` | engine checks (a)–(r) | all pass |
-| `npm run test:replay` | replay ring and frame layout | 13 |
+| `npm test` (port 8137) | main browser playtest | 97 |
+| `npm run test:engine` | engine checks (a)–(t) | all pass |
+| `npm run test:replay` | replay ring and frame layout | 15 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
 | `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 44 |
@@ -201,7 +204,7 @@ How the lanes work:
 | `npm run test:ws` | WebSocket framing | 39 |
 | `npm run test:career-ui` (8139) | career screens | 158 |
 | `npm run test:teams-ui` (8145) | club screens, co-op menus, PITCH | 110 |
-| `npm run test:extras` (8149) | extras, stats, commentary, settings | 104 |
+| `npm run test:extras` (8149) | extras, stats, commentary, settings | 110 |
 | `npm run test:pwa` (8147) | installable app, offline | 12 |
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
@@ -213,6 +216,7 @@ How the lanes work:
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |
+| `npm run measure:fouls` | fouls and penalties per match by level (not a pass/fail) | – |
 
 - **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161 and 8165. Reserved for Phase 6: 8163 test:challenge-ui.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).
