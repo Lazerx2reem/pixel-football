@@ -441,7 +441,7 @@ async function runSuite(browser) {
     await R.titleRow(6);                                     // EXTRAS
     await R.extrasRow(5);                                    // SETTINGS
     const sel = await page.evaluate(() => __pf.extras.ui.setSel);
-    await R.press('ArrowDown', (6 - sel + 11) % 11);         // MUSIC
+    await R.press('ArrowDown', (6 - sel + 12) % 12);         // MUSIC (12 SETTINGS rows)
     await R.audio(1.2);
     const before = await R.mus();
     await R.press('ArrowLeft', 6);                           // 6 -> OFF
@@ -504,7 +504,7 @@ async function runSuite(browser) {
     await R.titleRow(6);
     await R.extrasRow(5);
     const sel = await page.evaluate(() => __pf.extras.ui.setSel);
-    await R.press('ArrowDown', (6 - sel + 11) % 11);
+    await R.press('ArrowDown', (6 - sel + 12) % 12);
     await R.press('ArrowRight', 6);                          // OFF -> 6
     await page.waitForFunction(() => __pf.sfx.tracks[2].buf !== null, null, { timeout: 20000 }).catch(() => {});
     await R.audio(0.6);

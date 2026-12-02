@@ -283,5 +283,30 @@
   "hash": "32051cf4",
   "score": "1-27",
   "ticks": 19036
+ },
+ "fouls/1p": {
+  "hash": "555a6b9a",
+  "score": "0-15",
+  "ticks": 16171
+ },
+ "fouls/2p": {
+  "hash": "2388a6c7",
+  "score": "1-4",
+  "ticks": 12916
+ },
+ "fouls/demo": {
+  "hash": "30686229",
+  "score": "0-1",
+  "ticks": 11879
+ },
+ "fouls/coop": {
+  "hash": "f51de8ce",
+  "score": "0-20",
+  "ticks": 17671
+ },
+ "fouls/cage": {
+  "hash": "e8861d8a",
+  "score": "1-1",
+  "ticks": 11916
  }
 }

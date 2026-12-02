@@ -119,7 +119,7 @@ function makeRun(page) {
   R.match = () => page.evaluate(() => {
     const m = __pf.match, app = __pf.app, I = __pf.input;
     return {
-      screen: app.screen, mode: app.mode, cup: app.cup, engine: m.mode, half: m.halfSeconds, feel: m.feel, pens: !!m.pk,
+      screen: app.screen, mode: app.mode, cup: app.cup, engine: m.mode, half: m.halfSeconds, feel: m.feel, pens: m.pens, fouls: m.fouls !== null,
       two: I.twoPlayer, hudSide: app.hudSide, home: app.teamSpec ? app.teamSpec.home : -1, away: app.teamSpec ? app.teamSpec.away : -1,
       ctrl0: m.teams[0].ctrl === I.slots[0] ? 'P1' : m.teams[0].ctrl === I.slots[1] ? 'P2' : m.teams[0].ctrl === null ? '-' : '?',
       ctrl1: m.teams[1].ctrl === I.slots[0] ? 'P1' : m.teams[1].ctrl === I.slots[1] ? 'P2' : m.teams[1].ctrl === null ? '-' : '?',
@@ -322,9 +322,9 @@ async function main(browser) {
     await R.frames(3);
     const mi = await R.match();
     const sv = await R.saved();
-    R.check('prematch (ESC back to the cup) -> KICK OFF: a 1P cup match on P1\'s keys, the human club home (team 0), feel on, no shoot-out in the groups; the cup saved with live set',
+    R.check('prematch (ESC back to the cup) -> KICK OFF: a 1P cup match on P1\'s keys, the human club home (team 0), feel on, fouls on (FOULS ON), no shoot-out in the groups; the cup saved with live set',
       u.screen === 'prematch' && /KICK OFF/.test(ptxt) && back.screen === 'cup' && mi.screen === 1 && mi.cup && mi.mode === '1p' && mi.engine === '1p' &&
-      mi.ctrl0 === 'P1' && mi.ctrl1 === '-' && mi.home === club1 && mi.feel && !mi.pens && !mi.two && mi.half === HALF && mi.cond === 'CLEAR/NIGHT' &&
+      mi.ctrl0 === 'P1' && mi.ctrl1 === '-' && mi.home === club1 && mi.feel && mi.fouls && !mi.pens && !mi.two && mi.half === HALF && mi.cond === 'CLEAR/NIGHT' &&
       sv.live === u.pre.fi, JSON.stringify(mi) + ' live ' + sv.live);
     await page.evaluate(() => { const { ST } = __pf; let g = 0; while (__pf.match.state !== ST.PLAY && g++ < 600) __pf.step(1); __pf.step(60); });
     await R.frames(2);

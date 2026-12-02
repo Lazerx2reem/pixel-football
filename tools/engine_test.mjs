@@ -1,6 +1,7 @@
 // Engine checks: the career-mode hooks (spec section 2.6), auto-switch (l), shoot-outs (m),
 // the human skill moves (n), weather (o), the feel option (p), co-op (q), the training
-// drills (r: the opt-in `drill` and p.off) and the indoor cage (s: the opt-in `cage`).
+// drills (r: the opt-in `drill` and p.off), the indoor cage (s: the opt-in `cage`) and fouls,
+// free kicks and penalties (t: the opt-in `fouls`).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -8,12 +9,12 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall, resetPlayer, takeBall, stageFoul } from '../src/sim/match.js';
 import { rollPrediction } from '../src/sim/ai.js';
 import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
 import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
-import { ST, PS, EV, ACT, PSTAT, PSTAT_N, oppGoalX } from '../src/sim/defs.js';
-import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL } from '../src/config.js';
+import { ST, PS, EV, ACT, PSTAT, PSTAT_N, oppGoalX, inOwnArea } from '../src/sim/defs.js';
+import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R } from '../src/config.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const t0 = Date.now();
@@ -97,14 +98,30 @@ function play(m, opts = {}) {
   return h;
 }
 const row = (m, gi, k) => m.pstat[gi * PSTAT_N + k];
+// Scripted pads ({ s, hold, slot }): a seeded stick direction and button presses every few ticks.
+function drivePadsT(ps) {
+  for (const pd of ps) {
+    const s = pd.slot;
+    s.passPressed = false; s.shootPressed = false; s.sprintPressed = false; s.skillPressed = false;
+    if (pd.hold-- > 0) continue;
+    pd.s = (Math.imul(pd.s, 1103515245) + 12345) >>> 0;
+    pd.hold = 6 + (pd.s >>> 27);
+    const ang = ((pd.s >>> 8) & 1023) / 1024 * Math.PI * 2;
+    s.mx = Math.cos(ang); s.my = Math.sin(ang);
+    const pass = ((pd.s >>> 18) & 7) < 2, shoot = ((pd.s >>> 21) & 7) < 2, sprint = ((pd.s >>> 24) & 7) < 3;
+    s.passPressed = pass && !s.pass; s.pass = pass;
+    s.shootPressed = shoot && !s.shoot; s.shoot = shoot;
+    s.sprintPressed = sprint && !s.sprint; s.sprint = sprint;
+  }
+}
 
 // ---- (a) fingerprint ----------------------------------------------------------
 {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
-  // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op and
-  // 3 cage, appended
-  report('a', r.status === 0 && /^57\/57 cases identical/.test(line), `fingerprint: ${line}`);
+  // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op,
+  // 3 cage and 5 fouls, appended
+  report('a', r.status === 0 && /^62\/62 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
@@ -2163,6 +2180,384 @@ function drivePro(m, team, pro, slot, st) {
     need(m.pensDone && pens >= 6 && outs === 0, `a cage shoot-out finishes (${m.pensScore.join('-')} after ${pens} kicks, EV.OUT ${outs})`);
   }
   report('s', ok && nanSeen === 0, `cage: ${R.join('; ')}`);
+}
+
+// ---- (t) fouls, free kicks and penalties: the opt-in `fouls` (docs/specs/phase6-5-fouls.md) ------
+// Left out, false or undefined: identical, and no foul in many matches. On: each kind of foul in a
+// constructed scene (the FOUL chances forced so only that kind can be given, then put back): a slide
+// that misses the ball into the carrier, a slide that wins the ball through him from behind, a
+// standing challenge from behind; a slide from the front that wins the ball stays clean; one
+// incident per slide; the stock chances from behind. A free kick (the clock held, the fouled side
+// on the ball, the opponents 38 px off, never inside the D by the area). Penalties at both ends
+// (the set piece, the clock held through it, a goal in the score / goal log / stats, a save that
+// leaves the ball live), a human taker's aim and a human keeper's dive through the slots, a CPU
+// taker, co-op and lock mode, humans removed mid-penalty, the half not ending before the kick.
+// Whole matches (1P, 2P, co-op, the cage) finish, deterministic.
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(`${c ? '' : 'NOT '}${msg}`); if (!c) ok = false; };
+  const F0 = { ...FOUL };
+  const setFoul = (o) => Object.assign(FOUL, F0, o);
+  const FORCE = { front: 1, side: 1, behind: 1, slowMul: 1, missMul: 1, wonMul: 1, standMul: 1, areaMul: 1 };
+  const GKX = FIELD.x1 - KEEPER.lineMin, GKX0 = FIELD.x0 + KEEPER.lineMin;
+  // a match with fouls on, past its kick-off
+  const live = (o) => {
+    const m = createMatch({ difficulty: 'normal', fouls: true, ...o });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    return m;
+  };
+  // everyone but `keep` parked along the far touchline, still
+  const park = (m, keep) => { let k = 0; for (const p of m.players) if (!keep.includes(p)) resetPlayer(p, FIELD.x0 + 30 + 40 * k++, FIELD.y1 - 6); };
+  // team 0's no. 4 on the ball at (cx, cy) facing the goal he attacks, the ball at (bx, by), and team
+  // 1's no. 3 at (sx, sy): sliding along (sdx, sdy), or standing (slide false)
+  const scene = (m, cx, cy, bx, by, sx, sy, sdx, sdy, slide) => {
+    const t0 = m.teams[0], t1 = m.teams[1], c = t0.players[3], s = t1.players[2];
+    resetPlayer(c, cx, cy); c.fx = t0.side; c.fy = 0;
+    resetBall(m.ball, bx, by); takeBall(m, c);
+    resetPlayer(s, sx, sy);
+    if (slide) {
+      const l = Math.sqrt(sdx * sdx + sdy * sdy);
+      s.state = PS.SLIDE; s.stateT = 0; s.stateDur = PLAYER.slideTime; s.sdx = sdx / l; s.sdy = sdy / l; s.fx = s.sdx; s.fy = s.sdy;
+      s.slideV0 = PLAYER.slideV0; s.slideV1 = PLAYER.slideV1; s.slideHit = false; s.slideFoul = false;
+    }
+    park(m, [c, s]);
+    return { c, s };
+  };
+  // steps up to n ticks while the ball is live; the events of each tick go to `on`
+  const steps = (m, n, on, each) => {
+    for (let i = 0; i < n && m.state === ST.PLAY; i++) {
+      if (each) each(m);
+      stepMatch(m);
+      for (let k = 0; k < m.ev.n; k++) on(m.ev.type[k], m.ev.a[k]);
+    }
+  };
+  const foulBy = (m, n, each) => { let a = -1; steps(m, n, (t, x) => { if (t === EV.FOUL && a < 0) a = x; }, each); return a; };
+  const X = FIELD.cx + 20, Y = FIELD.cy - 24;
+
+  try {
+    // -- 1 left out / false / undefined: identical whole matches (demo, and 2P with scripted pads);
+    //    off: no foul, no penalty, no m.fouls or m.pk, in 30 more matches
+    {
+      let same = 0, n = 0;
+      for (const mode of ['demo', '2p']) {
+        const hs = [];
+        for (const extra of [{}, { fouls: false }, { fouls: undefined }]) {
+          const a = makeInputSlot(), b = makeInputSlot(), ps = [{ s: 5101, hold: 0, slot: a }, { s: 5303, hold: 0, slot: b }];
+          const m = createMatch({ mode, difficulty: 'normal', seed: 5501, ctrl0: a, ctrl1: b, ...extra });
+          hs.push(play(m, { skip: true, each() { if (mode !== 'demo') drivePadsT(ps); } }));
+          if (m.fouls !== null || m.pk !== null) hs.push(-1);
+        }
+        n++; if (hs.length === 3 && hs[0] === hs[1] && hs[1] === hs[2]) same++;
+      }
+      let fouls = 0, penState = 0;
+      for (let i = 0; i < 30; i++) {
+        const m = createMatch({ mode: i < 20 ? 'demo' : '1p', difficulty: i % 3 === 0 ? 'hard' : 'normal', seed: 5601 + i * 7919, ctrl0: makeInputSlot(),
+          skills: i < 10 ? ['hard', 'hard'] : undefined });
+        play(m, { skip: true, after(mm) { for (let k = 0; k < mm.ev.n; k++) if (mm.ev.type[k] === EV.FOUL) fouls++; if (mm.state === ST.PENALTY) penState++; } });
+      }
+      need(same === n && fouls === 0 && penState === 0, `fouls left out / false / undefined: identical (${same}/${n}: demo, 2P with pads; no m.fouls, no m.pk); off: no EV.FOUL (${fouls}) and no ST.PENALTY (${penState}) in 30 whole matches`);
+    }
+
+    // -- 2 a slide that misses the ball and takes the carrier (only kind 0 can be given)
+    {
+      setFoul({ ...FORCE, wonMul: 0, standMul: 0 });
+      const m = live({ mode: '1p', seed: 5701, ctrl0: makeInputSlot() });
+      const { c, s } = scene(m, X, Y, X + 3, Y, X - 11 * m.teams[0].side, Y, m.teams[0].side, 0, true);
+      let steals = 0, ev = null;
+      steps(m, 12, (t, a) => { if (t === EV.STEAL) steals++; if (t === EV.FOUL && ev === null) ev = { a, x: m.ev.x, y: m.ev.y }; });
+      need(ev !== null && ev.a === s.gi && m.state === ST.DEAD && m.restart.kind === 1 && m.restart.team === 0 && !m.restart.keeper &&
+        m.fouls[0] === 0 && m.fouls[1] === 1 && c.state === PS.STUN && m.ball.owner === null && m.ball.vx === 0 && m.ball.vy === 0 && !s.slideHit && steals === 0,
+        `a slide from behind that misses the ball and reaches the carrier: EV.FOUL by the slider (gi ${ev && ev.a}), DEAD, a free kick to team 0, fouls ${Array.from(m.fouls).join('-')}, the carrier stunned, the ball dead where it was, no tackle`);
+      // the free kick: the clock held through the dead ball, then the fouled side on the ball at
+      // the spot facing the goal it attacks, the opponents 38 px off
+      const t = m.time, rx = m.restart.x, ry = m.restart.y;
+      let held = true, g = 0;
+      while (m.state === ST.DEAD && g++ < 200) { stepMatch(m); if (m.time !== t) held = false; }
+      const tk = m.ball.owner;
+      let near = 0;
+      for (const q of m.teams[1].players) if (Math.sqrt((q.x - rx) * (q.x - rx) + (q.y - ry) * (q.y - ry)) < 38 - 1e-6) near++;
+      need(held && m.state === ST.PLAY && Math.abs(g * DT - FOUL.delay) < 2 * DT && tk !== null && tk.team.idx === 0 && tk.x === rx && tk.y === ry &&
+        tk.fx * m.teams[0].side > 0.9 && near === 0 && m.restart.kind === 0,
+        `the free kick after ${(g * DT).toFixed(2)} s (the clock held at ${t.toFixed(2)}): team 0's no. ${tk && tk.idx + 1} on the ball at the spot facing the goal it attacks, no opponent within 38 px`);
+    }
+
+    // -- 3 a slide from behind that wins the ball through the carrier (only kind 1 can be given)
+    {
+      setFoul({ ...FORCE, missMul: 0, standMul: 0 });
+      const m = live({ mode: '1p', seed: 5703, ctrl0: makeInputSlot() });
+      const d = m.teams[0].side;
+      const { s } = scene(m, X, Y, X + 3 * d, Y, X - 4 * d, Y - 6, 7 * d, 6, true);
+      const a = foulBy(m, 12);
+      need(a === s.gi && m.state === ST.DEAD && m.restart.kind === 1 && m.fouls[1] === 1,
+        `a slide from behind that wins the ball through the carrier: a foul (by gi ${a}), a free kick`);
+      // the same slide with kind 1 at chance 0: a tackle, and the slide's one incident is spent
+      setFoul({ ...FORCE, missMul: 0, wonMul: 0, standMul: 0 });
+      const m2 = live({ mode: '1p', seed: 5703, ctrl0: makeInputSlot() });
+      const { s: s2 } = scene(m2, X, Y, X + 3 * d, Y, X - 4 * d, Y - 6, 7 * d, 6, true);
+      let st = 0;
+      steps(m2, 12, (t, x) => { if (t === EV.STEAL && x === 1) st++; });
+      need(st === 1 && m2.fouls[1] === 0 && s2.slideFoul && s2.slideHit, `the same slide with that chance 0: a slide tackle (EV.STEAL ${st}), no foul, its one incident spent`);
+    }
+
+    // -- 4 a standing challenge from behind (only kind 2 can be given): the carrier has just turned,
+    //    the ball still behind him
+    {
+      setFoul({ ...FORCE, missMul: 0, wonMul: 0 });
+      const m = live({ mode: '1p', seed: 5705, ctrl0: makeInputSlot() });
+      const d = m.teams[0].side;
+      const { s } = scene(m, X, Y, X - 5 * d, Y, X - 6 * d, Y - 3, 0, 0, false);
+      const a = foulBy(m, 12);
+      need(a === s.gi && s.state === PS.NORMAL && m.state === ST.DEAD && m.restart.kind === 1 && m.fouls[1] === 1,
+        `a standing challenge from behind: a foul by the standing player (gi ${a})`);
+    }
+
+    // -- 5 a slide from the front that wins the ball: clean whatever the chances; from behind with
+    //    the behind chance 0 the slide reaches the carrier but plays on (its one incident spent)
+    {
+      setFoul(FORCE);
+      const m = live({ mode: '1p', seed: 5707, ctrl0: makeInputSlot() });
+      const d = m.teams[0].side;
+      scene(m, X, Y, X + 3 * d, Y, X + 14 * d, Y, -d, 0, true);
+      let st = 0, fl = 0;
+      steps(m, 12, (t, x) => { if (t === EV.STEAL && x === 1) st++; if (t === EV.FOUL) fl++; });
+      setFoul({ ...FORCE, behind: 0 });
+      const m2 = live({ mode: '1p', seed: 5707, ctrl0: makeInputSlot() });
+      const { s: s2 } = scene(m2, X, Y, X + 3 * d, Y, X - 11 * d, Y, d, 0, true);
+      let fl2 = 0;
+      steps(m2, 20, (t) => { if (t === EV.FOUL) fl2++; });
+      need(st === 1 && fl === 0 && fl2 === 0 && s2.slideFoul, `from the front a slide that wins the ball is a clean tackle (EV.STEAL ${st}, fouls ${fl}); from behind at chance 0 no foul (${fl2}), the slide's incident spent`);
+    }
+
+    // -- 6 lenient: the stock chances, the slide of 2 from behind 150 times (seeds apart)
+    {
+      setFoul({});
+      let given = 0;
+      const N = 150;
+      for (let i = 0; i < N; i++) {
+        const m = live({ mode: '1p', seed: 5801 + i * 131, ctrl0: makeInputSlot() });
+        const d = m.teams[0].side;
+        scene(m, X, Y, X + 3 * d, Y, X - 11 * d, Y, d, 0, true);
+        if (foulBy(m, 12) >= 0) given++;
+      }
+      need(given > N * 0.45 && given < N * 0.85, `stock chances: a full-speed slide into the carrier's back is a foul ${given}/${N} times (FOUL.behind ${FOUL.behind})`);
+    }
+
+    // -- 7 a foul just outside the D: the free kick FOUL.kickGap outside it, the taker outside the D
+    {
+      setFoul({ ...FORCE, wonMul: 0, standMul: 0 });
+      const m = live({ mode: '1p', seed: 5709, ctrl0: makeInputSlot() });
+      const d = m.teams[0].side, gx = oppGoalX(m.teams[0]), cx = gx - d * (AREA_R + 2);
+      scene(m, cx, FIELD.cy, cx + 3 * d, FIELD.cy, cx - 11 * d, FIELD.cy, d, 0, true);
+      const a = foulBy(m, 12);
+      const rx = m.restart.x, ry = m.restart.y, rd = Math.sqrt((rx - gx) * (rx - gx) + (ry - FIELD.cy) * (ry - FIELD.cy));
+      let g = 0;
+      while (m.state === ST.DEAD && g++ < 200) stepMatch(m);
+      const tk = m.ball.owner;
+      let near = 0;
+      for (const q of m.teams[1].players) if (Math.sqrt((q.x - rx) * (q.x - rx) + (q.y - ry) * (q.y - ry)) < 38 - 1e-6) near++;
+      need(a >= 0 && m.restart.kind === 0 && rd >= AREA_R + FOUL.kickGap - 1e-9 && tk !== null && tk.team.idx === 0 && !inOwnArea(m.teams[1], tk) && near === 0,
+        `a foul 2 px outside the D: a free kick ${rd.toFixed(1)} px from the goal (>= ${AREA_R + FOUL.kickGap}), the taker outside the D, no defender within 38 px`);
+    }
+    setFoul({});
+
+    // -- 8 penalties at both ends, the set piece, the clock held, a goal / a save
+    // ti 0: team 1 fouls in its area (the right-hand goal in the first half), the human (team 0)
+    // takes it, aiming with the slot; ti 1: team 0 fouls in its own area (the left-hand goal), the
+    // CPU takes it and the human keeps goal (a dive with the slot).
+    const outcomes = { goal: 0, save: 0, miss: 0 };
+    let setBad = 0, clockBad = 0, goalBad = 0, saveBad = 0, aimBad = 0, diveBad = 0, cpuBad = 0, backBad = 0, runs = 0;
+    const ends = new Set();
+    for (let i = 0; i < 24; i++) {
+      const ti = i & 1, slot = makeInputSlot();
+      const m = live({ mode: '1p', seed: 6001 + i * 389, ctrl0: slot });
+      stageFoul(m, true, ti);
+      if (foulBy(m, 12) < 0 || m.restart.kind !== 2) { setBad++; continue; }
+      runs++;
+      const kick = m.teams[ti], keep = m.teams[1 - ti], t = m.time, sh = m.shots[ti], sc = m.score[ti];
+      let g = 0;
+      while (m.state === ST.DEAD && g++ < 200) { stepMatch(m); if (m.time !== t) clockBad++; }
+      const pk = m.pk, end = keep.side > 0 ? -1 : 1, gx = end > 0 ? FIELD.x1 : FIELD.x0;
+      ends.add(end);
+      // the set piece as placed
+      let bad = m.state !== ST.PENALTY || pk.end !== end || pk.kt !== ti || pk.keeper !== keep.players[0] || m.ball.x !== gx - end * PEN.spotDist || m.ball.y !== FIELD.cy ||
+        pk.keeper.x !== (end > 0 ? GKX : GKX0) || pk.humanT !== (ti === 0) || pk.humanK !== (ti === 1);
+      if (ti === 0 && pk.taker !== kick.players[kick.selected]) bad = true;
+      for (const p of m.players) {
+        if (p === pk.taker || p === pk.keeper) continue;
+        const dx = p.x - gx, dy = p.y - FIELD.cy;
+        if (dx * dx + dy * dy < AREA_R * AREA_R || (p.x - m.ball.x) * end > 0) bad = true;
+      }
+      if (bad) setBad++;
+      // the kick: the human aims up and strikes; or the human keeper dives down once the CPU has started
+      const taker = pk.taker, tkGi = taker.gi;
+      let aimT = 0, struck = false, dived = false, pStart = m.tick;
+      while (m.state === ST.PENALTY && m.tick - pStart < 60 * 12) {
+        if (pk.phase === PK.AIM) {
+          if (ti === 0) { aimT++; slot.my = -1; slot.shoot = aimT > 30 && aimT < 56; }
+          else { slot.my = 1; slot.passPressed = pk.started && !dived; }
+        }
+        stepMatch(m);
+        if (m.time !== t) clockBad++;
+        if (ti === 1 && pk.keeper.state === PS.DIVE) dived = true;
+      }
+      struck = m.state === ST.PLAY && pk.flight;
+      if (!struck || m.shots[ti] !== sh + 1 || row(m, tkGi, PSTAT.SHOTS) < 1) setBad++;
+      if (ti === 0 && !(pk.aimY < -0.9 && m.ball.vy < 0 && m.ball.vx * end > 0)) aimBad++;
+      if (ti === 1 && (pk.humanT || m.tick - pStart > 60 * (PEN.setupTime + PEN.cpuRunMax) + 3)) cpuBad++;
+      // the flight (live play: the clock runs again, the half cannot end until it is over)
+      let goal = false, save = false, saveLive = false;
+      g = 0;
+      while (pk.flight && g++ < 60 * 4) {
+        if (ti === 1) { slot.my = 1; slot.passPressed = !dived; }
+        stepMatch(m);
+        if (ti === 1 && pk.keeper.state === PS.DIVE) dived = true;
+        for (let k = 0; k < m.ev.n; k++) {
+          if (m.ev.type[k] === EV.GOAL) goal = true;
+          if (m.ev.type[k] === EV.SAVE && m.ball.lastTouch === pk.keeper) save = true;
+        }
+      }
+      slot.my = 0; slot.passPressed = false; slot.shoot = false;
+      if (ti === 1 && (!dived || pk.keeper.sdy !== 1)) diveBad++;
+      if (goal) {
+        outcomes.goal++;
+        const gl = m.glog, k = gl.n - 1;
+        if (!(m.state === ST.GOAL && m.score[ti] === sc + 1 && gl.team[k] === ti && gl.scorer[k] === tkGi && gl.assist[k] === -1 && gl.og[k] === 0 && row(m, tkGi, PSTAT.GOALS) >= 1)) goalBad++;
+      } else if (save) {
+        outcomes.save++;
+        // live: the keeper holds it or it is loose in play
+        if (m.state === ST.PLAY) saveLive = true;
+        if (!saveLive || m.saves[1 - ti] < 1) saveBad++;
+      } else outcomes.miss++;
+      // after the flight: a human who kept goal is back on an outfield player
+      if (ti === 1 && m.state === ST.PLAY && m.teams[0].selected === 0) backBad++;
+      if (!finite(m)) nanSeen++;
+    }
+    need(runs >= 20 && setBad === 0 && ends.has(1) && ends.has(-1),
+      `${runs} penalties at both ends (right ${ends.has(1)}, left ${ends.has(-1)}): the set piece after FOUL.delay (ball on the spot, the keeper on his line, the other seven outside the D and behind the ball), struck into ST.PLAY (a shot counted)`);
+    need(clockBad === 0, `the clock held from the foul through the dead ball and the set piece to the kick (${clockBad} ticks moved)`);
+    need(outcomes.goal > 0 && outcomes.save > 0 && goalBad === 0 && saveBad === 0,
+      `${outcomes.goal} goals (the score, the goal log with the taker and no assist, his GOALS), ${outcomes.save} saves leaving the ball live, ${outcomes.miss} misses`);
+    need(aimBad === 0 && diveBad === 0 && cpuBad === 0 && backBad === 0,
+      `the human taker aims up through the slot and strikes (the ball goes up, at the right goal); the human keeper dives down through the slot; the CPU taker strikes within ${PEN.setupTime + PEN.cpuRunMax} s; the human keeper back on an outfield player after the kick`);
+
+    // -- 9 co-op (P1 takes and keeps) and lock mode (the locked player takes, the CPU keeps)
+    {
+      const a = makeInputSlot(), b = makeInputSlot();
+      const m = live({ mode: '1p', seed: 6201, ctrl0: a, ctrl0b: b, feel: true });
+      stageFoul(m, true, 0); foulBy(m, 12);
+      let g = 0; while (m.state === ST.DEAD && g++ < 200) stepMatch(m);
+      const c1 = m.state === ST.PENALTY && m.pk.humanT && m.pk.slotT === a && m.pk.taker === m.teams[0].players[m.teams[0].selected] && m.pk.whoT === 0;
+      const m2 = live({ mode: '1p', seed: 6203, ctrl0: a, ctrl0b: b, feel: true });
+      stageFoul(m2, true, 1); foulBy(m2, 12);
+      g = 0; while (m2.state === ST.DEAD && g++ < 200) stepMatch(m2);
+      const c2 = m2.state === ST.PENALTY && m2.pk.humanK && m2.pk.slotK === a && m2.teams[0].selected === 0 && m2.teams[0].h2.selected !== 0;
+      const ls = makeInputSlot();
+      const m3 = lockMatch(6205, 0, 1, ls, { fouls: true });
+      g = 0; while (m3.state !== ST.PLAY && g++ < 600) stepMatch(m3);
+      stageFoul(m3, true, 0); foulBy(m3, 12);
+      g = 0; while (m3.state === ST.DEAD && g++ < 200) stepMatch(m3);
+      const c3 = m3.state === ST.PENALTY && m3.pk.humanT && m3.pk.taker === m3.teams[0].players[1];
+      const m4 = lockMatch(6207, 0, 1, ls, { fouls: true });
+      g = 0; while (m4.state !== ST.PLAY && g++ < 600) stepMatch(m4);
+      stageFoul(m4, true, 1); foulBy(m4, 12);
+      g = 0; while (m4.state === ST.DEAD && g++ < 200) stepMatch(m4);
+      const c4 = m4.state === ST.PENALTY && !m4.pk.humanK && m4.pk.humanT === false;
+      need(c1 && c2 && c3 && c4, `co-op: P1's player takes it with P1's slot (${c1}), P1 keeps goal, P2 stays outfield (${c2}); lock mode: the locked player takes it (${c3}), the CPU keeps goal against one (${c4})`);
+    }
+
+    // -- 10 humans removed mid-penalty (the career / cup simulating the rest): the CPU's plan
+    {
+      let bad = 0;
+      for (const ti of [0, 1]) {
+        const slot = makeInputSlot();
+        const m = live({ mode: '1p', seed: 6301 + ti, ctrl0: slot });
+        stageFoul(m, true, ti); foulBy(m, 12);
+        let g = 0; while (m.state === ST.DEAD && g++ < 200) stepMatch(m);
+        g = 0; while (m.state === ST.PENALTY && m.pk.phase !== PK.AIM && g++ < 200) stepMatch(m);
+        for (let k = 0; k < 20; k++) stepMatch(m);
+        m.teams[0].ctrl = null; m.teams[0].lock = -1;
+        const t0 = m.tick;
+        g = 0; while (m.state === ST.PENALTY && g++ < 60 * 20) stepMatch(m);
+        if (!(m.state === ST.PLAY && !m.pk.humanT && !m.pk.humanK && m.pk.duty === null && m.tick - t0 <= 60 * PEN.cpuRunMax + 2)) bad++;
+        g = 0; while (m.state !== ST.FULLTIME && g++ < 60 * 900) { if (m.state === ST.HALFTIME) m.skip = true; stepMatch(m); }
+        if (m.state !== ST.FULLTIME) bad++;
+      }
+      need(bad === 0, `a human taker / keeper removed in the aim: the CPU strikes within ${PEN.cpuRunMax} s, nothing waits for him, the match runs to full time`);
+    }
+
+    // -- 11 the half cannot end between the foul and the kick (the clock nearly out at the foul)
+    {
+      let bad = 0, n = 0;
+      for (let i = 0; i < 4; i++) {
+        const m = live({ mode: '1p', seed: 6401 + i * 17, ctrl0: makeInputSlot() });
+        m.time = 3 * DT + 0.004;
+        stageFoul(m, true, i & 1);
+        if (foulBy(m, 3) < 0) { bad++; continue; }
+        n++;
+        let half = -1, kickAt = -1, g = 0;
+        while (m.state !== ST.HALFTIME && g++ < 60 * 30) {
+          const was = m.state;
+          stepMatch(m);
+          if (was === ST.PENALTY && m.state === ST.PLAY) kickAt = m.tick;
+          for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.HALF) half = m.tick;
+        }
+        if (!(kickAt > 0 && half > kickAt && m.state === ST.HALFTIME)) bad++;
+      }
+      need(bad === 0 && n === 4, `the clock nearly out at a foul in the area: the penalty is taken, the half ends after it (${n} cases)`);
+    }
+
+    // -- 12 whole matches with fouls on and scripted pads (1P, 2P, co-op, the cage): they finish,
+    //    every EV.FOUL counted in m.fouls, no NaN; the same seed twice is identical
+    {
+      const cfg = [['1p', {}], ['2p', {}], ['1p', { coop: true }], ['2p', { cage: true }], ['1p', {}], ['demo', { skills: ['hard', 'hard'] }]];
+      const hs = [];
+      let fouls = 0, counted = 0, pens = 0, outs = 0, cageFouls = 0, frees = 0;
+      for (const [k, [mode, x]] of cfg.entries()) {
+        const a = makeInputSlot(), b = makeInputSlot(), ps = [{ s: 6501, hold: 0, slot: a }, { s: 6703, hold: 0, slot: b }];
+        const o = { mode, difficulty: 'normal', seed: 6801 + (k === 4 ? 0 : k) * 97, ctrl0: a, ctrl1: b, fouls: true, feel: mode !== 'demo' };
+        if (x.coop) o.ctrl0b = b;
+        if (x.cage) o.cage = true;
+        if (x.skills) o.skills = x.skills;
+        const m = createMatch(o);
+        let f = 0, last = m.state;
+        hs.push(play(m, {
+          skip: true,
+          each() { if (mode !== 'demo') drivePadsT(mode === '2p' || x.coop ? ps : ps.slice(0, 1)); },
+          after(mm) {
+            for (let j = 0; j < mm.ev.n; j++) {
+              if (mm.ev.type[j] === EV.FOUL) { f++; if (mm.restart.kind === 2) pens++; else frees++; if (x.cage) cageFouls++; }
+              if (mm.ev.type[j] === EV.OUT && x.cage) outs++;
+            }
+            last = mm.state;
+          },
+        }));
+        fouls += f; counted += m.fouls[0] + m.fouls[1];
+      }
+      need(fouls > 0 && fouls === counted && hs[0] === hs[4] && hs[0] !== hs[1] && outs === 0,
+        `${cfg.length} whole matches with fouls on (1P, 2P, co-op, the cage, 1P again, a hard demo): ${fouls} fouls = m.fouls ${counted} (${frees} free kicks, ${pens} penalties; ${cageFouls} in the cage, nothing out there); the repeat identical (${hs[0] === hs[4]})`);
+    }
+
+    // -- 13 the cage: a free kick as on grass (the stock chances, staged slides until one is given)
+    {
+      const m = live({ mode: '1p', seed: 6901, ctrl0: makeInputSlot(), cage: true });
+      let tries = 0, a = -1;
+      while (a < 0 && tries++ < 30) {
+        let g = 0; while (m.state !== ST.PLAY && g++ < 900) stepMatch(m);
+        stageFoul(m, false, 0);
+        a = foulBy(m, 12);
+      }
+      const kind = m.restart.kind, rx = m.restart.x, ry = m.restart.y;
+      let g = 0; while (m.state === ST.DEAD && g++ < 200) stepMatch(m);
+      const tk = m.ball.owner;
+      need(a >= 0 && kind === 1 && m.state === ST.PLAY && tk !== null && tk.team.idx === 0 && tk.x === rx && tk.y === ry,
+        `in the cage a foul gives a free kick as on grass (after ${tries} staged slide${tries > 1 ? 's' : ''})`);
+    }
+  } finally {
+    setFoul({});
+  }
+  report('t', ok && nanSeen === 0, `fouls: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

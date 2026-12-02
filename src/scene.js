@@ -185,7 +185,9 @@ export class Scene {
     this.time += DT;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - DT);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - DT * 0.7);
-    const want = m.state === ST.GOAL ? 1 : (m.state === ST.FULLTIME || m.state === ST.HALFTIME || m.state === ST.PENS) ? 0.45 : this._danger(m);
+    // (a penalty in a match, fouls' ST.PENALTY: the crowd up as for a shoot-out kick)
+    const want = m.state === ST.GOAL ? 1 : (m.state === ST.FULLTIME || m.state === ST.HALFTIME || m.state === ST.PENS) ? 0.45
+      : m.state === ST.PENALTY ? 0.5 : this._danger(m);
     this.excite += (want - this.excite) * (want > this.excite ? 0.12 : 0.02);
     for (let i = 0; i < MAX_SPARK; i++) if (this.sparkT[i] > 0) this.sparkT[i] -= DT;
     // Cameras pop in the stands while the crowd is up.
