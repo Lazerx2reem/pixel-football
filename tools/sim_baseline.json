@@ -333,5 +333,25 @@
   "hash": "82d41b17",
   "score": "2-16",
   "ticks": 16300
+ },
+ "subs/club": {
+  "hash": "505ad529",
+  "score": "0-12",
+  "ticks": 14952
+ },
+ "subs/1p": {
+  "hash": "1fa50215",
+  "score": "0-18",
+  "ticks": 16373
+ },
+ "subs/coop": {
+  "hash": "c8f511f1",
+  "score": "0-18",
+  "ticks": 16300
+ },
+ "subs/lock": {
+  "hash": "48103491",
+  "score": "0-3",
+  "ticks": 12040
  }
 }

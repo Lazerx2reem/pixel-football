@@ -15,6 +15,7 @@ export const EV = {
   STEAL: 8, SWITCH: 9, HALF: 10, FULL: 11, OUT: 12,
   PEN: 13,   // a shoot-out kick decided: a = 1 scored / 0 missed, x = kicking team index
   FOUL: 14,  // a foul given (opt-in `fouls`): a = the fouler's gi, x / y = the spot (the fouled carrier)
+  SUB: 15,   // a substitution made (opt-in `bench`): a = the person on, x = the slot's gi, y = the team
 };         // (types stay below 16: main.js guestEvCount)
 // AI carrier actions
 export const ACT = { NONE: 0, PASS: 1, SHOOT: 2 };

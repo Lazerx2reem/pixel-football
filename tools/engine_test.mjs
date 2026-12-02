@@ -10,14 +10,15 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall, resetPlayer, takeBall, stageFoul, setTactic, tire } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall, resetPlayer, takeBall, stageFoul, setTactic, tire,
+  queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from '../src/sim/match.js';
 import { rollPrediction } from '../src/sim/ai.js';
 import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
 import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
 import { ST, PS, EV, ACT, PSTAT, PSTAT_N, oppGoalX, inOwnArea } from '../src/sim/defs.js';
-import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R, STAMINA, TACTIC, PROFILE_KEYS } from '../src/config.js';
+import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R, STAMINA, TACTIC, PROFILE_KEYS, SUBS } from '../src/config.js';
 import { readFileSync } from 'node:fs';
-import { tacticProfiles, MAP, teamSetup } from '../src/career/model.js';
+import { tacticProfiles, MAP, teamSetup, tacticOf } from '../src/career/model.js';
 import * as Teams from '../src/teams/teams.js';
 import * as F from '../src/career/flow.js';
 
@@ -125,8 +126,8 @@ function drivePadsT(ps) {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
   // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op,
-  // 3 cage, 5 fouls and 5 fatigue / tactics, appended
-  report('a', r.status === 0 && /^67\/67 cases identical/.test(line), `fingerprint: ${line}`);
+  // 3 cage, 5 fouls, 5 fatigue / tactics and 4 substitutions, appended
+  report('a', r.status === 0 && /^71\/71 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
@@ -2883,6 +2884,255 @@ function drivePro(m, team, pro, slot, st) {
     need(a === b && nanSeen === 0, `deterministic: the same co-op match with both on and a change, twice: ${a === b}; nan ${nanSeen}`);
   }
   report('u', ok && nanSeen === 0, `fatigue and tactics: ${R.join('; ')}`);
+}
+
+// ---- (v) substitutions: the opt-in `bench` (docs/specs/phase6-6b-subs.md) ------------------------
+// Off (or on with nobody to sub) identical; a sub writes the newcomer's values into the same player
+// object (Object.keys unchanged, nothing added to the match, its teams, players or ball), only as
+// play restarts after a stoppage; at most SUBS.max, a keeper only for a keeper, lock mode refused;
+// stats per real player across subs (pstat, the goal log, minutes); the CPU's late subs (timing, the
+// most tired outfielder with a man of his role, never a human side); determinism.
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(msg); if (!c) ok = false; };
+  const plainSets = (a, b) => [tacticProfiles(AI[a]), tacticProfiles(AI[b])];
+  const ed = Teams.defaultEdits();
+  // a club 1P match as main.js builds it (fatigue, tactics, the bench), fouls on
+  const club = (seed, slot, extra) => {
+    const sp = Teams.matchSpec(ed, 3, 11, [true, false], 2, seed);
+    const o = Teams.matchOpts(sp, slot, null, false);
+    o.stamina = true; o.tactics = sp.tacSets; o.tactic = [tacticOf(sp.tactics[0]), tacticOf(sp.tactics[1])];
+    o.bench = sp.bench; o.fouls = true; o.feel = true;
+    return { sp, m: createMatch(Object.assign(o, extra || {})) };
+  };
+  const shape = (o) => Object.keys(o).join();
+  const played = (m) => (m.half === 1 ? 0 : 0.5) + (m.halfSeconds - m.time) / m.halfSeconds * 0.5;
+  const STOP = [ST.GOAL, ST.DEAD, ST.HALFTIME];
+
+  // -- 1 off means identical: no bench by default (m.pname the names given); on with no CPU side and
+  //    nobody picked (2P) identical to off; a 1P match identical to off until SUBS.lateFrom
+  {
+    let n = 0, eq = 0;
+    for (const seed of [9101, 9102]) {
+      const sp = Teams.matchSpec(ed, 3, 11, [true, true], 2, seed);
+      const run = (bench) => {
+        const pads = [{ s: seed, hold: 0, slot: makeInputSlot() }, { s: seed + 7, hold: 0, slot: makeInputSlot() }];
+        const o = Teams.matchOpts(sp, pads[0].slot, pads[1].slot, false);
+        o.fouls = true; o.stamina = true;
+        if (bench) o.bench = sp.bench;
+        const m = createMatch(o);
+        return { h: play(m, { skip: true, each: () => drivePadsT(pads) }), m };
+      };
+      const a = run(false), b = run(true);
+      n++; if (a.h === b.h && b.m.bench.made[0] === 0 && b.m.bench.made[1] === 0) eq++;
+    }
+    let early = 0, en = 0;
+    for (const seed of [9111, 9112, 9113]) {
+      const pa = [{ s: seed, hold: 0, slot: makeInputSlot() }], pb = [{ s: seed, hold: 0, slot: makeInputSlot() }];
+      const a = club(seed, pa[0].slot, { bench: undefined }).m, b = club(seed, pb[0].slot).m;
+      let same = true;
+      while (a.state !== ST.FULLTIME && played(a) < SUBS.lateFrom) {
+        if (a.state === ST.HALFTIME) { a.skip = true; b.skip = true; }
+        drivePadsT(pa); drivePadsT(pb); stepMatch(a); stepMatch(b);
+        if (a.tick % 60 === 0 && hashState(0, a) !== hashState(0, b)) { same = false; break; }
+      }
+      en++; if (same && a.bench === null && b.bench.made[1] === 0) early++;
+    }
+    const d = createMatch({ mode: '1p', seed: 1, names: NAMES });
+    need(eq === n && early === en && d.bench === null && d.pname === NAMES,
+      `off: m.bench null and m.pname the names given by default; 2P with a bench and nobody picked identical to none (${eq}/${n}); ` +
+      `club 1P identical to no bench until ${SUBS.lateFrom * 100}% of the match (${early}/${en})`);
+  }
+
+  // -- 2 a human's sub: queued, made at the next restart after a stoppage (never in open play), the
+  //    newcomer's values in the same object, nothing added anywhere; the call, note and event
+  {
+    const pads = [{ s: 31, hold: 0, slot: makeInputSlot() }];
+    const { sp, m } = club(9201, pads[0].slot);
+    const errs = [];
+    const keys = { m: shape(m), b: shape(m.bench), ball: shape(m.ball), t: m.teams.map(shape).join('|'), p: m.players.map(shape).join('|') };
+    const fw = sp.bench[0].findIndex((e) => e.pos === 2), pin = benchPerson(0, fw), gi = 4, p = m.players[4];
+    for (let i = 0; i < 600 || m.state !== ST.PLAY; i++) { if (m.state === ST.HALFTIME) m.skip = true; drivePadsT(pads); stepMatch(m); }
+    const q = queueSub(m, 0, gi, pin);
+    if (q !== SUB_WHY.OK || queuedFor(m, 0, gi) !== pin || m.bench.qn[0] !== 1) errs.push(`queue ${q}`);
+    if (queueSub(m, 0, gi, pin) !== SUB_WHY.QUEUED) errs.push('the same pick twice');
+    let at = -1, prev = -1, mid = 0, staOk = false, evOk = false;
+    while (m.bench.made[0] === 0 && m.state !== ST.FULLTIME) {
+      if (m.state === ST.HALFTIME) m.skip = true;
+      drivePadsT(pads);
+      prev = m.state;
+      stepMatch(m);
+      if (m.bench.made[0] === 0 && prev === ST.PLAY && m.state === ST.PLAY) mid++;
+    }
+    at = m.state;
+    staOk = p.sta === 1;
+    for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.SUB && m.ev.a[k] === pin && m.ev.x[k] === gi && m.ev.y[k] === 0) evOk = true;
+    const e = sp.bench[0][fw];
+    if (!STOP.includes(prev) || m.bench.made[0] !== 1 || mid < 1) errs.push(`made from state ${prev} (now ${at}, ${mid} ticks waited in play)`);
+    if (m.players[4] !== p || m.teams[0].players[4] !== p) errs.push('not the same object');
+    if (p.spd !== e.spd || p.aim !== e.aim || p.pow !== e.pow || p.pas !== e.pas || p.tak !== e.tak || p.sheet !== e.sheet) errs.push('values');
+    if (m.pname[4] !== e.name || sp.names[4] === e.name || m.pname === sp.names) errs.push('name');
+    if (!staOk || !evOk) errs.push(`stamina ${staOk} event ${evOk}`);
+    const call = m.bench.calls[(pin - 10) * NPERS + 4];
+    if (call !== `SUB: ${e.name} ON, ${sp.names[4]} OFF` || m.bench.note[0] !== 0 || m.bench.note[1] !== pin || m.bench.note[2] !== 4) errs.push(`call ${call}`);
+    if (m.bench.qn[0] !== 0 || queuedFor(m, 0, gi) !== -1) errs.push('queue not cleared');
+    // played on to the end: still nothing added
+    play(m, { skip: true, each: () => drivePadsT(pads) });
+    const k2 = { m: shape(m), b: shape(m.bench), ball: shape(m.ball), t: m.teams.map(shape).join('|'), p: m.players.map(shape).join('|') };
+    for (const k of Object.keys(keys)) if (keys[k] !== k2[k]) errs.push(`keys of ${k} changed`);
+    need(errs.length === 0, `a human's sub: queued, made as play restarted after a stoppage (state ${prev} -> ${at}; ${mid} open-play ticks waited), ` +
+      `the newcomer's attributes, sheet and name in the same player object, stamina 1, EV.SUB and the call; Object.keys of the match, bench, ball, teams and players unchanged${errs.length ? ': ' + errs.join('; ') : ''}`);
+  }
+
+  // -- 3 at most SUBS.max; a keeper only for a keeper; a man used or off never comes (back) on; a
+  //    pick taken back; lock mode refused (the CPU makes that side's subs, never its pro's slot)
+  {
+    const errs = [];
+    const { sp, m } = club(9301, makeInputSlot());
+    const B = sp.bench[0], gk = benchPerson(0, B.findIndex((e) => e.pos === 0)), df = benchPerson(0, B.findIndex((e) => e.pos === 1)), fw = benchPerson(0, B.findIndex((e) => e.pos === 2));
+    if (subWhy(m, 0, 0, fw) !== SUB_WHY.KEEPER || subWhy(m, 0, 3, gk) !== SUB_WHY.KEEPER) errs.push('keeper rule');
+    if (subWhy(m, 0, 5, fw) !== SUB_WHY.BAD || subWhy(m, 0, 3, benchPerson(1, 0)) !== SUB_WHY.BAD || subWhy(m, 0, 3, 2) !== SUB_WHY.BAD) errs.push('bad picks');
+    if (queueSub(m, 0, 3, fw) !== SUB_WHY.OK || queueSub(m, 0, 1, df) !== SUB_WHY.OK || queueSub(m, 0, 2, df) !== SUB_WHY.QUEUED) errs.push('queue');
+    if (!unqueueSub(m, 0, 1) || queuedFor(m, 0, 1) !== -1 || m.bench.qn[0] !== 1 || queuedFor(m, 0, 3) !== fw) errs.push('unqueue');
+    if (queueSub(m, 0, 1, df) !== SUB_WHY.OK || queueSub(m, 0, 0, gk) !== SUB_WHY.OK) errs.push('queue 3');
+    const fake = createMatch({ mode: '1p', seed: 5, ctrl0: makeInputSlot(), bench: Teams.plainBench() });
+    // a man or a slot already picked: refused; a fourth pick with three queued: none left
+    const f1 = queueSub(fake, 0, 3, 12), f2 = queueSub(fake, 0, 1, 11), fq = [queueSub(fake, 0, 4, 12), queueSub(fake, 0, 1, 10)];
+    const f3 = queueSub(fake, 0, 0, 10), f4 = queueSub(fake, 0, 2, 11);
+    if (f1 || f2 || f3 || fq[0] !== SUB_WHY.QUEUED || fq[1] !== SUB_WHY.KEEPER || fake.bench.qn[0] !== 3 || f4 !== SUB_WHY.NONE) errs.push(`fourth ${[f1, f2, fq, f3, f4].join()}`);
+    if (queueSub(fake, 0, 4, 12) !== SUB_WHY.NONE) errs.push('fourth again');
+    play(m, { skip: true });
+    if (m.bench.made[0] !== 3 || m.bench.ln < 3) errs.push(`made ${m.bench.made[0]}`);
+    if (subWhy(m, 0, 4, fw) !== SUB_WHY.USED || subWhy(m, 0, 2, df) !== SUB_WHY.USED) errs.push('used');
+    if (m.bench.made[0] > SUBS.max || m.bench.made[1] > SUBS.max) errs.push('over max');
+    // no keeper on the bench: the keeper cannot be subbed
+    const nb = [[{ spd: 1, aim: 1, pow: 1, pas: 1, tak: 1, sheet: 1, pos: 1 }, { spd: 1, aim: 1, pow: 1, pas: 1, tak: 1, sheet: 2, pos: 2 }], []];
+    const m2 = createMatch({ mode: '1p', seed: 6, ctrl0: makeInputSlot(), bench: nb });
+    if (subWhy(m2, 0, 0, 10) !== SUB_WHY.KEEPER || subWhy(m2, 0, 0, 11) !== SUB_WHY.KEEPER || subWhy(m2, 0, 0, 12) !== SUB_WHY.BAD || subWhy(m2, 1, 5, 13) !== SUB_WHY.BAD) errs.push('no keeper bench');
+    // lock mode: refused; the CPU (the manager) subs that side, never the pro's slot
+    let lockSubs = 0, proSubbed = 0;
+    for (let i = 0; i < 12; i++) {
+      const pads = [{ s: 400 + i, hold: 0, slot: makeInputSlot() }];
+      const ml = createMatch({ mode: '1p', difficulty: 'normal', seed: 9350 + i, ctrl0: pads[0].slot, lock: [3, -1], stamina: true, fouls: true, bench: Teams.plainBench() });
+      if (i === 0 && (subWhy(ml, 0, 4, 12) !== SUB_WHY.LOCK || queueSub(ml, 0, 4, 12) !== SUB_WHY.LOCK || ml.bench.cpu[0] !== 1 || ml.bench.keep[0] !== 3)) errs.push('lock refusal');
+      play(ml, { skip: true, each: () => drivePadsT(pads) });
+      lockSubs += ml.bench.made[0];
+      for (let L = 0; L < ml.bench.ln; L++) if (ml.bench.lt[L] === 0 && ml.bench.lgi[L] === 3) proSubbed++;
+    }
+    // bad benches are refused at createMatch
+    let thrown = 0;
+    const bad = [[[], []].concat([[]]), [[{ spd: 1, aim: 1, pow: 1, pas: 1, tak: 1, sheet: -1, pos: 1 }], []], [[{ spd: 1, aim: 1, pow: 1, pas: 1, tak: 1, sheet: 1, pos: 3 }], []],
+      [[1, 2, 3, 4].map(() => ({ spd: 1, aim: 1, pow: 1, pas: 1, tak: 1, sheet: 1, pos: 1 })), []], [[{ spd: NaN, aim: 1, pow: 1, pas: 1, tak: 1, sheet: 1, pos: 1 }], []]];
+    for (const b of bad) { try { createMatch({ mode: '1p', seed: 1, bench: b }); } catch (e) { thrown++; } }
+    need(errs.length === 0 && lockSubs > 0 && proSubbed === 0 && thrown === bad.length,
+      `at most ${SUBS.max} (3 queued then a fourth refused; 3 made); a keeper only for a keeper (none on the bench: the keeper stays); used men never back on; a pick taken back; ` +
+      `lock mode refused, the manager made ${lockSubs} subs in 12 matches, never the pro's slot (${proSubbed}); ${thrown}/${bad.length} bad benches refused${errs.length ? ': ' + errs.join('; ') : ''}`);
+  }
+
+  // -- 4 stats per real player: each person's pstat is his own spells' (the side's sums unchanged), the
+  //    goal log's scorer / assist the man in the slot at the time, minutes from the log
+  {
+    const errs = [];
+    let subGoals = 0, subsMade = 0, matches = 0;
+    for (let i = 0; i < 8; i++) {
+      const { sp, m } = club(9400 + i, makeInputSlot());          // the human side idle: goals both ways
+      const B = sp.bench[0], fw = benchPerson(0, B.findIndex((e) => e.pos === 2)), df = benchPerson(0, B.findIndex((e) => e.pos === 1));
+      const who = [], ast = [];
+      let gn = 0;
+      play(m, { skip: true, each: (mm) => { if (mm.tick === 300) { queueSub(mm, 0, 3, fw); queueSub(mm, 0, 1, df); } },
+        after: (mm) => { while (gn < mm.glog.n) { const s = mm.glog.scorer[gn], a = mm.glog.assist[gn]; who.push(s >= 0 ? mm.bench.occ[s] : -1); ast.push(a >= 0 ? mm.bench.occ[a] : -1); gn++; } } });
+      matches++;
+      const bs = benchStats(m), b = m.bench;
+      subsMade += b.made[0] + b.made[1];
+      for (let k = 0; k < m.glog.n; k++) {
+        if (bs.scorer[k] !== who[k] || bs.assist[k] !== ast[k]) errs.push(`goal ${k} credited to ${bs.scorer[k]} not ${who[k]}`);
+        if (bs.scorer[k] >= 10 && !m.glog.og[k]) subGoals++;
+      }
+      for (let t = 0; t < 2; t++) for (let k = 0; k < PSTAT_N; k++) {
+        let a = 0, c = 0;
+        for (let pi = 0; pi < NPERS; pi++) if (bs.team[pi] === t) a += bs.pstat[pi * PSTAT_N + k];
+        for (let g = t * 5; g < t * 5 + 5; g++) c += m.pstat[g * PSTAT_N + k];
+        if (a !== c) errs.push(`side ${t} stat ${k}: persons ${a}, slots ${c}`);
+      }
+      for (let pi = 0; pi < NPERS; pi++) {
+        let g = 0;
+        for (let k = 0; k < m.glog.n; k++) if (!m.glog.og[k] && bs.scorer[k] === pi) g++;
+        if (m.glog.n === m.score[0] + m.score[1] && g !== bs.pstat[pi * PSTAT_N + PSTAT.GOALS]) errs.push(`person ${pi}: ${bs.pstat[pi * PSTAT_N + PSTAT.GOALS]} goals, log ${g}`);
+        if (bs.slot[pi] < 0 && (bs.share[pi] !== 0 || b.st[pi] !== 0)) errs.push(`unused ${pi}`);
+      }
+      for (let g = 0; g < 10; g++) {
+        let sh = 0;
+        for (let pi = 0; pi < NPERS; pi++) if (bs.slot[pi] === g) sh += bs.share[pi];
+        if (Math.abs(sh - 1) > 1e-9) errs.push(`slot ${g} shares ${sh}`);
+      }
+      for (let L = 0; L < b.ln; L++) {
+        const pin = b.lin[L], pout = b.lout[L];
+        if (bs.on[pin] !== b.lmin[L] || bs.off[pout] !== b.lmin[L] || !(bs.share[pin] > 0 && bs.share[pin] < 1 && bs.share[pout] > 0 && bs.share[pout] < 1)) errs.push(`minutes ${pin}/${pout}`);
+      }
+      if (bs.share[0] !== 1 || bs.share[5] !== 1) errs.push('keepers not exactly 1');
+    }
+    need(errs.length === 0 && subGoals > 0 && subsMade >= matches * 2,
+      `stats per real player, ${matches} club matches, ${subsMade} subs: the persons' pstat add up to the slots', each goal / assist to the man in the slot then ` +
+      `(${subGoals} by substitutes), goals in pstat = the log's, shares of each slot sum to 1, minutes on / off from the log${errs.length ? ': ' + errs.slice(0, 4).join('; ') : ''}`);
+  }
+
+  // -- 5 the CPU's late subs (1P club matches, scripted pads): only from SUBS.lateFrom, as play
+  //    restarts, the most tired outfielder below SUBS.tired with a man of his role waiting, at most
+  //    SUBS.max; the human side never (nothing queued); the keep / keeper slot never
+  {
+    let subs = 0, wrong = 0, humanSide = 0, keepers = 0, matches = 0, withSub = 0;
+    const mins = [];
+    for (let i = 0; i < 30; i++) {
+      const pads = [{ s: 600 + i, hold: 0, slot: makeInputSlot() }];
+      const { m } = club(9500 + i, pads[0].slot);
+      const sta = new Float64Array(10), b = m.bench;
+      let prev = m.state;
+      play(m, { skip: true, each: (mm) => { drivePadsT(pads); for (let k = 0; k < 10; k++) sta[k] = mm.players[k].sta; prev = mm.state; },
+        after: (mm) => {
+          for (let k = 0; k < mm.ev.n; k++) {
+            if (mm.ev.type[k] !== EV.SUB) continue;
+            const t = mm.ev.y[k], gi = mm.ev.x[k], pin = mm.ev.a[k];
+            subs++;
+            if (t === 0) { humanSide++; continue; }
+            if (gi % 5 === 0) keepers++;
+            mins.push(b.lmin[b.ln - 1]);
+            if (!(played(mm) >= SUBS.lateFrom) || !STOP.includes(prev) || !(sta[gi] < SUBS.tired)) wrong++;
+            const role = (s) => (s < 3 ? 1 : 2);
+            if (b.pos[pin - 10] !== role(gi % 5)) wrong++;
+            // the most tired of those with a man of their role waiting (before this sub)
+            for (let s = 1; s < 5; s++) {
+              const g = t * 5 + s;
+              if (g === gi || !(sta[g] < sta[gi])) continue;
+              let free = false;
+              for (let j = 0; j < b.n[t]; j++) { const q = benchPerson(t, j); if ((b.st[q] === 0 || q === pin) && b.pos[q - 10] === role(s)) free = true; }
+              if (free) wrong++;
+            }
+          }
+        } });
+      matches++;
+      if (b.made[1] > 0) withSub++;
+      if (b.made[1] > SUBS.max) wrong++;
+    }
+    mins.sort((a, b) => a - b);
+    need(wrong === 0 && humanSide === 0 && keepers === 0 && withSub >= matches / 3,
+      `the CPU's subs, ${matches} club 1P matches: ${subs} subs in ${withSub} matches (minutes ${mins[0]}..${mins[mins.length - 1]}, median ${mins[mins.length >> 1]}), ` +
+      `all from ${SUBS.lateFrom * 100}% as play restarted, each the most tired outfielder below ${SUBS.tired} with a man of his role (${wrong} wrong); none on the human side, no keeper`);
+  }
+
+  // -- 6 determinism: the same club match with human and CPU subs, twice
+  {
+    const run1 = () => {
+      const pads = [{ s: 77, hold: 0, slot: makeInputSlot() }];
+      const { sp, m } = club(9601, pads[0].slot);
+      const fw = benchPerson(0, sp.bench[0].findIndex((e) => e.pos === 2));
+      const h = play(m, { skip: true, each: (mm) => { drivePadsT(pads); if (mm.tick === 2000) queueSub(mm, 0, 4, fw); } });
+      return [h, Array.from(m.bench.lgi.slice(0, m.bench.ln)).join(), Array.from(m.bench.ltick.slice(0, m.bench.ln)).join(), m.bench.made.join()].join('/');
+    };
+    const a = run1(), b = run1();
+    need(a === b && nanSeen === 0, `deterministic: the same club match with a human and CPU subs, twice: ${a === b} (${a.split('/').slice(1).join(' / ')}); nan ${nanSeen}`);
+  }
+  report('v', ok && nanSeen === 0, `substitutions: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

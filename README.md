@@ -178,8 +178,9 @@ The career keeps its own three levels.
 ## Tactics and fatigue
 
 In every match against the CPU (1 PLAYER, co-op, career and SUMMER CUP matches) players
-tire, and each side can change its tactic during the match. 2 PLAYERS versus, online,
-training and the title demo have neither.
+tire, each side can change its tactic during the match, and each side has a bench of three
+for up to three substitutions. 2 PLAYERS versus, online, training and the title demo have
+none of these.
 
 - **Fatigue.** Sprinting tires a player, running only a little, and walking or standing
   lets him recover slowly. A tired player is slower, down to 85% of his speed. Half time
@@ -193,10 +194,25 @@ training and the title demo have neither.
   sits deeper and hardly presses. The CPU changes too: to ATTACKING when it is losing late on, and
   sometimes to DEFENSIVE when it leads by one near the end, at most twice a match. A line
   under the scoreboard says so (`CAS GO ATTACKING`).
-- **The pause menu** lists RESUME, TACTIC (against the CPU), then SIM TO FULL TIME (career
-  and the cup; SIM SHOOT-OUT in a shoot-out) or QUIT TO TITLE. `↑` `↓` move, `Enter` chooses,
-  `Esc` resumes at once, and `Q` keeps its shortcut (quit, or sim in career and the cup).
-  On a touch screen the rows tap. `npm run measure:stamina` prints the fatigue numbers.
+- **Substitutions.** The bench is the three of the squad who do not start (a club's squad
+  of 8; in the career, the squad minus the line-up and anyone injured or suspended, at most
+  three; a plain 1 PLAYER match has a keeper, a defender and a forward). The pause menu's
+  **SUBS** row opens a panel: the five on the pitch with their stamina bars, and the bench.
+  Pick who comes off, then who comes on, then CONFIRM: the sub is made at the next stoppage
+  (a goal, a dead ball, a free kick, half time), with a whistle and a call under the
+  scoreboard (`BRK SUB: J. SMITH ON, K. JONES OFF`). `Enter` on a player already picked
+  cancels his sub, and `Esc` goes back a step. Up to three a side; a keeper only comes on for
+  the keeper; a player who has come off does not come back. The newcomer starts fresh. The
+  CPU subs too: from the hour mark it brings on a fresh man for its most tired outfield
+  player of the same role. In a career as a pro the manager makes the subs (SUBS says so).
+  Goals, assists, ratings, minutes and the player of the match belong to the player who was
+  on the pitch; in the career, fitness after the match drops with the minutes played (an
+  unused substitute loses none).
+- **The pause menu** lists RESUME, TACTIC and SUBS (against the CPU), then SIM TO FULL TIME
+  (career and the cup; SIM SHOOT-OUT in a shoot-out) or QUIT TO TITLE. `↑` `↓` move, `Enter`
+  chooses, `Esc` resumes at once, and `Q` keeps its shortcut (quit, or sim in career and the
+  cup). On a touch screen the rows tap. `npm run measure:stamina` prints the fatigue numbers,
+  `npm run measure:subs` how often the CPU makes subs.
 
 ## Match stats
 
@@ -458,8 +474,10 @@ automatically after every change; CONTINUE picks it up, NEW CAREER replaces it.
   (S, A, B, C, D). The grade weighs finishes against expectations and trophies by how
   small the club was: a title with a 1-star club is worth far more than one with a
   5-star club.
-- **Pausing a career match** offers RESUME, TACTIC (see Tactics and fatigue) or SIM TO FULL
-  TIME, which simulates the rest from the current score (each side keeping its tactic). The result is saved at the final whistle. Closing the tab
+- **Pausing a career match** offers RESUME, TACTIC and SUBS (see Tactics and fatigue)
+  or SIM TO FULL TIME, which simulates the rest from the current score (each
+  side keeping its tactic and the subs made; a sub picked and not yet made is made at the next
+  stoppage). The result is saved at the final whistle. Closing the tab
   mid-match does the same as SIM TO FULL TIME, so a result cannot be re-rolled.
 
 Menus: arrow keys or WASD to move, `Enter` to choose, `Esc` or `Backspace` to go back. On
@@ -663,9 +681,10 @@ tools/
   sim_fingerprint.mjs  bit-exact regression of 1-player, 2-player and demo matches
   difficulty_calibrate.mjs  plays the 5 club-match levels against the old 3 and checks the bands
   pens_calibrate.mjs   shoot-out conversion and save rates against their bands
-  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage, fouls, fatigue and tactics
+  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage, fouls, fatigue, tactics and substitutions
   fouls_measure.mjs    fouls, free kicks and penalties per match, CPU v CPU and a dribbling human (npm run measure:fouls)
   stamina_measure.mjs  fatigue over a full match by role, a sprinter and a mixed player (npm run measure:stamina)
+  subs_measure.mjs     the CPU's substitutions in club 1P matches with a scripted human (npm run measure:subs)
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
@@ -722,7 +741,7 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (67 cases)
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (71 cases)
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
@@ -732,6 +751,7 @@ npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seco
 npm run calibrate:pens           # shoot-out conversion and save rates, a few seconds
 npm run measure:fouls            # fouls and penalties per match (no bands), about a minute
 npm run measure:stamina          # fatigue over a full match by role (no bands), about 10 seconds
+npm run measure:subs             # the CPU's subs a match, their minute and the stamina of the man taken off (no bands), a few seconds
 npm run test:career-ui           # every career screen in headless Chromium, a few minutes
 npm run test:teams               # club teams logic
 npm run test:teams-ui            # the team screens and club matches in headless Chromium
