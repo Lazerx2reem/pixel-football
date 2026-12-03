@@ -237,15 +237,19 @@ async function runSuite(browser, run, cs) {
     R.check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
       rowsN === 'TRAINING,CHALLENGES,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === 0,
       `${rowsN}; in ${JSON.stringify(trIn)}; out ${trOut.app}/${trOut.screen}/${trOut.sel}`);
-    // CHALLENGES: a placeholder, dimmer (SLATE text, the others PALE); ENTER says COMING SOON and
-    // stays on the menu. SAVES (Phase 6.2) opens its own screen (tools/playtest_saves.mjs), ESC
-    // back on SAVES; the seven rows and the help line do not overlap
-    const soon = [];
+    // CHALLENGES (Phase 6.8): a real row now (PALE like the others, no longer the placeholder's
+    // SLATE); ENTER opens the CHALLENGES list (app screen 8; tools/playtest_challenge.mjs), ESC back
+    // to EXTRAS on CHALLENGES. SAVES (Phase 6.2) opens its own screen (tools/playtest_saves.mjs),
+    // ESC back on SAVES; the seven rows and the help line do not overlap
+    const chal = [];
     await R.press('ArrowDown', (1 - (await R.ex()).sel + 7) % 7);
+    chal.push(await page.evaluate(() => ({ help: __pf.extras.ui.rows[__pf.extras.ui.sel].help, soon: !!__pf.extras.ui.rows[__pf.extras.ui.sel].soon })));
     await R.press('Enter');
+    chal.push(await page.evaluate(() => ({ app: __pf.app.screen, screen: __pf.challenge.screen, msg: __pf.extras.ui.msg })));
+    await R.pal('extras-challenges-list');
+    await R.press('Escape');
     let e = await R.ex();
-    await R.pal('extras-challenges-soon');
-    soon.push({ sel: e.sel, screen: e.screen, app: e.app, msg: e.msg });
+    chal.push({ sel: e.sel, screen: e.screen, app: e.app });
     await R.press('ArrowDown', 5);
     await R.press('Enter');
     e = await R.ex();
@@ -272,11 +276,12 @@ async function runSuite(browser, run, cs) {
       const flip = count('RECORDS', true).pale > count('RECORDS', false).pale;
       return { saves: count('SAVES', flip), chal: count('CHALLENGES', flip), rec: count('RECORDS', flip) };
     });
-    R.check('EXTRAS: CHALLENGES is a placeholder (ENTER says COMING SOON and stays on the menu; its text dimmer, SLATE, than the others, PALE); SAVES opens the SAVES screen, ESC back on SAVES',
-      soon.every((x) => x.app === 4 && x.screen === 'menu' && x.msg === 'COMING SOON') && soon[0].sel === 1 &&
+    R.check('EXTRAS: CHALLENGES opens the CHALLENGES list (no longer COMING SOON; its text PALE like the others), ESC back to EXTRAS on CHALLENGES; SAVES opens the SAVES screen, ESC back on SAVES',
+      !chal[0].soon && !/COMING SOON/.test(chal[0].help) && chal[1].app === 8 && chal[1].screen === 'list' && chal[1].msg !== 'COMING SOON' &&
+      chal[2].app === 4 && chal[2].screen === 'menu' && chal[2].sel === 1 &&
       e.app === 4 && e.screen === 'saves' && savesOut.screen === 'menu' && savesOut.sel === 6 &&
-      tints.saves && tints.saves.pale > 5 && tints.saves.slate === 0 && tints.chal.slate > 5 && tints.chal.pale === 0 && tints.rec.pale > 5,
-      `${JSON.stringify(soon)} ${e.screen}/${savesOut.screen}/${savesOut.sel} ${JSON.stringify([tints.saves, tints.chal, tints.rec])}`);
+      tints.saves && tints.saves.pale > 5 && tints.saves.slate === 0 && tints.chal.pale > 5 && tints.chal.slate === 0 && tints.rec.pale > 5,
+      `${JSON.stringify(chal)} ${e.screen}/${savesOut.screen}/${savesOut.sel} ${JSON.stringify([tints.saves, tints.chal, tints.rec])}`);
     const s1 = await R.extras(3);
     await R.pal('records-empty');
     await R.press('Escape');

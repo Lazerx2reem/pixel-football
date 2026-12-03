@@ -120,8 +120,8 @@ function drivePadsT(ps) {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
   // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op,
-  // 3 cage and 5 fouls, appended
-  report('a', r.status === 0 && /^62\/62 cases identical/.test(line), `fingerprint: ${line}`);
+  // 3 cage, 5 fouls and 2 start, appended
+  report('a', r.status === 0 && /^64\/64 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------

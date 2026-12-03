@@ -223,6 +223,13 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        the fouling side defends (pens.js startPenalty, m.pk), then PLAY with
 //                        the ball struck. m.fouls = fouls committed per team (Uint8Array(2));
 //                        absent or false: null, and every path is exactly as without it.
+//   start      object    challenge mode (src/challenge/, docs/specs/phase6-8-challenges.md):
+//                        { score: [a, b], half: 1 | 2, time } - the match kicks off at that score
+//                        (m.score; the goal log stays empty: those goals have no scorer, minute
+//                        or replay), in that half (2: sides swapped and the kick-off team as at
+//                        half time), with `time` seconds (0 < time <= the half's length) left on
+//                        the half's clock (m.time; m.halfSeconds is unchanged, so a goal's minute
+//                        reads right). Absent: every path is exactly as without it.
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
@@ -313,7 +320,25 @@ export function createMatch(opts) {
     m.teams[t].mateDefend = !!(opts.mateDefend && opts.mateDefend[t]);
   }
   if (m.pens || m.fouls !== null) m.pk = makePens(m);     // (fouls: a penalty uses it too)
-  setupKickoff(m, 0);
+  // opt-in `start` (challenge mode): the score, the half and its clock at the kick-off
+  let ko = 0;
+  if (opts.start) {
+    const st = opts.start, sc = st.score;
+    if (!Array.isArray(sc) || sc.length !== 2 || !(sc[0] >= 0 && sc[0] <= 99 && (sc[0] | 0) === sc[0]) ||
+      !(sc[1] >= 0 && sc[1] <= 99 && (sc[1] | 0) === sc[1])) throw new Error(`createMatch: bad start.score ${sc}`);
+    if (st.half !== 1 && st.half !== 2) throw new Error(`createMatch: bad start.half ${st.half}`);
+    const t = num(st.time, 'start.time');
+    if (!(t > 0 && t <= half)) throw new Error(`createMatch: bad start.time ${t}`);
+    m.score[0] = sc[0]; m.score[1] = sc[1];
+    m.time = t;
+    if (st.half === 2) {
+      // as at half time (stepMatch ST.HALFTIME): ends swapped, the other side kicks off
+      m.teams[0].side = -m.teams[0].side; m.teams[1].side = -m.teams[1].side;
+      m.half = 2;
+      ko = 1 - m.firstKick;
+    }
+  }
+  setupKickoff(m, ko);
   return m;
 }
 
