@@ -104,7 +104,7 @@ const row = (m, gi, k) => m.pstat[gi * PSTAT_N + k];
   const line = (r.stdout || '').trim().split('\n').pop();
   // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op and
   // 3 cage, appended
-  report('a', r.status === 0 && /^57\/57 cases identical/.test(line), `fingerprint: ${line}`);
+  report('a', r.status === 0 && /^59\/59 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
