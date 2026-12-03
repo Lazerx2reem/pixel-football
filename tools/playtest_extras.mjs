@@ -11,7 +11,7 @@
 // built in Node with src/career/flow.js and loaded through localStorage + CONTINUE.
 
 import { chromium } from 'playwright';
-import { frameRecord, frameSummary } from './frame_check.mjs';
+import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -379,7 +379,7 @@ async function runSuite(browser, run, cs) {
       /WEATHER/.test(wxText) && /SNOW/.test(wxText) && /THE WEATHER A FRIENDLY STARTS ON/.test(wxText) && wrap.setSel === 6,
       `row ${wx0.setSel}, ${wx0.settings.weather} -> ${wx1.settings.weather}, saved ${rawW1.weather}`);
 
-    // ---- SETTINGS scrolls (phase 6.1): eleven rows in a window of seven --------------------------
+    // ---- SETTINGS scrolls (phase 6.1): twelve rows (FOULS, 6.5) in a window of seven ---------------
     // Every row reachable with DOWN (wrapping to COMMENTARY) and UP (wrapping to CONTROLS), and on
     // screen whenever it is selected; the rows shown are the window's; the arrows show when there
     // is more above / below.
@@ -407,8 +407,8 @@ async function runSuite(browser, run, cs) {
       if (v.sel === 0) await R.pal('settings-scrolled-top');
       if (v.sel === ROWS.length - 1) await R.pal('settings-scrolled-bottom');
     }
-    R.check(`SETTINGS: ${ROWS.length} rows (COMMENTARY .. WEATHER, MUSIC, EFFECTS, CROWD, VIBRATION, CONTROLS) in a scrolling window of 7: every row reachable both ways (wrapping), on screen when selected, the arrows when there is more`,
-      ROWS.join() === 'COMMENTARY,STATS PAGE,AUTO-SWITCH,SHOOT-OUTS,REPLAYS,WEATHER,MUSIC,EFFECTS,CROWD,VIBRATION,CONTROLS' &&
+    R.check(`SETTINGS: ${ROWS.length} rows (COMMENTARY .. WEATHER, MUSIC, EFFECTS, CROWD, VIBRATION, FOULS, CONTROLS) in a scrolling window of 7: every row reachable both ways (wrapping), on screen when selected, the arrows when there is more`,
+      ROWS.join() === 'COMMENTARY,STATS PAGE,AUTO-SWITCH,SHOOT-OUTS,REPLAYS,WEATHER,MUSIC,EFFECTS,CROWD,VIBRATION,FOULS,CONTROLS' &&
       walkBad.length === 0 && seen.size === ROWS.length && afterDown.sel === 6, walkBad.slice(0, 3).join(' | ') || `seen ${seen.size}`);
 
     // ---- MUSIC / EFFECTS / CROWD: stored and applied to the sound at once ------------------------
@@ -464,14 +464,14 @@ async function runSuite(browser, run, cs) {
     await goRow(7); await R.press('ArrowRight', 3);
     await goRow(8); await R.press('ArrowRight', 8);
     const back6 = await R.ex(), aBack = await audio();
-    await goRow(10); await R.press('Enter');
+    await goRow(11); await R.press('Enter');
     const ctl = await R.ex();
     await R.pal('controls');
     await R.press('Escape');
     const ctlOut = await R.ex();
     R.check('levels back to 6 / 8 / 8 (the old mix again); CONTROLS (the last row) opens the CONTROLS screen, ESC goes back to SETTINGS on it',
       back6.settings.music === 6 && back6.settings.effects === 8 && back6.settings.crowd === 8 && near(aBack.sfx, vg.sfx) && near(aBack.crowd, 1) &&
-      ctl.screen === 'controls' && ctlOut.screen === 'settings' && ctlOut.setSel === 10, `${ctl.screen} ${ctlOut.screen} ${ctlOut.setSel}`);
+      ctl.screen === 'controls' && ctlOut.screen === 'settings' && ctlOut.setSel === 11, `${ctl.screen} ${ctlOut.screen} ${ctlOut.setSel}`);
     await R.press('Escape');
     await R.press('Escape');
     R.check('ESC from the EXTRAS menu -> title', await page.evaluate(() => __pf.app.screen === 0));
@@ -490,7 +490,7 @@ async function runSuite(browser, run, cs) {
     await R.frames(2);
     await R.title(6);
     await R.extras(5);
-    await R.press('ArrowUp', 6); await R.press('ArrowLeft', 3);  // WEATHER back to RANDOM (UP wraps to CONTROLS, then up to it)
+    await R.press('ArrowUp', 7); await R.press('ArrowLeft', 3);  // WEATHER back to RANDOM (UP wraps to CONTROLS, then up to it)
     const wxBack = await R.ex();
     await R.press('ArrowUp', 3); await R.press('ArrowRight');   // AUTO-SWITCH back ON (UP: REPLAYS, SHOOT-OUTS, AUTO-SWITCH)
     const asOn = await R.ex();
@@ -652,11 +652,84 @@ async function runSuite(browser, run, cs) {
     R.check('settings back to ON / AUTO', back.settings.commentary === true && back.settings.statsPage === 'auto');
   }
 
+  // ---- FOULS (phase 6.5): the last value row, above CONTROLS; ON by default ---------------------------
+  // ON (the default): 1 PLAYER, 2 PLAYERS (versus and co-op) and a club match have fouls on; the title's
+  // attract match and a training drill never. The row: its help line; RIGHT -> OFF, saved at once
+  // (screenshot); OFF: a 1P friendly and a club match have fouls off (m.fouls null) and the stats
+  // page has no FOULS row (with fouls on it has one, its text clear); ENTER -> ON again, saved.
+  {
+    const where = await page.evaluate(() => {
+      const f = () => __pf.match.fouls !== null, r = { def: __pf.settings.fouls, demo: f() };
+      __pf.start('1p', 'normal', { seed: 71 }); r.p1 = f();
+      __pf.start('2p', 'normal', { seed: 72 }); r.p2 = f();
+      __pf.start('coop', 'normal', { seed: 73 }); r.coop = f();
+      __pf.teams.open('1p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, false] }); r.club = f();
+      __pf.startTraining(1); r.training = f();
+      __pf.title(); r.title = f();
+      return r;
+    });
+    R.check('FOULS ON by default: fouls on in 1 PLAYER, 2 PLAYERS, co-op and a club match; never in the attract match or training',
+      where.def === true && !where.demo && where.p1 && where.p2 && where.coop && where.club && !where.training && !where.title, JSON.stringify(where));
+    // the stats page of a match with fouls on: the FOULS row, no text over text
+    await page.evaluate(() => { __pf.teams.open('1p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, false] }); });
+    await R.frames(2);
+    await R.toResult();
+    await R.press('ArrowRight');
+    const sOn = await page.evaluate(() => { const L = __pf.layout(); return { page: __pf.app.resultPage, items: L.items, w: L.w, h: L.h, fouls: __pf.match.fouls === null ? null : Array.from(__pf.match.fouls) }; });
+    await R.pal('stats-fouls-on');
+    const tOn = sOn.items.filter((i) => i.k === 't').map((i) => i.s);
+    const issOn = layoutIssues(sOn.items, sOn.w, sOn.h);
+    R.check('stats page with fouls on: a FOULS row between INTERCEPTIONS and PLAYER OF THE MATCH, every text clear of the others and inside the frame',
+      sOn.fouls !== null && sOn.page === 1 && tOn.includes('FOULS') && tOn.indexOf('FOULS') > tOn.indexOf('INTERCEPTIONS') && tOn.indexOf('FOULS') < tOn.indexOf('PLAYER OF THE MATCH') && issOn.length === 0,
+      `fouls ${sOn.fouls === null ? 'off' : sOn.fouls.join('-')}; ${issOn.slice(0, 3).join('; ')}`);
+    await R.press('Escape');
+    await R.frames(2);
+    // the row
+    await R.title(6);
+    await R.extras(5);
+    const ROWS = await page.evaluate(async () => (await import('./src/settings.js')).SETTINGS_SCREEN.map((r) => r.label));
+    const fi = ROWS.indexOf('FOULS');
+    await R.press('ArrowDown', (fi - (await R.ex()).setSel + ROWS.length) % ROWS.length);
+    const f0 = await R.ex();
+    await R.press('ArrowRight');
+    const f1 = await R.ex();
+    const rawF1 = JSON.parse(await R.raw(SETTINGS_KEY));
+    const fText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.pal('settings-fouls-off');
+    await R.press('Escape'); await R.press('Escape');
+    const off = await page.evaluate(() => {
+      const f = () => __pf.match.fouls !== null, r = {};
+      __pf.start('1p', 'normal', { seed: 74 }); r.p1 = f();
+      __pf.teams.open('1p', 2); __pf.startTeams({ home: 3, away: 9, humans: [true, false] }); r.club = f(); r.pk = __pf.match.pk === null;
+      return r;
+    });
+    await R.frames(2);
+    await R.toResult();
+    await R.press('ArrowRight');
+    const sOff = await page.evaluate(() => ({ page: __pf.app.resultPage, texts: __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s) }));
+    await R.pal('stats-fouls-off');
+    await R.press('Escape');
+    await R.frames(2);
+    await R.title(6);
+    await R.extras(5);
+    await R.press('ArrowDown', (fi - (await R.ex()).setSel + ROWS.length) % ROWS.length);
+    await R.press('Enter');
+    const f2 = await R.ex();
+    const rawF2 = JSON.parse(await R.raw(SETTINGS_KEY));
+    await R.press('Escape'); await R.press('Escape');
+    R.check('SETTINGS: FOULS is the last value row (above CONTROLS), ON by default, RIGHT -> OFF saved at once (help line shown); OFF: a 1P friendly and a club match without fouls, no FOULS row on the stats page; ENTER -> ON saved',
+      fi === ROWS.length - 2 && ROWS[ROWS.length - 1] === 'CONTROLS' && f0.setSel === fi && f0.settings.fouls === true && f1.settings.fouls === false && rawF1.fouls === false &&
+      /FOULS/.test(fText) && /FREE KICKS AND PENALTIES FOR LATE TACKLES/.test(fText) && !off.p1 && !off.club && off.pk &&
+      sOff.page === 1 && !sOff.texts.includes('FOULS') && sOff.texts.includes('INTERCEPTIONS') && f2.settings.fouls === true && rawF2.fouls === true,
+      `row ${fi} of ${ROWS.length}; ${JSON.stringify(rawF1)} -> ${JSON.stringify(rawF2)}; off ${JSON.stringify(off)}`);
+  }
+
   // ---- career: manager and pro ---------------------------------------------------------------------
   {
     const r0 = await R.records();
     const started = await R.careerMatch(cs.manager, reload);
     const asMgr = await page.evaluate(() => __pf.match.teams.map((t) => t.autoSwitch).join() + '/' + __pf.app.side);
+    const mgrFouls = await page.evaluate(() => __pf.match.fouls !== null);
     const gl = await R.goal();
     const pc = await R.pal('commentary-career-manager');
     await R.toResult();
@@ -666,7 +739,7 @@ async function runSuite(browser, run, cs) {
     const pg = await R.result();
     await R.pal('stats-career-manager');
     const r1 = await R.records();
-    R.check('career manager: commentary line drawn', started && gl.goal && pc.ticker, `'${gl.line}'`);
+    R.check('career manager: commentary line drawn; a played career match has fouls on (FOULS ON)', started && gl.goal && pc.ticker && mgrFouls, `'${gl.line}', fouls ${mgrFouls}`);
     R.check('career manager: recorded at full time (CAREER played +1), CAREER DEBUT toast, stats page',
       res.recorded && r1.modes.career.p === r0.modes.career.p + 1 && res.toasts.includes('ACHIEVEMENT! CAREER DEBUT') && pg.page === 1 && R.statsOk(pg) && !pt.ticker,
       `career played ${r0.modes.career.p} -> ${r1.modes.career.p}, toasts ${JSON.stringify(res.toasts)}, possession ${pg.pct.join('/')}`);

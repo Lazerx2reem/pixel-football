@@ -116,7 +116,7 @@ export function playChallenge(ch, seed, opt) {
   const edits = o2.edits || T.defaultEdits();
   const spec = challengeSpec(ch, edits, seed);
   const slot = makeInputSlot();
-  const o = challengeOpts(ch, spec, slot, true);
+  const o = challengeOpts(ch, spec, slot, true, o2.fouls !== false);   // fouls on, as the FOULS setting's default
   o.weather = ch.cage ? cageConditions(seed) : conditions(ch.weather, ch.time, seed);
   const m = createMatch(o);
   prepareMatch(m, ch);

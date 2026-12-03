@@ -40,6 +40,7 @@ function hashState(h, m) {
   }
   h = mix(h, m.teams[0].selected); h = mix(h, m.teams[1].selected);
   if (m.teams[0].h2.ctrl !== null) h = mix(h, m.teams[0].h2.selected);   // co-op cases only
+  if (m.fouls !== null) { h = mix(h, m.fouls[0]); h = mix(h, m.fouls[1]); }   // fouls cases only
   return h;
 }
 
@@ -76,6 +77,7 @@ function run(c) {
   if (c.feel) opts.feel = true;
   if (c.coop) opts.ctrl0b = p1.slot;        // co-op: P2 is team 0's second human (mode '1p')
   if (c.cage) opts.cage = true;
+  if (c.fouls) opts.fouls = true;
   if (c.start) opts.start = c.start;
   const m = createMatch(opts);
   let h = 2166136261, guard = 0;
@@ -119,8 +121,15 @@ cases.push({ id: 'coop/nofeel', mode: '1p', difficulty: 'normal', seed: 9431, co
 cases.push({ id: 'cage/1p', mode: '1p', difficulty: 'normal', seed: 9601, feel: true, cage: true });
 cases.push({ id: 'cage/2p', mode: '2p', difficulty: 'normal', seed: 9613, feel: true, cage: true });
 cases.push({ id: 'cage/coop', mode: '1p', difficulty: 'hard', seed: 9629, feel: true, coop: true, cage: true });
+// Opt-in fouls (createMatch fouls: free kicks and penalties; docs/specs/phase6-5-fouls.md),
+// appended after the 57 above. Seeds with fouls in them, penalties in all but 2p and demo.
+cases.push({ id: 'fouls/1p', mode: '1p', difficulty: 'normal', seed: 9750, feel: true, autoSwitch: [true, false], fouls: true });
+cases.push({ id: 'fouls/2p', mode: '2p', difficulty: 'normal', seed: 9808, feel: true, fouls: true });
+cases.push({ id: 'fouls/demo', mode: 'demo', difficulty: 'normal', seed: 9901, skills: ['hard', 'hard'], fouls: true });
+cases.push({ id: 'fouls/coop', mode: '1p', difficulty: 'normal', seed: 10014, feel: true, coop: true, fouls: true });
+cases.push({ id: 'fouls/cage', mode: '2p', difficulty: 'normal', seed: 10187, feel: true, cage: true, fouls: true });
 // Opt-in start (createMatch start: the score, the half and its clock at the kick-off, for
-// challenge mode; docs/specs/phase6-8-challenges.md), appended after the 57 above.
+// challenge mode; docs/specs/phase6-8-challenges.md), appended after the 62 above.
 cases.push({ id: 'start/1p/h2', mode: '1p', difficulty: 'normal', seed: 9803, feel: true, start: { score: [0, 1], half: 2, time: 50 } });
 cases.push({ id: 'start/1p/h1', mode: '1p', difficulty: 'hard', seed: 9811, feel: true, autoSwitch: [true, false], start: { score: [2, 2], half: 1, time: 30 } });
 

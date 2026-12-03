@@ -20,7 +20,7 @@
 // and CHALLENGER (3 stars), nothing else. The in-match calls are allocation-free (the strings are
 // the challenge's prebuilt lines and constants; liveStars reads the match).
 
-import { UI } from '../input.js';
+import { UI, OK_GUARD } from '../input.js';
 import { drawToast } from '../ui.js';
 import { ST } from '../sim/defs.js';
 import { matchOver } from '../sim/match.js';
@@ -136,14 +136,15 @@ export function createChallengeUi(opts) {
   function updateMatch(m) {
     if (matchOver(m)) {
       if (m.stateT <= RESULT_DELAY) return null;
-      if (input.take(UI.OK)) { blip(true); return 'retry'; }
+      // OK from OK_GUARD after the panel shows (1b: a shot pressed at the whistle does not skip it)
+      if (m.stateT >= RESULT_DELAY + OK_GUARD && input.takeOk()) { blip(true); return 'retry'; }
       if (input.take(UI.BACK) || input.take(UI.QUIT)) { blip(false); return 'list'; }
       return null;
     }
     if (u.paused) {
       if (input.take(UI.UP)) { u.pauseIdx = (u.pauseIdx + PAUSE_N - 1) % PAUSE_N; blip(false); }
       if (input.take(UI.DOWN)) { u.pauseIdx = (u.pauseIdx + 1) % PAUSE_N; blip(false); }
-      const pz = input.take(UI.PAUSE), ok = input.take(UI.OK), q = input.take(UI.QUIT);
+      const pz = input.take(UI.PAUSE), ok = input.takeOk(), q = input.take(UI.QUIT);
       input.take(UI.BACK);
       if (q) { blip(true); u.paused = false; return 'list'; }
       // PAUSE first: a pad's START sets both PAUSE and OK, and must only resume
@@ -156,7 +157,7 @@ export function createChallengeUi(opts) {
       return null;
     }
     if (input.take(UI.PAUSE)) { u.paused = true; u.pauseIdx = 0; blip(false); input.take(UI.BACK); input.take(UI.OK); return null; }
-    if (m.state === ST.HALFTIME && input.take(UI.OK)) m.skip = true;
+    if (m.state === ST.HALFTIME && m.stateT >= OK_GUARD && input.takeOk()) m.skip = true;
     return null;
   }
 

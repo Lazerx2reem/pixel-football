@@ -20,13 +20,18 @@ browsers block ES modules on `file://`. To play a friend on another computer, st
 The keyboard keys below are the defaults; **EXTRAS → SETTINGS → CONTROLS** changes them (see
 Changing the keys). The gamepad buttons and the touch controls are fixed.
 
-| | Player 1 | Player 2 (2 players: versus or together) | Gamepad |
-|---|---|---|---|
-| Move | `W` `A` `S` `D` (arrows too in 1-player) | Arrow keys | Left stick or d-pad |
-| Pass / switch player | `Space` or `C` | `,` | A |
-| Shoot (hold to charge) | `J` or `V` | `.` | X or B |
-| Sprint / slide tackle | `K` or `B` | `/` or right `Shift` | Bumpers or right trigger |
-| Skill (see Skill moves) | `L` | `;` | Y |
+| | 1 player | 2 players (versus or together): player 1 | 2 players: player 2 | Gamepad |
+|---|---|---|---|---|
+| Move | `W` `A` `S` `D` or the arrow keys | `W` `A` `S` `D` | Arrow keys | Left stick or d-pad |
+| Pass / switch player | `Space` or `C` | `Space` or `C` | `,` | A |
+| Shoot (hold to charge) | `Enter`, `J` or `V` | `J` or `V` | `.` | X or B |
+| Sprint / slide tackle | `Shift` (either), `K` or `B` | left `Shift`, `K` or `B` | `/` or right `Shift` | Bumpers or right trigger |
+| Skill (see Skill moves) | `L` | `L` | `;` | Y |
+
+"1 player" is every match with one player at the keyboard: 1 PLAYER, career, the SUMMER CUP,
+training and online. `Enter` still confirms on the pause, half-time and result panels: a
+press made just as a panel appears (a shot at the whistle) does not skip it, and the press
+that confirms does not also shoot when play goes on.
 
 - With the ball, **pass** plays it to the team-mate you are pointing at, preferring one
   whose lane is not blocked by an opponent. Your passes are quick (about 170 px/s over a
@@ -77,10 +82,17 @@ Changing the keys). The gamepad buttons and the touch controls are fixed.
   goal: `↑` `↓` move along the line, **pass** or **shoot** with `↑` or `↓` held dives that
   way (once the taker has started; once per kick). In a career Pro match you take only your
   own kick and never keep goal.
+- **Fouls** (**SETTINGS → FOULS**, ON by default; every match you play, never online): a late
+  tackle on the player with the ball can be a foul: a slide that misses the ball and takes the
+  man, a slide that wins it through him from behind, or a challenge from behind. Referees are
+  lenient: from behind is often a foul, from the front seldom. A foul gives the other side a
+  **free kick** where it happened; in the fouling side's own D it is a **penalty**, taken at
+  that goal with the shoot-out's controls (the clock stops until it is struck, and the ball is
+  live after a save). The match stats count each side's fouls.
 
 | Key | |
 |---|---|
-| `Enter` | confirm, rematch |
+| `Enter` | confirm, rematch (and shoot, in a 1-player match) |
 | `←` `→` | result screen: the result and the match stats |
 | `Esc` or `P` | pause; back to the title from the result screen |
 | `Q` | quit to the title (while paused) |
@@ -89,11 +101,12 @@ Changing the keys). The gamepad buttons and the touch controls are fixed.
 | `F` | fullscreen |
 | `` ` `` | frame-time overlay |
 
-Sound starts on your first key press (browsers do not allow it sooner). The music, effects
-and crowd have their own volumes in SETTINGS.
+Sound starts on your first key press (browsers do not allow it sooner). The title and the
+menus have their own chiptune music, made in code like every other sound; matches and drills
+have none. The music, effects and crowd have their own volumes in SETTINGS.
 
 A gamepad rumbles (where the browser supports it): briefly when your player kicks the ball,
-a bit more when he wins it with a tackle or a steal, and for longer when your side scores.
+a bit more when he wins it with a tackle or a steal or is fouled, and for longer when your side scores.
 **SETTINGS → VIBRATION: OFF** turns it off.
 
 ### Changing the keys
@@ -108,9 +121,14 @@ the team and cup screens) then shows your keys.
   `P` and `` ` `` (the screen says what each one does). Neither can keys such as `Tab`,
   `Caps Lock`, `Ctrl`, `Alt` or the function keys.
 - A key another action already uses (either player's) **swaps**: the other action takes the
-  old key, and the screen says so (*SWAPPED: P1 SKILL IS NOW K*).
-- The second keys in the table (`C`, `V`, `B`, right `Shift`, and the arrows for player 1 in
-  a 1-player match) work while that action keeps its default key and no other action uses them.
+  old key, and the screen says so (*SWAPPED: P1 SKILL IS NOW L-SHIFT*).
+- The extra keys in the table (`C`, `V`, `K`, `B` and player 2's right `Shift`; for player 1
+  in a 1-player match also the arrows, `Enter` and right `Shift`) work while that action keeps
+  its default key and no other action uses them. `Enter` itself cannot be bound, so it shoots
+  in a 1-player match whenever player 1's SHOOT is on `J`; bind SHOOT to another key and only
+  that key shoots.
+- The hints show the keys of the mode they are about: the title screen, training and the
+  1-player screens say *ENTER* and *SHIFT*, the 2-player screens *J* and *L-SHIFT*.
 - **RESET TO DEFAULTS** puts every key back. A damaged entry loads as the defaults.
 - The menus always use the arrows / `W` `A` `S` `D`, `Enter` / `Space` / `J` and `Esc`, whatever
   the bindings.
@@ -277,10 +295,11 @@ applies until the page is closed, and the screen says COULD NOT SAVE (STORAGE BL
 | SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls) | OFF |
 | REPLAYS | a replay after every goal (see Goal replays) | ON |
 | WEATHER | the weather a friendly's match-up screen starts on (see Weather) | RANDOM |
-| MUSIC | music volume, OFF and 1-10 (the title and menu music comes in a later update) | 6 |
+| MUSIC | the title and menu music, OFF and 1-10 (OFF: none is played) | 6 |
 | EFFECTS | kicks, whistles, saves and the goal tune, OFF and 1-10 | 8 |
 | CROWD | the crowd in the stands, OFF and 1-10 | 8 |
 | VIBRATION | gamepad rumble on kicks, tackles and goals | ON |
+| FOULS | free kicks and penalties for late tackles (see Controls); never online | ON |
 | CONTROLS | opens the key bindings (see Changing the keys) | |
 
 The volumes go up about 3 dB a step (8 is the game's usual mix, 10 twice as loud, OFF
@@ -429,14 +448,15 @@ the transfer list, `→` opens a player's card and `←` returns to the tabs.
 **EXTRAS → TRAINING** has the tutorial and four drills, each played on the real pitch, with
 its best score beside it. `Esc` pauses (RESUME, SKIP STEP in the tutorial or RESTART in a
 drill, QUIT back to the menu). At the end a panel shows the score and your best (NEW BEST!
-when you beat it): `Enter` plays again, `Esc` goes back. Bests are kept with the records
+when you beat it): `Enter` plays again (from a moment after it shows, so a shot at the end
+does not restart it), `Esc` goes back. Bests are kept with the records
 (`drills`); training never counts as a match.
 
 - **TUTORIAL.** Nine steps, each with a prompt showing the keys (a pad's buttons once you
-  use a pad) and a tick when it is done: MOVE to the marked spot, SPRINT (hold `K`), PASS
-  to a team-mate (`Space`), SHOOT past a keeper who stands still (`J`), CHARGE AND CURL (hold
-  `J` past a third of the bar, from an angle: a charged shot bends), TACKLE a CPU dribbler (`K` near
-  him), CHIP an advanced keeper (`L` and `J` held together), THROUGH-BALL into a running mate
+  use a pad) and a tick when it is done: MOVE to the marked spot, SPRINT (hold `Shift`), PASS
+  to a team-mate (`Space`), SHOOT past a keeper who stands still (`Enter`), CHARGE AND CURL (hold
+  `Enter` past a third of the bar, from an angle: a charged shot bends), TACKLE a CPU dribbler (`Shift` near
+  him), CHIP an advanced keeper (`L` and `Enter` held together), THROUGH-BALL into a running mate
   (`L` held, `Space`) and a ONE-TWO (tap `L` and keep running). Finishing every step without
   skipping one unlocks GRADUATE.
 - **SHOOTING GALLERY.** 60 seconds against the CPU keeper (NORMAL); after every shot the
@@ -600,7 +620,9 @@ src/
                  validator, the key names every hint shows
   touch.js       touch controls: the stick and buttons (a pad for player 1), menu taps and
                  swipes, the hidden text field for names
-  audio.js       WebAudio synthesis: kick, whistle, crowd, goal jingle; the music, effects and crowd volumes
+  audio.js       WebAudio synthesis: kick, whistle, crowd, goal jingle; the music, effects and crowd volumes;
+                 plays the music (which piece, crossfades, fades into a match)
+  music.js       the title and menu music: two chiptune scores (a small tracker format) and their renderer
   stats.js       match stats for the result screen (possession, passes, player of the match)
   commentary.js  the commentary ticker: every line built at kick-off, picked per event
   records.js     records and achievements: what counts, saving with a strict validator
@@ -613,7 +635,8 @@ src/
                  second, binary) and the guest's input, ui.js / screens.js the lobby
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
     match.js     rules, players, ball physics
-    pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting)
+    pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting) and a
+                 penalty in a match (opt-in: the FOULS setting)
     ai.js        formations, steering, pass/shoot/tackle scoring, keepers
     defs.js      shared constants and helpers
     rng.js       seeded random numbers
@@ -663,7 +686,8 @@ tools/
   sim_fingerprint.mjs  bit-exact regression of 1-player, 2-player and demo matches
   difficulty_calibrate.mjs  plays the 5 club-match levels against the old 3 and checks the bands
   pens_calibrate.mjs   shoot-out conversion and save rates against their bands
-  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage
+  engine_test.mjs      engine checks: career hooks (player lock, stats, profiles), auto-switch, shoot-outs, skill moves, weather, feel, co-op, drills, the cage, fouls
+  fouls_measure.mjs    fouls, free kicks and penalties per match, CPU v CPU and a dribbling human (npm run measure:fouls)
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
@@ -680,6 +704,7 @@ tools/
   playtest_pwa.mjs     manifest, icons, service worker, offline start, precache list
   playtest_controls.mjs the CONTROLS screen and key bindings: rebinding, refusals, swaps, hints, matches, rumble
   playtest_saves.mjs   save files: the pure module under Node, then export, import, refusals and taps in Chromium
+  playtest_music.mjs   the title and menu music: the scores, rendering, which piece plays where, fades, MUSIC OFF
   tournament_test.mjs  SUMMER CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
   playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
@@ -722,7 +747,7 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (59 cases)
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (64 cases)
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
@@ -730,6 +755,7 @@ npm run calibrate                # career model bands, about 30 seconds on 10 co
 npm run measure:career           # 3-season manager careers with and without injuries/bans (no bands), about 5 minutes on 10 cores
 npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seconds on 10 cores
 npm run calibrate:pens           # shoot-out conversion and save rates, a few seconds
+npm run measure:fouls            # fouls and penalties per match (no bands), about a minute
 npm run test:career-ui           # every career screen in headless Chromium, a few minutes
 npm run test:teams               # club teams logic
 npm run test:teams-ui            # the team screens and club matches in headless Chromium
@@ -746,6 +772,7 @@ npm run test:challenge-ui        # CHALLENGES in headless Chromium: list, brief,
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
+npm run test:music               # the title and menu music; writes .playtest/music/title.wav and menus.wav
 npm run test:ws                  # the online server's WebSocket framing, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
@@ -753,10 +780,10 @@ npm run icons                    # re-render icons/ (only when the art changes)
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`, 8165 `test:music`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/` and `.playtest/challenge/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/`, `.playtest/challenge/` and `.playtest/music/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

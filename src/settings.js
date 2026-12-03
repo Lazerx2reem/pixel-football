@@ -4,14 +4,18 @@
 //   { v: 1, commentary: true | false, statsPage: 'auto' | 'off', autoSwitch: true | false,
 //     drawPens: false | true, replays: true | false,
 //     weather: 'random' | 'clear' | 'rain' | 'snow' | 'windy',
-//     music: 0..10, effects: 0..10, crowd: 0..10, vibration: true | false, difficulty: 0..4 }
+//     music: 0..10, effects: 0..10, crowd: 0..10, vibration: true | false, fouls: true | false,
+//     difficulty: 0..4 }
 // drawPens (SHOOT-OUTS, default OFF): a drawn friendly (1 PLAYER / 2 PLAYERS) goes to penalties.
 // replays (REPLAYS, default ON): a replay of every goal in a 1P / 2P / career match.
 // weather (WEATHER, default RANDOM): the weather the match-up (vs) screen starts on for 1 PLAYER
 // / 2 PLAYERS friendlies (src/weather.js; the time of day is chosen there, default RANDOM).
 // music / effects / crowd (MUSIC 6, EFFECTS 8, CROWD 8 by default): volume levels, 0 silent
 // (src/audio.js volumeGain; 8 is the mix as it always was). vibration (VIBRATION, default ON):
-// gamepad rumble on kicks, tackles and goals (src/input.js rumble).
+// gamepad rumble on kicks, tackles and goals (src/input.js rumble). fouls (FOULS, default ON):
+// fouls, free kicks and penalties (the engine's `fouls`) in every match a human plays: 1 PLAYER,
+// 2 PLAYERS (versus and co-op), career and SUMMER CUP matches; never online, in training, the
+// title's attract match or a simulated match.
 // difficulty is the title's DIFFICULTY row (club matches, 0 ROOKIE .. 4 EXPERT, default 2
 // NORMAL): a stored field with no row on the SETTINGS screen (SETTING_FIELDS).
 //
@@ -60,6 +64,8 @@ export const SETTING_ROWS = [
   level('crowd', 'CROWD', 8, 'THE CROWD IN THE STANDS'),
   { key: 'vibration', label: 'VIBRATION', values: [true, false], words: ['ON', 'OFF'],
     help: 'GAMEPAD RUMBLE ON KICKS, TACKLES AND GOALS' },
+  { key: 'fouls', label: 'FOULS', values: [true, false], words: ['ON', 'OFF'],
+    help: 'FREE KICKS AND PENALTIES FOR LATE TACKLES' },
 ];
 
 // A volume row: 0 (shown OFF) .. 10, default `def`.

@@ -21,6 +21,11 @@
 //   stepPens(m, dt)               one tick (stepMatch, in ST.PENS)
 //   skipPens(m)                   abandon: back to FULLTIME with no shoot-out (idempotent)
 //
+// A penalty in a match (opt-in createMatch `fouls`, docs/specs/phase6-5-fouls.md) reuses the
+// pieces below (startAim, aim, strike, keeperStep / keeperCmd): they take the goal from pk.end
+// (1 the right-hand goal FIELD.x1, -1 the left FIELD.x0; the shoot-out always 1). See "a penalty
+// in a match" at the end of this file.
+//
 // Co-op (a second human on a side, team.h2): that side's kicks alternate P1, P2, P1... (its
 // kick k: P1 when k is even), and its keeper is P1 for the other side's odd kicks (1st, 3rd..)
 // and P2 for its even ones. The human on duty gets that player as his selection (the other
@@ -34,11 +39,13 @@
 // kick), hist (Int8Array(2 * PK_HIST): [team * PK_HIST + kick] -1 not taken, 0 missed,
 // 1 scored), taken [n0, n1], winner (-1 until decided), the stat snapshot (snap, stats,
 // pstat, side), the CPU taker's plan (cpuAim, cpuCharge, cpuAt) and the CPU keeper's
-// (gkDir -1 / 0 / 1, gkAt).
+// (gkDir -1 / 0 / 1, gkAt). A penalty in a match also uses: end (the goal, 1 / -1), flight
+// (the kick is in flight in ST.PLAY), duty (the human record keeping goal for it, or null),
+// shot (the ball's shotId at the strike).
 
-import { FIELD, GOAL, KICK, KEEPER, PEN } from '../config.js';
-import { ST, PS, EV, emit } from './defs.js';
-import { resetPlayer, resetBall, clearCmd, doShoot, updatePlayer, updateBall, possession } from './match.js';
+import { DT, FIELD, GOAL, KICK, KEEPER, PEN, AREA_R } from '../config.js';
+import { ST, PS, EV, emit, ownGoalX } from './defs.js';
+import { resetPlayer, resetBall, clearCmd, doShoot, updatePlayer, updateBall, possession, setPiece, releaseKeeper } from './match.js';
 
 export const PEN_ORDER = [3, 4, 2, 1, 0];
 export const PK = { SETUP: 0, AIM: 1, FLIGHT: 2, RESULT: 3 };
@@ -49,6 +56,7 @@ const ROW_X = FIELD.cx + 8, ROW_DX = 13, ROW_DY = 13;   // the waiting players' 
 // The keeper's line: KEEPER.lineMin off the goal line, where keepers stand in open play (any
 // closer and the goal frame, drawn in front of him, hides half of him).
 const GK_X = FIELD.x1 - KEEPER.lineMin;
+const GK_X0 = FIELD.x0 + KEEPER.lineMin;      // ...at the left-hand goal (a penalty in a match)
 
 export function makePens(m) {
   const pk = {
@@ -58,6 +66,7 @@ export function makePens(m) {
     hist: new Int8Array(2 * PK_HIST), taken: [0, 0],
     snap: false, stats: new Int32Array(4), pstat: new Int16Array(m.pstat.length), side: new Int8Array(2),
     cpuAim: D, cpuCharge: D, cpuAt: D, gkDir: 0, gkAt: D,
+    end: 1, flight: false, duty: null, shot: 0,
   };
   pk.t = 0; pk.aimY = 0; pk.charge = 0; pk.cpuAim = 0; pk.cpuCharge = 0; pk.cpuAt = 0; pk.gkAt = 0;
   pk.hist.fill(-1);
@@ -93,6 +102,7 @@ export function startPens(m) {
 function setupKick(m) {
   const pk = m.pk, kt = pk.kt, kick = m.teams[kt], keep = m.teams[1 - kt];
   kick.side = 1; keep.side = -1;
+  pk.end = 1;
   const taker = kick.players[PEN_ORDER[pk.taken[kt] % 5]], keeper = keep.players[0];
   pk.taker = taker; pk.keeper = keeper;
   pk.phase = PK.SETUP; pk.t = 0; pk.aimY = 0; pk.charge = 0;
@@ -188,28 +198,33 @@ function startAim(m) {
 // stick up or down dives that way (once the taker has started, once per kick). CPU: stands
 // until his planned dive (set at the strike).
 function keeperStep(m, dt) {
-  const pk = m.pk, kp = pk.keeper, c = kp.cmd;
-  clearCmd(c);
-  if (kp.state === PS.NORMAL) {
-    if (pk.humanK) {
-      const s = pk.slotK;
-      let my = s.my;
-      if (my > 1) my = 1; else if (my < -1) my = -1;
-      c.my = my * PEN.keeperShuffle;
-      if (!pk.dived && pk.started && (s.passPressed || s.shootPressed) && (my > 0.3 || my < -0.3)) {
-        c.divePressed = true; c.diveDir = my > 0 ? 1 : -1; pk.dived = true;
-      }
-    } else if (!pk.dived && pk.phase === PK.FLIGHT && pk.gkDir !== 0 && pk.t >= pk.gkAt) {
-      c.divePressed = true; c.diveDir = pk.gkDir; pk.dived = true;
-    }
-  }
+  const pk = m.pk, kp = pk.keeper;
+  keeperCmd(m);
   updatePlayer(m, kp, dt);
   if (kp.state === PS.NORMAL) {
     // on his line, between the posts
     const lim = GOAL.half - 3;
-    kp.x = GK_X; kp.vx = 0;
+    kp.x = pk.end > 0 ? GK_X : GK_X0; kp.vx = 0;
     if (kp.y < FIELD.cy - lim) { kp.y = FIELD.cy - lim; if (kp.vy < 0) kp.vy = 0; }
     else if (kp.y > FIELD.cy + lim) { kp.y = FIELD.cy + lim; if (kp.vy > 0) kp.vy = 0; }
+  }
+}
+
+// The keeper's command for this tick (keeperStep; a penalty in flight in a match: flightKeeper).
+function keeperCmd(m) {
+  const pk = m.pk, kp = pk.keeper, c = kp.cmd;
+  clearCmd(c);
+  if (kp.state !== PS.NORMAL) return;
+  if (pk.humanK) {
+    const s = pk.slotK;
+    let my = s.my;
+    if (my > 1) my = 1; else if (my < -1) my = -1;
+    c.my = my * PEN.keeperShuffle;
+    if (!pk.dived && pk.started && (s.passPressed || s.shootPressed) && (my > 0.3 || my < -0.3)) {
+      c.divePressed = true; c.diveDir = my > 0 ? 1 : -1; pk.dived = true;
+    }
+  } else if (!pk.dived && pk.phase === PK.FLIGHT && pk.gkDir !== 0 && pk.t >= pk.gkAt) {
+    c.divePressed = true; c.diveDir = pk.gkDir; pk.dived = true;
   }
 }
 
@@ -243,7 +258,7 @@ function aim(m, dt) {
 function strike(m, charge) {
   const pk = m.pk, tk = pk.taker, c = tk.cmd, b = m.ball;
   clearCmd(c);
-  c.hasAim = true; c.aimX = FIELD.x1; c.aimY = FIELD.cy + pk.aimY * (GOAL.half - KICK.cornerInset);
+  c.hasAim = true; c.aimX = pk.end > 0 ? FIELD.x1 : FIELD.x0; c.aimY = FIELD.cy + pk.aimY * (GOAL.half - KICK.cornerInset);
   c.err = pk.humanT
     ? (KICK.humanAimErr + KICK.humanAimErrCharge * charge) * tk.aim * PEN.humanErrMul
     : tk.team.skill.aimErr * tk.aim * PEN.cpuErrMul;
@@ -257,7 +272,8 @@ function strike(m, charge) {
     let read = sk.keeperRead * PEN.readMul;
     if (read > 1) read = 1;
     if (rng.next() < read) {
-      const dy = (b.vx > 1 ? b.y + b.vy * (FIELD.x1 - b.x) / b.vx : b.y) - FIELD.cy;
+      const gx = pk.end > 0 ? FIELD.x1 : FIELD.x0;
+      const dy = (b.vx * pk.end > 1 ? b.y + b.vy * (gx - b.x) / b.vx : b.y) - FIELD.cy;
       pk.gkDir = dy > PEN.centreBand ? 1 : dy < -PEN.centreBand ? -1 : 0;
     } else {
       const r = rng.next();
@@ -361,4 +377,145 @@ export function skipPens(m) {
     p.charging = false; p.charge = 0;
     if (p.state === PS.CELEBRATE) p.state = PS.NORMAL;
   }
+}
+
+// ---- a penalty in a match (opt-in createMatch `fouls`; docs/specs/phase6-5-fouls.md) --------
+// A foul in the fouler's own area: after the dead ball (FOUL.delay, match.js stepMatch) the set
+// piece starts (startPenalty, ST.PENALTY) at the goal the fouling side defends (pk.end), with the
+// shoot-out's pieces: SETUP (PEN.setupTime: the taker 5 px behind the spot, the keeper on his
+// line, the other seven on an arc outside the D behind the ball, the kicking side's keeper at
+// home; nothing moves), then AIM (the whistle; aim() with keeperStep). The strike (doShoot, as a
+// shoot-out kick) puts the match back in ST.PLAY with the ball in flight (pk.flight): a goal is
+// scoreGoal's (the taker's, no assist), a save or a miss is live play (a rebound, the keeper's
+// catch, a goal kick). The shots, saves and stats are real. Until the flight is over (penFlight)
+// the keeper keeps his penalty plan (flightKeeper: the CPU's planned dive, the human's dive), and
+// a human keeper his selection; then that human goes back to an outfield player.
+// The taker: a human side's selected player (lock mode: the locked player; co-op: P1's), else the
+// fouled side's best shooter (the lowest p.aim of the outfield four, in PEN_ORDER on a tie). The
+// keeper: the fouling side's, the human's (co-op: P1) when that side has one outside lock mode.
+// A human gone mid-penalty (career / cup SIM TO FULL TIME, the page closing): checkHumans hands
+// his part to the CPU's plan. m.pk (built at createMatch) is shared with the shoot-out, which
+// never overlaps a match penalty and sets every field it reads.
+
+// The arc the others stand on: ARC_R from the goal's centre (outside the D, AREA_R), at -45..45
+// degrees in 15-degree steps (the ends still behind the spot), defenders and attackers in turn.
+const ARC_R = AREA_R + 14, ARC_N = 7;
+const ARC_DX = new Float64Array(ARC_N), ARC_DY = new Float64Array(ARC_N);
+for (let i = 0; i < ARC_N; i++) {
+  const a = (-45 + 15 * i) * Math.PI / 180;
+  ARC_DX[i] = ARC_R * Math.cos(a); ARC_DY[i] = ARC_R * Math.sin(a);
+}
+
+// From the dead ball of a foul in the area (m.restart: r.team the fouled side): the set piece.
+export function startPenalty(m) {
+  const pk = m.pk, r = m.restart, b = m.ball;
+  const kick = m.teams[r.team], keep = m.teams[1 - r.team];
+  r.kind = 0;
+  const end = keep.side > 0 ? -1 : 1;               // the goal `keep` defends
+  pk.end = end; pk.kt = kick.idx;
+  let taker = null;
+  if (kick.ctrl !== null && kick.selected > 0) taker = kick.players[kick.selected];
+  else {
+    for (let k = 0; k < 5; k++) {
+      const p = kick.players[PEN_ORDER[k]];
+      if (p.keeper || p.off) continue;
+      if (taker === null || p.aim < taker.aim) taker = p;
+    }
+  }
+  const keeper = keep.players[0];
+  pk.taker = taker; pk.keeper = keeper;
+  pk.phase = PK.SETUP; pk.t = 0; pk.aimY = 0; pk.charge = 0;
+  pk.dived = false; pk.started = false; pk.scored = false; pk.saved = false; pk.gkDir = 0; pk.gkAt = 0;
+  pk.humanT = kick.ctrl !== null && (kick.lock < 0 || kick.lock === taker.idx);
+  pk.humanK = keep.ctrl !== null && keep.lock < 0;
+  pk.whoT = 0; pk.whoK = 0;
+  pk.slotT = pk.humanT ? kick.ctrl : null;
+  pk.slotK = pk.humanK ? keep.ctrl : null;
+  pk.duty = pk.humanK ? keep : null;
+  pk.flight = false;
+  const gx = end > 0 ? FIELD.x1 : FIELD.x0, cy = FIELD.cy, sx = gx - end * PEN.spotDist;
+  resetBall(b, sx, cy);
+  b.lastTouch = null;
+  resetPlayer(taker, sx - end * 5, cy);                       // faces the goal (his side's way)
+  resetPlayer(keeper, end > 0 ? GK_X : GK_X0, cy);            // faces the taker
+  const home = kick.players[0];
+  resetPlayer(home, ownGoalX(kick) + kick.side * KEEPER.lineMin, cy);
+  let ki = 1, ai = 1;
+  for (let i = 0; i < ARC_N; i++) {
+    let p;
+    if ((i & 1) === 0) p = keep.players[ki++];
+    else {
+      while (kick.players[ai] === taker) ai++;
+      p = kick.players[ai++];
+    }
+    resetPlayer(p, gx - end * ARC_DX[i], cy + ARC_DY[i]);
+    p.fx = end; p.fy = 0;
+  }
+  setPiece(m);
+  m.state = ST.PENALTY; m.stateT = 0;
+  // the HUD markers: the human taker, the human keeper
+  if (pk.humanT) duty(kick, 0, taker.idx);
+  if (pk.humanK) duty(keep, 0, 0);
+}
+
+// A human taker or keeper no longer at the controls (his side's slot taken away): the CPU plays
+// his part (a taker in AIM gets the CPU's run-up and strike now).
+function checkHumans(m) {
+  const pk = m.pk;
+  if (pk.humanT && m.teams[pk.kt].ctrl !== pk.slotT) {
+    pk.humanT = false; pk.slotT = null;
+    if (pk.phase === PK.AIM) startAim(m);
+  }
+  if (pk.humanK && m.teams[1 - pk.kt].ctrl !== pk.slotK) {
+    pk.humanK = false; pk.slotK = null; pk.duty = null;
+  }
+}
+
+// One tick of ST.PENALTY (stepMatch): SETUP, then AIM until the strike, then ST.PLAY.
+export function stepPenalty(m, dt) {
+  const pk = m.pk, b = m.ball, ps = m.players;
+  pk.t += dt;
+  checkHumans(m);
+  for (let i = 0; i < 10; i++) {
+    const p = ps[i];
+    p.px = p.x; p.py = p.y;
+    if (p !== pk.taker && p !== pk.keeper) { clearCmd(p.cmd); p.vx = 0; p.vy = 0; }
+  }
+  b.px = b.x; b.py = b.y; b.pz = b.z;
+  if (pk.phase === PK.SETUP) {
+    if (pk.t >= PEN.setupTime) {
+      pk.phase = PK.AIM; pk.t = 0;
+      startAim(m);
+      emit(m, EV.WHISTLE, 0, 0, 0);
+    }
+    return;
+  }
+  aim(m, dt);
+  if (pk.phase === PK.FLIGHT) {
+    // struck: play on, the ball in flight
+    pk.flight = true; pk.shot = b.shotId;
+    m.state = ST.PLAY; m.stateT = 0;
+  }
+}
+
+// (match.js simulate, a live tick while pk.flight) The kick's keeper plays his penalty plan, over
+// whatever the AI said; updatePlayer then moves him with everyone else.
+export function flightKeeper(m) {
+  checkHumans(m);
+  keeperCmd(m);
+}
+
+// (stepMatch, every tick while pk.flight) The flight is over once the ball has been played (the
+// keeper's catch or parry, a deflection), comes back out (off the post), the match has stopped
+// (a goal, the ball out) or after PEN.flightMax. Then the human who kept goal for it goes back
+// to an outfield player.
+export function penFlight(m) {
+  const pk = m.pk, b = m.ball;
+  pk.t += DT;
+  if (m.state === ST.PLAY && b.owner === null && b.shotId === pk.shot && b.lastTouch === pk.taker &&
+    b.vx * pk.end > -1 && pk.t < PEN.flightMax) return;
+  pk.flight = false;
+  const h = pk.duty;
+  pk.duty = null;
+  if (h !== null) releaseKeeper(m, m.teams[1 - pk.kt], h);
 }

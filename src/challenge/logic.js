@@ -27,7 +27,7 @@
 //   utcDate(ms) -> 'YYYY-MM-DD' (UTC);  validDate(s) -> bool (a real calendar date, 2000..2199)
 //   dailyName(date) -> 'DAILY - 4 DEC';  dailyChallenge(date) -> the day's challenge (null: bad date)
 //   challengeSpec(ch, edits, seed) -> the club match spec (Teams.matchSpec; null: bad clubs)
-//   challengeOpts(ch, spec, slot, autoSwitch) -> createMatch options (see there: the one place a
+//   challengeOpts(ch, spec, slot, autoSwitch, fouls) -> createMatch options (see there: the one place a
 //     challenge's match is configured)
 //   prepareMatch(m, ch)   after createMatch: the players who sit out (setOff)
 //   keepOff(m)            after every stepMatch: a player sitting out stays parked (a kick-off puts
@@ -313,9 +313,10 @@ export function challengeSpec(ch, edits, seed) {
 // (conditions / cageConditions: the renderer needs them too) and, after createMatch, calls
 // prepareMatch. Every option a challenge's match gets is set here, in one place: a later setting
 // (FOULS) or a scenario that needs another engine option adds it below.
-export function challengeOpts(ch, spec, slot, autoSwitch) {
+export function challengeOpts(ch, spec, slot, autoSwitch, fouls) {
   const o = matchOpts(spec, slot, null, autoSwitch === true);
   o.feel = true;                       // every match with a human (config FEEL)
+  if (fouls === true) o.fouls = true;  // the FOULS setting, as every human match vs the CPU
   if (ch.cage) o.cage = true;
   if (ch.pens) o.pens = true;
   if (ch.start) o.start = { score: [ch.start.score[0], ch.start.score[1]], half: ch.start.half, time: ch.start.time };
