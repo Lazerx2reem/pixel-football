@@ -221,6 +221,32 @@ export const PEN = {
   maxRounds: 20,         // kicks per side before the shoot-out is decided at random
 };
 
+// ---- Fouls (match.js / pens.js; opt-in createMatch option `fouls`) --------------------------
+// docs/specs/phase6-5-fouls.md. Lenient: a challenge on the ball carrier is a foul only with a
+// chance, by the angle it comes from (the carrier's facing: from behind most, the side less, the
+// front least; linear in the cosine between his facing and the direction to the challenger)
+// and, for a slide, its speed. Three kinds of incident (one per slide at most): a slide that
+// misses the ball but reaches the carrier's body, a slide that wins the ball through the carrier
+// from behind, and a standing challenge from behind. A foul in the fouler's own area is a penalty
+// (PEN's set piece at the goal he defends), anywhere else a free kick. Tuned with
+// `npm run measure:fouls` (tools/fouls_measure.mjs): CPU v CPU at NORMAL about 2.2 fouls a match
+// (the target 1.5-4). Penalties stay rare (the CPU shoots from range and its keeper claims most
+// balls in the D: about one in 75 CPU v CPU matches, one in 33 for a human who runs the ball
+// into the box), so a challenge in the box counts double (areaMul).
+export const FOUL = {
+  bodyR: 8,              // a slide that misses the ball reaches the carrier this close (players are kept 7 apart)
+  front: 0.05,           // chance of a foul by angle: in front of the carrier...
+  side: 0.21,            // ...from the side...
+  behind: 0.65,          // ...from behind
+  slowMul: 0.5,          // a slide at its slowest (PLAYER.slideV1): the chance x this (x 1 at slideV0)
+  missMul: 1,            // kind: a slide that missed the ball and took the carrier
+  wonMul: 0.5,           // kind: a slide that won the ball through the carrier from behind
+  standMul: 0.3,         // kind: a standing challenge from behind
+  areaMul: 2,            // in the fouler's own area (a penalty): the chance x this
+  delay: 1.2,            // the dead ball after a foul (the FREE KICK / PENALTY call) before the kick
+  kickGap: 6,            // a free kick by the fouling side's area: its spot at least this far outside the D
+};
+
 // ---- AI skill profiles ------------------------------------------------------
 // The AI plays through the same command struct and kick code as a human and
 // only ever reads a *perceived* ball: after any kick it keeps dead-reckoning

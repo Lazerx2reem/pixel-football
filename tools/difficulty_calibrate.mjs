@@ -1,5 +1,5 @@
 // Club-match difficulty calibration (1 PLAYER, src/teams/teams.js LEVELS).
-//   node tools/difficulty_calibrate.mjs [matchesPerLevel=800] [--levels '[{..},..]'] [--no-check] [--no-played] [--no-feel]
+//   node tools/difficulty_calibrate.mjs [matchesPerLevel=800] [--levels '[{..},..]'] [--no-check] [--no-played] [--no-feel] [--fouls]
 //
 // The proxy: the human side is played entirely by the AI with the human side's profile
 // (createMatch with no ctrl), against the CPU side at each level. Per level the matches are
@@ -29,6 +29,9 @@
 // --no-feel turns it off (the numbers before docs/specs/feel-1-space-and-passing.md). It only
 // acts around a human, so the all-AI proxy rows are the same either way; the scripted-human
 // rows (old and new alike) play with it.
+// --fouls: every match with the createMatch option `fouls` on (free kicks and penalties, as the
+// game plays a club match with the FOULS setting ON; docs/specs/phase6-5-fouls.md). Off by
+// default, so the bands above are measured as before.
 
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
@@ -45,6 +48,7 @@ const OLD = ['old EASY', 'old NORMAL', 'old HARD'];
 const TOL = 0.25;                        // in steps: "approximately" for the two anchors
 const SPACING = 0.25;                    // every gap within step +- 25%
 const FEEL_ON = !process.argv.includes('--no-feel');
+let FOULS = process.argv.includes('--fouls');        // (workers: workerData.fouls)
 
 function matchup(i) {
   const k = i % 4, j = (i >> 2) & 1;
@@ -115,6 +119,7 @@ function playOne(e, cfg, i, played) {
   const slot = played ? makeInputSlot() : null;
   const o = T.matchOpts(spec, slot, null, played === 'auto');
   if (FEEL_ON) o.feel = true;
+  if (FOULS) o.fouls = true;
   const a = clubSetup(e, home), b = clubSetup(e, away);
   if (played === 'old' || (!played && cfg < 3)) {
     o.profiles[0] = humanProfile(a.profile);
@@ -159,6 +164,7 @@ function playOne(e, cfg, i, played) {
 }
 
 if (!isMainThread) {
+  FOULS = workerData.fouls === true;
   if (workerData.levels) workerData.levels.forEach((row, k) => { if (row) Object.assign(T.LEVELS[k], row, row.mate ? { mate: { ...T.LEVELS[k].mate, ...row.mate } } : {}); });
   const e = T.defaultEdits();
   parentPort.on('message', (job) => {
@@ -187,7 +193,7 @@ if (!isMainThread) {
     let next = 0, left = jobs.length;
     const nw = Math.max(1, Math.min(10, availableParallelism() - 1, jobs.length));
     for (let w = 0; w < nw; w++) {
-      const wk = new Worker(fileURLToPath(import.meta.url), { workerData: { levels } });
+      const wk = new Worker(fileURLToPath(import.meta.url), { workerData: { levels, fouls: FOULS } });
       const feed = () => { if (next < jobs.length) wk.postMessage(jobs[next++]); else wk.terminate(); };
       wk.on('message', (msg) => { (res[msg.key] = res[msg.key] || []).push(...msg.out); if (--left === 0) done(); feed(); });
       wk.on('error', fail);
@@ -206,7 +212,7 @@ if (!isMainThread) {
   const rows = [];
   for (let cfg = 0; cfg < 8; cfg++) rows.push({ name: cfg < 3 ? OLD[cfg] : T.LEVELS[cfg - 3].name, ...agg(res[`c${cfg}`]) });
   const f = (v, d = 2) => (v >= 0 ? ' ' : '') + v.toFixed(d);
-  console.log(`proxy (all-AI human side) v CPU, ${N} matches per row (half 3-star mirrors, half 5v1 both ways)`);
+  console.log(`proxy (all-AI human side) v CPU, ${N} matches per row (half 3-star mirrors, half 5v1 both ways)${FOULS ? ', fouls on' : ''}`);
   console.log('level        GD     goals       win%  draw%  CPU tkl  CPU shots  mates tkl  proxy shots');
   for (const r of rows) {
     console.log(`${r.name.padEnd(11)} ${f(r.gd)}  ${r.gf.toFixed(2)}-${r.ga.toFixed(2)}  ${r.win.toFixed(1).padStart(5)}  ${r.draw.toFixed(1).padStart(5)}  ` +

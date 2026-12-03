@@ -19,6 +19,11 @@
 //   EV.STEAL   a = 1 only (a slide tackle that won the ball): the tackler (ball.lastTouch)
 //   kick-off at reset; the second half (HALFTIME -> KICKOFF); EV.HALF / EV.FULL with the
 //   score, drawn with num() next to fixed strings (no string is built per frame).
+//   fouls (m.fouls; the lines are only built then):
+//   EV.FOUL    the fouler (a): FOUL BY .. - FREE KICK, or PENALTY! when m.restart says so
+//   a penalty kick (ST.PENALTY -> PLAY: its shot, taker and keeper kept): a goal straight from it
+//              (EV.GOAL, the same shotId) the taker's penalty line, the keeper's save of it
+//              (EV.SAVE, that shot or its parry) his, the ball out off the taker (EV.OUT) a miss
 // A new line replaces the one up if it matters as much or more (goals and the whistles over
 // saves and the woodwork over tackles), or the one up has had a second.
 
@@ -39,6 +44,8 @@ export function createCommentary() {
   const c = {
     on: false,
     goal: [], og: [], save: [], parry: [], post: [], tackle: [], chip: [],
+    foul: [], penFoul: [], penGoal: [], penSave: [], penMiss: [],
+    penShot: -1, penTaker: -1, penKeeper: -1,       // the penalty kick in flight (fouls)
     teamGoal: ['', ''], ogAnon: 'OWN GOAL!', postAnon: ['OFF THE POST!', 'OFF THE WOODWORK!'],
     kickoff: '', secondPre: '', htPre: '', ftPre: '', suffix: '',
     // the line up now
@@ -58,7 +65,7 @@ export function createCommentary() {
   function reset(m, on) {
     c.on = !!on;
     c.left = 0; c.age = 0; c.pri = 0; c.kind = 0; c.line = ''; c.turn = 0; c.count = 0;
-    c.last = m.state;
+    c.last = m.state; c.penShot = -1; c.penTaker = -1; c.penKeeper = -1;
     if (!c.on) return;
     const info = m.info || TEAM_INFO, h = info[0].name, a = info[1].name;
     c.goal = []; c.og = []; c.save = []; c.parry = []; c.post = []; c.tackle = []; c.chip = [];
@@ -71,6 +78,17 @@ export function createCommentary() {
       c.post.push(n + ' HITS THE POST!', 'OFF THE WOODWORK FROM ' + n);
       c.tackle.push('GREAT TACKLE BY ' + n, n + ' WINS IT WITH A SLIDE');
       c.chip.push('WHAT A CHIP BY ' + n + '!');
+    }
+    c.foul = []; c.penFoul = []; c.penGoal = []; c.penSave = []; c.penMiss = [];
+    if (m.fouls !== null && m.fouls !== undefined) {
+      for (let gi = 0; gi < 10; gi++) {
+        const n = nameOf(m, gi);
+        c.foul.push('FOUL BY ' + n + ' - FREE KICK', 'FREE KICK: A LATE ONE FROM ' + n);
+        c.penFoul.push('PENALTY! FOUL BY ' + n, 'PENALTY! ' + n + ' BRINGS HIM DOWN');
+        c.penGoal.push('GOAL! ' + n + ' SCORES THE PENALTY', n + ' TUCKS AWAY THE PENALTY');
+        c.penSave.push('PENALTY SAVED BY ' + n + '!', n + ' SAVES THE PENALTY!');
+        c.penMiss.push(n + ' MISSES THE PENALTY');
+      }
     }
     c.teamGoal = ['GOAL FOR ' + h + '!', 'GOAL FOR ' + a + '!'];
     c.kickoff = 'KICK-OFF: ' + h + ' V ' + a;
@@ -96,6 +114,11 @@ export function createCommentary() {
 
   function onGoal(m, team) {
     const g = m.glog, n = g.n;
+    // straight from a penalty kick (fouls)
+    if (c.penShot >= 0 && m.ball.shotId === c.penShot && m.ball.lastTouch !== null && m.ball.lastTouch.gi === c.penTaker) {
+      say(pick(c.penGoal, c.penTaker, 2), 0, PRI.HIGH, m);
+      return;
+    }
     // the log holds every goal since the kick-off: not full (a challenge's starting score has
     // no entries), or the whole score
     if (n > 0 && n <= g.team.length && (n < g.team.length || n === m.score[0] + m.score[1]) && g.team[n - 1] === team) {
@@ -120,7 +143,12 @@ export function createCommentary() {
       if (type === EV.GOAL) onGoal(m, a);
       else if (type === EV.SAVE) {
         const k = b.lastTouch;
-        if (k !== null && k.keeper) say(a > 0 ? pick(c.save, k.gi, 2) : pick(c.parry, k.gi, 2), 0, PRI.MID, m);
+        if (k !== null && k.gi === c.penKeeper && (b.shotId === c.penShot || b.shotId === c.penShot + 1)) say(pick(c.penSave, k.gi, 2), 0, PRI.HIGH, m);
+        else if (k !== null && k.keeper) say(a > 0 ? pick(c.save, k.gi, 2) : pick(c.parry, k.gi, 2), 0, PRI.MID, m);
+      } else if (type === EV.FOUL) {
+        if (a >= 0 && a < 10) say(m.restart.kind === 2 ? pick(c.penFoul, a, 2) : pick(c.foul, a, 2), 0, m.restart.kind === 2 ? PRI.HIGH : PRI.MID, m);
+      } else if (type === EV.OUT) {
+        if (c.penShot >= 0 && b.shotId === c.penShot && b.lastTouch !== null && b.lastTouch.gi === c.penTaker) say(c.penMiss[c.penTaker], 0, PRI.HIGH, m);
       } else if (type === EV.POST) {
         const p = b.lastTouch;
         if (p !== null) say(pick(c.post, p.gi, 2), 0, PRI.MID, m);
@@ -132,6 +160,9 @@ export function createCommentary() {
       else if (type === EV.FULL) say(c.ftPre, 1, PRI.HIGH, m);
     }
     if (m.state === ST.KICKOFF && c.last === ST.HALFTIME) say(c.secondPre, 1, PRI.HIGH, m);
+    // fouls: a penalty kick struck (the set piece is over, the ball in flight)
+    if (m.state === ST.PLAY && c.last === ST.PENALTY) { c.penShot = b.shotId; c.penTaker = m.pk.taker.gi; c.penKeeper = m.pk.keeper.gi; }
+    else if (c.penShot >= 0 && !m.pk.flight) c.penShot = -1;      // its flight over (pens.js penFlight)
     c.last = m.state;
   }
 

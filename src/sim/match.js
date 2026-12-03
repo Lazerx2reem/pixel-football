@@ -4,12 +4,12 @@
 
 import {
   DT, FIELD, WALL_PAD, BOARD_H, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, AI, FORMATION,
-  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL,
+  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R,
 } from '../config.js';
 import { Rng } from './rng.js';
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
 import { thinkTeam } from './ai.js';
-import { makePens, startPens, stepPens } from './pens.js';
+import { makePens, startPens, stepPens, startPenalty, stepPenalty, penFlight, flightKeeper } from './pens.js';
 
 // V8 only gives a property an unboxed-double shape if it is born holding a non-integer.
 // A field that starts as the integer 0 and later receives 0.25 changes the object's hidden
@@ -52,6 +52,7 @@ function makePlayer(team, idx) {
     x: D, y: D, px: D, py: D, vx: D, vy: D, fx: D, fy: D,
     state: PS.NORMAL, stateT: D, stateDur: D,
     sdx: D, sdy: D, slideV0: D, slideV1: D, slideHit: false,
+    slideFoul: false,   // fouls (m.fouls): this slide has had its one foul incident (possession)
     kickCd: D, stealCd: D, kickAnim: D, charge: D, charging: false, holding: false,
     chip: false,   // the human armed this charge as a chip (SKILL); humanCmd copies it to cmd.chip
     lastShotRolled: -1,
@@ -214,6 +215,14 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        rebounds off the net above the goal (BALL.cageNetRest) instead of going
 //                        out: no throw-ins, corners or goal kicks (never ballOut, EV.OUT or a
 //                        DEAD ball). Players are clamped inside the lines as on grass. m.cage.
+//   fouls      bool      fouls, free kicks and penalties (docs/specs/phase6-5-fouls.md, config
+//                        FOUL): a challenge on the ball carrier may be a foul (possession:
+//                        foulRoll); the carrier is stunned and the ball dead (EV.FOUL, ST.DEAD
+//                        with m.restart.kind 1 a free kick / 2 a penalty). A free kick is a
+//                        doRestart at the spot; a penalty is the set piece ST.PENALTY at the goal
+//                        the fouling side defends (pens.js startPenalty, m.pk), then PLAY with
+//                        the ball struck. m.fouls = fouls committed per team (Uint8Array(2));
+//                        absent or false: null, and every path is exactly as without it.
 //   start      object    challenge mode (src/challenge/, docs/specs/phase6-8-challenges.md):
 //                        { score: [a, b], half: 1 | 2, time } - the match kicks off at that score
 //                        (m.score; the goal log stays empty: those goals have no scorer, minute
@@ -251,7 +260,8 @@ export function createMatch(opts) {
     teams: [], players: [], ball: makeBall(),
     ev: { n: 0, type: new Uint8Array(32), a: new Float32Array(32), x: new Float32Array(32), y: new Float32Array(32) },
     kickoffTeam: 0, firstKick: 0, scorer: null, lastGoalTeam: -1,
-    restart: { x: D, y: D, team: 0, keeper: false },
+    // kind (fouls): 0 out of play, 1 a free kick, 2 a penalty (stepMatch's DEAD case)
+    restart: { x: D, y: D, team: 0, keeper: false, kind: 0 },
     passTarget: null, passT: D, skip: false,
     passSeq: 0,                     // targeted passes played so far (autoSwitch reads it)
     // Career presentation: team names/chips for the HUD, player names by gi (or null).
@@ -273,6 +283,7 @@ export function createMatch(opts) {
     grip: D, speed: D, windX: D, windY: D,
     feel: !!opts.feel,              // opt-in `feel` (see above)
     cage: !!opts.cage,              // opt-in `cage` (see above)
+    fouls: opts.fouls ? new Uint8Array(2) : null,   // opt-in `fouls`: fouls committed per team (see above)
     drill: opts.drill ? makeDrill(opts.drill) : null,     // opt-in `drill` (see above)
   };
   m.grip = 1; m.speed = 1; m.windX = 0; m.windY = 0;
@@ -308,7 +319,7 @@ export function createMatch(opts) {
     m.teams[t].autoSwitch = !!(opts.autoSwitch && opts.autoSwitch[t]);
     m.teams[t].mateDefend = !!(opts.mateDefend && opts.mateDefend[t]);
   }
-  if (m.pens) m.pk = makePens(m);
+  if (m.pens || m.fouls !== null) m.pk = makePens(m);     // (fouls: a penalty uses it too)
   // opt-in `start` (challenge mode): the score, the half and its clock at the kick-off
   let ko = 0;
   if (opts.start) {
@@ -428,6 +439,20 @@ function stopHuman(h) {
 function stopSkills(team) { stopHuman(team); stopHuman(team.h2); }
 
 // ---- setup helpers ----------------------------------------------------------
+// (used by pens.js) A set piece is being placed (a penalty in a match): nothing in flight carries
+// over (a pass, the claims, a one-two, a receive assist), and both sides see the ball where it is
+// now, standing still.
+export function setPiece(m) {
+  clearPlay(m); clearClaims(m);
+  m.passTarget = null; m.passT = 0;
+  const b = m.ball;
+  for (let t = 0; t < 2; t++) {
+    const tm = m.teams[t], pc = tm.perc;
+    pc.x = b.x; pc.y = b.y; pc.z = b.z; pc.vx = 0; pc.vy = 0; pc.vz = 0;
+    tm.percDelay = 0; tm.seenShot = b.shotId; tm.chaser = null; tm.cover = null;
+  }
+}
+
 // (exported: used by pens.js)
 export function resetPlayer(p, x, y) {
   p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0;
@@ -766,7 +791,7 @@ export function updatePlayer(m, p, dt) {   // (used by pens.js)
         if (sl < 0.2) { sx = p.fx; sy = p.fy; sl = Math.sqrt(sx * sx + sy * sy) || 1; }
         p.state = PS.SLIDE; p.stateT = 0; p.stateDur = PLAYER.slideTime;
         p.sdx = sx / sl; p.sdy = sy / sl; p.fx = p.sdx; p.fy = p.sdy;
-        p.slideV0 = PLAYER.slideV0; p.slideV1 = PLAYER.slideV1; p.slideHit = false;
+        p.slideV0 = PLAYER.slideV0; p.slideV1 = PLAYER.slideV1; p.slideHit = false; p.slideFoul = false;
         emit(m, EV.TACKLE, 0, p.x, p.y);
       } else if (c.divePressed && p.keeper) {
         p.state = PS.DIVE; p.stateT = 0; p.stateDur = KEEPER.diveTime;
@@ -1064,17 +1089,109 @@ function keeperTouch(m, k) {
   }
 }
 
+// ---- fouls (opt-in createMatch `fouls`) -------------------------------------
+// Is this challenge by p on the carrier o a foul? The chance by the angle it comes from (o's
+// facing: FOUL.front, side, behind, linear in the cosine between his facing and the direction to
+// p), a slide's speed (FOUL.slowMul at PLAYER.slideV1 .. 1 at slideV0), the kind of incident (0 a
+// slide that missed the ball and reached him, 1 a slide that won it through him from behind, 2 a
+// standing challenge from behind) and FOUL.areaMul in p's own area. One rng draw.
+function foulRoll(m, p, o, kind) {
+  const dx = p.x - o.x, dy = p.y - o.y, d = Math.sqrt(dx * dx + dy * dy);
+  const cs = d > 1e-6 ? (dx * o.fx + dy * o.fy) / d : 0;
+  let c = cs >= 0 ? FOUL.side + (FOUL.front - FOUL.side) * cs : FOUL.side + (FOUL.side - FOUL.behind) * cs;
+  if (p.state === PS.SLIDE) {
+    let k = (Math.sqrt(p.vx * p.vx + p.vy * p.vy) - PLAYER.slideV1) / (PLAYER.slideV0 - PLAYER.slideV1);
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    c *= FOUL.slowMul + (1 - FOUL.slowMul) * k;
+  }
+  c *= kind === 0 ? FOUL.missMul : kind === 1 ? FOUL.wonMul : FOUL.standMul;
+  if (inOwnArea(p.team, o)) c *= FOUL.areaMul;
+  return m.rng.next() < c;
+}
+
+// p fouled the carrier o: o is stunned as by a slide, the ball is dead where it is, the foul
+// counts for p's side (m.fouls), and the restart goes to o's side: a penalty when the spot (o)
+// is in p's own area (restart.kind 2), else a free kick (kind 1) at the spot, kept a little
+// inside the lines (as a throw-in) and FOUL.kickGap outside p's area. stepMatch's DEAD case takes
+// it on after FOUL.delay.
+function giveFoul(m, p, o) {
+  const b = m.ball, team = p.team, r = m.restart, f = m.fouls;
+  b.owner = null; o.holding = false;
+  b.vx = 0; b.vy = 0; b.vz = 0; b.spin = 0;
+  stun(o, PLAYER.stunOnSlide); o.kickCd = 0.5;
+  if (f[team.idx] < 255) f[team.idx]++;
+  r.team = 1 - team.idx; r.keeper = false;
+  if (inOwnArea(team, o)) {
+    r.kind = 2; r.x = o.x; r.y = o.y;
+  } else {
+    r.kind = 1;
+    let x = Math.min(Math.max(o.x, FIELD.x0 + 12), FIELD.x1 - 12);
+    let y = Math.min(Math.max(o.y, FIELD.y0 + 7), FIELD.y1 - 7);
+    const gx = ownGoalX(team), dx = x - gx, dy = y - FIELD.cy, d = Math.sqrt(dx * dx + dy * dy);
+    const R = AREA_R + FOUL.kickGap;
+    if (d < R) { x = gx + (dx / d) * R; y = FIELD.cy + (dy / d) * R; }
+    r.x = x; r.y = y;
+  }
+  clearPlay(m);
+  m.state = ST.DEAD; m.stateT = 0;
+  emit(m, EV.FOUL, p.gi, o.x, o.y);
+}
+
+// The slide p missed the ball: did it reach the opposing carrier's body? Then that is its one
+// incident, and true when it was a foul (the ball is dead now).
+function slideMiss(m, p) {
+  const o = m.ball.owner;
+  if (o === null || o.team === p.team || o.holding || o.state !== PS.NORMAL) return false;
+  const dx = p.x - o.x, dy = p.y - o.y;
+  if (dx * dx + dy * dy >= FOUL.bodyR * FOUL.bodyR) return false;
+  p.slideFoul = true;
+  if (!foulRoll(m, p, o, 0)) return false;
+  giveFoul(m, p, o);
+  return true;
+}
+
+// Tests only (main.js __pf.forceFoul, tools/engine_test.mjs): side ti's selected outfield player
+// (ti 1: team 1; anything else: team 0) on the ball facing the goal he attacks, and the other
+// side's player 2 sliding into his back from 11 px: 24 px out from the goal he attacks, inside
+// that side's area (pen), or just past the halfway line. The slide reaches his body before the
+// ball (a slide that missed it: a foul at FOUL.behind's chance). Never called by the game.
+export function stageFoul(m, pen, ti) {
+  const t0 = m.teams[ti === 1 ? 1 : 0], t1 = m.teams[ti === 1 ? 0 : 1], dir = t0.side, b = m.ball;
+  let c = t0.players[t0.selected];
+  if (c.keeper || c.off) c = t0.players[3];
+  const x = pen ? oppGoalX(t0) - dir * 24 : FIELD.cx + dir * 20, y = FIELD.cy - (pen ? 6 : 24);
+  resetPlayer(c, x, y); c.fx = dir; c.fy = 0;
+  resetBall(b, x + dir * 3, y);
+  takeBall(m, c);
+  const s = t1.players[2];
+  resetPlayer(s, x - dir * 11, y);
+  s.state = PS.SLIDE; s.stateT = 0; s.stateDur = PLAYER.slideTime;
+  s.sdx = dir; s.sdy = 0; s.fx = dir; s.fy = 0;
+  s.slideV0 = PLAYER.slideV0; s.slideV1 = PLAYER.slideV1; s.slideHit = false; s.slideFoul = false;
+}
+
+// fouls (m.fouls): a slide that misses the ball but reaches the carrier, a slide that wins the
+// ball through him from behind (one incident per slide: p.slideFoul) and a standing challenge
+// from behind, won or not, may be fouls (foulRoll); a foul stops play here (giveFoul).
 export function possession(m) {   // (used by pens.js)
   const b = m.ball, rng = m.rng, ps = m.players;
+  const fouls = m.fouls !== null;
 
   // Slide tackles knock the ball loose.
   for (let i = 0; i < 10; i++) {
     const p = ps[i];
     if (p.state !== PS.SLIDE || p.slideHit || p.off) continue;
     const hx = p.x + p.sdx * 3 - b.x, hy = p.y + p.sdy * 3 - b.y;
-    if (b.z >= 7 || hx * hx + hy * hy >= PLAYER.slideHitR * PLAYER.slideHitR) continue;
+    if (b.z >= 7 || hx * hx + hy * hy >= PLAYER.slideHitR * PLAYER.slideHitR) {
+      if (fouls && !p.slideFoul && slideMiss(m, p)) return;
+      continue;
+    }
     const o = b.owner;
     if (o !== null && (o.team === p.team || o.holding)) continue;
+    if (fouls && o !== null && !p.slideFoul) {
+      p.slideFoul = true;
+      if ((p.x - o.x) * o.fx + (p.y - o.y) * o.fy < 0 && foulRoll(m, p, o, 1)) { giveFoul(m, p, o); return; }
+    }
     p.slideHit = true;
     if (o !== null) {
       stun(o, PLAYER.stunOnSlide); o.kickCd = 0.5;
@@ -1101,7 +1218,10 @@ export function possession(m) {   // (used by pens.js)
       if (dx * dx + dy * dy >= R * R) continue;
       q.stealCd = PLAYER.stealCooldown;
       let chance = PLAYER.stealChance * q.tak;
-      if ((q.x - o.x) * o.fx + (q.y - o.y) * o.fy < 0) chance *= PLAYER.stealBehindMul;
+      if ((q.x - o.x) * o.fx + (q.y - o.y) * o.fy < 0) {
+        chance *= PLAYER.stealBehindMul;
+        if (fouls && !gk && foulRoll(m, q, o, 2)) { giveFoul(m, q, o); return; }
+      }
       if (o.charging) chance += 0.15;
       if (gk) chance = 0.85;
       if (rng.next() < chance) {
@@ -1240,6 +1360,12 @@ function switchSelection(m, team, h) {
     // A manual switch wins: no automatic one for a moment, and nothing pending.
     if (team.autoSwitch) { h.swf[0] = m.feel ? FEEL.swCooldown : SW_COOLDOWN; h.swLost = false; h.swPass = false; }
   }
+}
+
+// (used by pens.js) The human h of `team` kept goal for a penalty kick: back to an outfield
+// player, the one nearest the ball (as SWITCH picks).
+export function releaseKeeper(m, team, h) {
+  if (h.ctrl !== null && h.selected === 0) switchSelection(m, team, h);
 }
 
 // ---- automatic player switching (opt-in: team.autoSwitch) ------------------------------
@@ -1434,17 +1560,22 @@ function checkRecv(m, team, h) {
 }
 
 // Each human's steps run in order P1, then P2 (co-op), per team.
+// fouls: while a penalty kick is in flight (m.pk.flight) its keeper plays his penalty plan
+// (pens.js flightKeeper, after every other command), and the human keeping goal for it (pk.duty,
+// kd) neither auto-switches nor drives a player.
 function simulate(m, dt, live) {
   const t0 = m.teams[0], t1 = m.teams[1], c2 = t0.h2.ctrl !== null;
   if (live) {
+    const fl = m.fouls !== null && m.pk.flight, kd = fl ? m.pk.duty : null;
     if (m.feel) { checkRecv(m, t0, t0); if (c2) checkRecv(m, t0, t0.h2); checkRecv(m, t1, t1); }
-    if (t0.autoSwitch) { autoSwitch(m, t0, t0); if (c2) autoSwitch(m, t0, t0.h2); }
-    if (t1.autoSwitch) autoSwitch(m, t1, t1);
+    if (t0.autoSwitch) { if (kd !== t0) autoSwitch(m, t0, t0); if (c2 && kd !== t0.h2) autoSwitch(m, t0, t0.h2); }
+    if (t1.autoSwitch && kd !== t1) autoSwitch(m, t1, t1);
     thinkTeam(m, t0, dt);
     thinkTeam(m, t1, dt);
-    if (t0.ctrl) humanCmd(m, t0, t0);
-    if (c2) humanCmd(m, t0, t0.h2);
-    if (t1.ctrl) humanCmd(m, t1, t1);
+    if (t0.ctrl && kd !== t0) humanCmd(m, t0, t0);
+    if (c2 && kd !== t0.h2) humanCmd(m, t0, t0.h2);
+    if (t1.ctrl && kd !== t1) humanCmd(m, t1, t1);
+    if (fl) flightKeeper(m);
   } else {
     for (let i = 0; i < 10; i++) clearCmd(m.players[i].cmd);
   }
@@ -1463,8 +1594,12 @@ function simulate(m, dt, live) {
   }
 }
 
+// A throw-in, corner or goal kick (ballOut), or a free kick (fouls: restart.kind 1, from
+// giveFoul): the taker faces the middle, at a free kick the opponents' goal.
 function doRestart(m) {
   const r = m.restart, b = m.ball, team = m.teams[r.team];
+  const free = r.kind === 1;
+  r.kind = 0;
   stopSkills(m.teams[0]); stopSkills(m.teams[1]);
   let taker = team.players[0];
   if (r.keeper) {
@@ -1478,7 +1613,7 @@ function doRestart(m) {
     }
   }
   resetPlayer(taker, r.x, r.y);
-  let fx = FIELD.cx - r.x, fy = FIELD.cy - r.y;
+  let fx = (free ? oppGoalX(team) : FIELD.cx) - r.x, fy = FIELD.cy - r.y;
   const fl = Math.sqrt(fx * fx + fy * fy) || 1;
   taker.fx = fx / fl; taker.fy = fy / fl;
   resetBall(b, r.x + taker.fx * 4, r.y + taker.fy * 4);
@@ -1557,7 +1692,8 @@ export function stepMatch(m) {
       simulate(m, dt, true);
       if (m.state === ST.PLAY && m.drill === null) {      // a drill keeps its own clock
         m.time -= dt;
-        if (m.time <= 0) { m.time = 0; endHalf(m); }
+        // (fouls: a penalty kick in flight is played out first; the half ends after it)
+        if (m.time <= 0) { m.time = 0; if (m.fouls === null || !m.pk.flight) endHalf(m); }
       }
       break;
     case ST.GOAL:
@@ -1566,7 +1702,10 @@ export function stepMatch(m) {
       break;
     case ST.DEAD:
       simulate(m, dt, false);
-      if (m.stateT >= MATCH.deadDelay && m.drill === null) doRestart(m);
+      // (fouls: after a foul the call stands FOUL.delay; a penalty is the set piece ST.PENALTY)
+      if (m.stateT >= (m.restart.kind !== 0 ? FOUL.delay : MATCH.deadDelay) && m.drill === null) {
+        if (m.restart.kind === 2) startPenalty(m); else doRestart(m);
+      }
       break;
     case ST.HALFTIME:
       simulate(m, dt, false);
@@ -1579,10 +1718,14 @@ export function stepMatch(m) {
     case ST.PENS:
       stepPens(m, dt);
       break;
+    case ST.PENALTY:     // fouls: a penalty's set piece, until the kick
+      stepPenalty(m, dt);
+      break;
     default:   // FULLTIME: keep the scene alive behind the result screen
       simulate(m, dt, false);
       if (m.pensDue && m.stateT >= PEN.startDelay) startPens(m);
       break;
   }
+  if (m.fouls !== null && m.pk.flight) penFlight(m);     // fouls: a penalty kick's flight
   for (let i = 0; i < 10; i++) updateAnim(m.players[i], dt);
 }

@@ -9,7 +9,7 @@ import { rect, label, labelC, labelR, labelFit, hline, logGfx, hitKey, hitRow } 
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { frame, footer, row, crow, box, bar, SW, CX, MR } from '../career/screens.js';
-import { NA, ACTION_NAMES, DEFAULT_KEYS, keyName, liveCodes } from '../keys.js';
+import { NA, ACTION_NAMES, DEFAULT_KEYS, keyName, extraNames } from '../keys.js';
 import { ACHIEVEMENTS, topScorers, goalsFor } from '../records.js';
 
 const MODE_SHORT = { '1p': '1P', '2p': '2P', career: 'CAREER', coop: 'CO-OP' };
@@ -203,6 +203,12 @@ function keyBox(r, cx, y, text, sel, wait, t) {
   labelC(r, text, cx, y, sel ? C.WHITE : C.CHALK, 1);
 }
 
+// 'K', 'K AND B', 'K, B AND R-SHIFT'
+function andList(names) {
+  const n = names.length;
+  return n < 2 ? names.join('') : names.slice(0, n - 1).join(', ') + ' AND ' + names[n - 1];
+}
+
 function drawControls(r, u, t) {
   const b = u.keys;
   frame(r, 'CONTROLS', 'KEYBOARD - PADS AND TOUCH STAY THE SAME');
@@ -230,11 +236,14 @@ function drawControls(r, u, t) {
     info = 'P' + (u.ctlCol + 1) + ' ' + ACTION_NAMES[u.ctlRow] + ': PRESS A KEY - ESC CANCELS';
     tint = C.YELLOW;
   } else if (u.ctlRow < NA) {
-    // the default, and the extra key that works too while the action keeps its default
-    const p = u.ctlCol, a = u.ctlRow, oneP = p === 0 && a < 4, live = liveCodes(b, p, a, !oneP);
+    // the default, and the extra keys that work too while the action keeps its default: in
+    // every mode, and in 1-player play only (ENTER shoots, right Shift sprints, the arrows move)
+    const p = u.ctlCol, a = u.ctlRow, ex = extraNames(b, p, a), all = ex.all, one = ex.one;
     info = 'P' + (p + 1) + ' ' + ACTION_NAMES[a] + ' - DEFAULT ' + keyName(DEFAULT_KEYS[p][a]);
-    if (live.length > 1) info += ' - ' + (oneP ? 'IN 1 PLAYER ' : '') + keyName(live[1]) + ' WORKS TOO';
-  } else if (u.ctlRow === NA) info = 'DEFAULTS: P1 WASD SPACE J K L  -  P2 ARROWS , . / ;';
+    if (all.length && one.length) info += ' - ' + andList(all) + ' TOO, ' + andList(one) + ' IN 1 PLAYER';
+    else if (all.length) info += ' - ' + andList(all) + (all.length > 1 ? ' TOO' : ' WORKS TOO');
+    else if (one.length) info += ' - IN 1 PLAYER ' + andList(one) + (one.length > 1 ? ' TOO' : ' WORKS TOO');
+  } else if (u.ctlRow === NA) info = 'DEFAULTS: P1 WASD SPACE J L-SHIFT L  -  P2 ARROWS , . / ;';
   else info = 'BACK TO SETTINGS - CHANGES ARE SAVED AT ONCE';
   labelFit(r, info, 10, 192, SW - 20, tint, 1);
   if (u.waiting) footer(r, u, 'ESC - CANCEL', '');

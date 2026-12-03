@@ -341,14 +341,17 @@ function edgeArrow(r, m, scene) {
 // either team. Omitted or -1: team 0 WHITE, team 1 YELLOW, as in 1P/2P. Co-op (team.h2.ctrl,
 // a second human on the side): P1's marker WHITE, P2's YELLOW, each with a small 1 / 2 beside
 // it and its own charge bar; in a shoot-out only the human on duty (m.pk.whoT / whoK).
+// fouls (m.fouls): FREE KICK / PENALTY while the ball is dead after a foul (m.restart.kind),
+// and in a penalty's set piece (ST.PENALTY) the shoot-out's markers, aim mark and hints.
 export function drawHud(r, m, scene, showMarkers, humanSide) {
   const camX = scene.camX, camY = scene.camY, alpha = scene.alpha, time = scene.clock;
   const info = m.info || TEAM_INFO;
   const hs = humanSide >= 0 ? humanSide : -1;
 
-  const pensOn = m.state === ST.PENS, pk = m.pk;
-  // Selected-player markers and charge bars (world-anchored). In a shoot-out only over a
-  // human taker or a human keeper.
+  const pensOn = m.state === ST.PENS, penOn = m.state === ST.PENALTY, pk = m.pk;
+  const onDuty = pensOn || penOn;
+  // Selected-player markers and charge bars (world-anchored). In a shoot-out (or a penalty's
+  // set piece) only over a human taker or a human keeper.
   if (showMarkers && m.state !== ST.FULLTIME) {
     let arrow = false;
     for (let t = 0; t < 2; t++) {
@@ -356,8 +359,8 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
       if (!team.ctrl) continue;
       const coop = team.h2.ctrl !== null, nh = coop ? 2 : 1;
       for (let n = 0; n < nh; n++) {
-        if (pensOn && !(t === pk.kt ? pk.humanT && pk.whoT === n : pk.humanK && pk.whoK === n)) continue;
-        if (team.lock >= 0 && !pensOn) arrow = true;
+        if (onDuty && !(t === pk.kt ? pk.humanT && pk.whoT === n : pk.humanK && pk.whoK === n)) continue;
+        if (team.lock >= 0 && !onDuty) arrow = true;
         const p = team.players[n === 0 ? team.selected : team.h2.selected];
         const x = Math.round(p.px + (p.x - p.px) * alpha) - camX;
         const y = Math.round(p.py + (p.y - p.py) * alpha) - camY;
@@ -391,6 +394,7 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
   const low = m.time <= 10 && m.state === ST.PLAY && (Math.floor(time * 4) & 1) === 0;
   clock(r, m, VIEW_W / 2, 14, low ? C.RED : C.CHALK);
   label(r, m.half === 1 ? '1ST' : '2ND', VIEW_W / 2 - 40, 14, C.STEEL, 1);
+  if (penOn) { drawPenaltyHud(r, m, scene, info); return; }
 
   // Big centre calls.
   if (m.state === ST.KICKOFF && m.stateT < 1.25) {
@@ -407,6 +411,8 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
     hitKey(80, 54, 160, 46, UI_OK);           // a tap on the panel goes on, as ENTER
     labelC(r, 'HALF TIME', VIEW_W / 2, 60, C.WHITE, 2);
     scoreLine(r, m, 82, 1);
+  } else if (m.state === ST.DEAD && m.restart.kind !== 0) {
+    labelC(r, m.restart.kind === 2 ? 'PENALTY' : 'FREE KICK', VIEW_W / 2, 58, C.WHITE, 2);
   }
 }
 
@@ -470,35 +476,53 @@ function drawPensHud(r, m, scene, info) {
   }
   if (!pensOn) return;
   // the human taker's aim on the goal line
-  if (pk.humanT && pk.phase === PK.AIM) {
-    const ax = FIELD.x1 - scene.camX;
-    const ay = Math.round(FIELD.cy + pk.aimY * (GOAL.half - KICK.cornerInset)) - scene.camY;
-    logGfx(ax - 2, ay - 2, 5, 5, 'aim');
-    rect(r, ax - 2, ay - 2, 5, 5, C.INK, 1);
-    rect(r, ax - 1, ay - 1, 3, 3, C.YELLOW, 1);
-  }
+  if (pk.humanT && pk.phase === PK.AIM) aimMark(r, m, scene);
   // the taker, and the hints for the humans
   if (pk.phase === PK.SETUP || pk.phase === PK.AIM) {
-    const tk = pk.taker, t = pk.kt, pn = m.pname, tn = info[t].name;
-    const k = pk.taken[t];
-    let nm = pn && typeof pn[tk.gi] === 'string' && pn[tk.gi].length ? pn[tk.gi] : KICK_STR[k < PK_HIST ? k : PK_HIST - 1];
-    let n = nm.length;
-    if (n > 24) n = 24;
-    const x = Math.round(cx - (tn.length + 2 + n) * 3);
-    // a dark plate behind the taker line and the hints (they can sit over the stand)
-    // co-op: the hint names the human on duty
-    const ht = m.teams[t].h2.ctrl !== null ? HINT_TAKER_P[pk.whoT] : HINT_TAKER;
-    const hk = m.teams[1 - t].h2.ctrl !== null ? HINT_KEEPER_P[pk.whoK] : HINT_KEEPER;
-    let w = (tn.length + 2 + n) * 6, h = 13;
-    if (pk.humanT) { h += 10; if (w < ht.length * 6) w = ht.length * 6; }
-    if (pk.humanK) { h += 10; if (w < hk.length * 6) w = hk.length * 6; }
-    panel(r, cx - (w >> 1) - 6, 145, w + 12, h);
-    label(r, tn, x, 148, info[t].chip, 1);
-    labelFit(r, nm, x + (tn.length + 2) * 6, 148, n * 6, C.WHITE, 0);
-    let y = 159;
-    if (pk.humanT) { labelC(r, ht, cx, y, C.PALE, 1); y += 10; }
-    if (pk.humanK) labelC(r, hk, cx, y, C.PALE, 1);
+    const tk = pk.taker, pn = m.pname, k = pk.taken[pk.kt];
+    takerPlate(r, m, info, pn && typeof pn[tk.gi] === 'string' && pn[tk.gi].length ? pn[tk.gi] : KICK_STR[k < PK_HIST ? k : PK_HIST - 1]);
   }
+}
+
+// A penalty in a match (fouls, ST.PENALTY; src/sim/pens.js startPenalty): the scoreboard and the
+// stopped clock as ever (drawHud), PENALTY while the players are placed, then the shoot-out's aim
+// mark (on the goal it is taken at) and its taker line and hints. Allocation-free as the above.
+function drawPenaltyHud(r, m, scene, info) {
+  const pk = m.pk, tk = pk.taker, pn = m.pname;
+  if (pk.phase === PK.SETUP) labelC(r, 'PENALTY', VIEW_W / 2, 58, C.WHITE, 2);
+  else if (pk.humanT && pk.phase === PK.AIM) aimMark(r, m, scene);
+  takerPlate(r, m, info, pn && typeof pn[tk.gi] === 'string' && pn[tk.gi].length ? pn[tk.gi] : 'PENALTY');
+}
+
+// The human taker's aim on the goal line of the goal the kick is at (m.pk.end).
+function aimMark(r, m, scene) {
+  const pk = m.pk;
+  const ax = (pk.end > 0 ? FIELD.x1 : FIELD.x0) - scene.camX;
+  const ay = Math.round(FIELD.cy + pk.aimY * (GOAL.half - KICK.cornerInset)) - scene.camY;
+  logGfx(ax - 2, ay - 2, 5, 5, 'aim');
+  rect(r, ax - 2, ay - 2, 5, 5, C.INK, 1);
+  rect(r, ax - 1, ay - 1, 3, 3, C.YELLOW, 1);
+}
+
+// The taker line (his side's name, then nm: his name or a stand-in) and under it the hints for
+// the humans on duty, on a dark plate (they can sit over the stand).
+function takerPlate(r, m, info, nm) {
+  const pk = m.pk, t = pk.kt, tn = info[t].name, cx = VIEW_W / 2;
+  let n = nm.length;
+  if (n > 24) n = 24;
+  const x = Math.round(cx - (tn.length + 2 + n) * 3);
+  // co-op: the hint names the human on duty
+  const ht = m.teams[t].h2.ctrl !== null ? HINT_TAKER_P[pk.whoT] : HINT_TAKER;
+  const hk = m.teams[1 - t].h2.ctrl !== null ? HINT_KEEPER_P[pk.whoK] : HINT_KEEPER;
+  let w = (tn.length + 2 + n) * 6, h = 13;
+  if (pk.humanT) { h += 10; if (w < ht.length * 6) w = ht.length * 6; }
+  if (pk.humanK) { h += 10; if (w < hk.length * 6) w = hk.length * 6; }
+  panel(r, cx - (w >> 1) - 6, 145, w + 12, h);
+  label(r, tn, x, 148, info[t].chip, 1);
+  labelFit(r, nm, x + (tn.length + 2) * 6, 148, n * 6, C.WHITE, 0);
+  let y = 159;
+  if (pk.humanT) { labelC(r, ht, cx, y, C.PALE, 1); y += 10; }
+  if (pk.humanK) labelC(r, hk, cx, y, C.PALE, 1);
 }
 function penAt(pk, t, k) { return k < PK_HIST ? pk.hist[t * PK_HIST + k] : -1; }
 
@@ -621,20 +645,24 @@ function passCell(r, ok, att, x, y, tint, align) {
   pctCell(r, pct, x + 6, y, C.STEEL, 0);
 }
 
-const STAT_ROWS = ['POSSESSION', 'SHOTS', 'ON TARGET', 'SAVES', 'PASSES', 'TACKLES', 'INTERCEPTIONS'];
+const STAT_ROWS = ['POSSESSION', 'SHOTS', 'ON TARGET', 'SAVES', 'PASSES', 'TACKLES', 'INTERCEPTIONS', 'FOULS'];
 const NO_NAME = ['NO. 1', 'NO. 2', 'NO. 3', 'NO. 4', 'NO. 5'];
 
 // Page 1 of the result panel: both teams' numbers either side of the row names, then the
-// player of the match. Allocation-free (prebuilt strings and digit drawing only).
+// player of the match. Allocation-free (prebuilt strings and digit drawing only). A match with
+// fouls on (m.fouls) has an eighth row, FOULS (the fouls each side gave away), and the rows
+// below sit a little tighter to make room.
 function drawStatsPage(r, m, mode, st, time, cont) {
   const info = m.info || TEAM_INFO, cx = VIEW_W / 2;
-  const L = 70, R = 250;
+  const L = 70, R = 250, f = m.fouls, nr = f !== null ? 8 : 7;
+  const y0 = f !== null ? 45 : 46, yl = f !== null ? 118 : 110, yp = f !== null ? 121 : 114;
+  const yn = f !== null ? 130 : 124, yc = f !== null ? 141 : 139;
   label(r, info[0].name, L, 33, info[0].chip, 1);
   labelC(r, 'MATCH STATS', cx, 33, C.WHITE, 1);
   labelR(r, info[1].name, R, 33, info[1].chip);
   hline(r, 66, 43, 188, C.NAVY);
-  for (let i = 0; i < STAT_ROWS.length; i++) {
-    const y = 46 + i * 9;
+  for (let i = 0; i < nr; i++) {
+    const y = y0 + i * 9;
     labelC(r, STAT_ROWS[i], cx, y, C.STEEL, 1);
     let a = 0, b = 0;
     if (i === 0) { a = st.pct[0]; b = st.pct[1]; }
@@ -643,14 +671,15 @@ function drawStatsPage(r, m, mode, st, time, cont) {
     else if (i === 3) { a = m.saves[0]; b = m.saves[1]; }
     else if (i === 4) { a = st.passOk[0]; b = st.passOk[1]; }
     else if (i === 5) { a = st.tackles[0]; b = st.tackles[1]; }
-    else { a = st.intercepts[0]; b = st.intercepts[1]; }
+    else if (i === 6) { a = st.intercepts[0]; b = st.intercepts[1]; }
+    else { a = f[0]; b = f[1]; }
     const ta = a > b ? C.WHITE : C.CHALK, tb = b > a ? C.WHITE : C.CHALK;
     if (i === 0) { pctCell(r, a, L, y, ta, 0); pctCell(r, b, R, y, tb, 2); }
     else if (i === 4) { passCell(r, a, st.passes[0], L, y, ta, 0); passCell(r, b, st.passes[1], R, y, tb, 2); }
     else { numL(r, a, L, y, ta); num(r, b, R, y, tb, 1, 1); }
   }
-  hline(r, 66, 110, 188, C.NAVY);
-  labelC(r, 'PLAYER OF THE MATCH', cx, 114, C.STEEL, 1);
+  hline(r, 66, yl, 188, C.NAVY);
+  labelC(r, 'PLAYER OF THE MATCH', cx, yp, C.STEEL, 1);
   const gi = st.potm;
   if (gi >= 0 && gi < 10) {
     const t = st.potmTeam, pn = m.pname;
@@ -659,17 +688,17 @@ function drawStatsPage(r, m, mode, st, time, cont) {
     if (n > 18) n = 18;
     const code = info[t].name, rl = st.potmRating >= 100 ? 4 : 3;
     const w = (n + 2 + code.length + 2 + rl) * 6, x = Math.round(cx - w / 2);
-    labelFit(r, nm, x, 124, n * 6, C.WHITE, 0);
-    label(r, code, x + (n + 2) * 6, 124, info[t].chip, 1);
-    rating(r, st.potmRating, x + w, 124, C.YELLOW, 1);
+    labelFit(r, nm, x, yn, n * 6, C.WHITE, 0);
+    label(r, code, x + (n + 2) * 6, yn, info[t].chip, 1);
+    rating(r, st.potmRating, x + w, yn, C.YELLOW, 1);
   }
   if (mode === 'career' || cont) {
-    if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - CONTINUE', cx, 139, C.WHITE, 1);
+    if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - CONTINUE', cx, yc, C.WHITE, 1);
   } else {
     // "ENTER - REMATCH   ESC - TITLE", the first part blinking
     const x = Math.round(cx - 29 * 3);
-    if (Math.floor(time * 2) & 1) label(r, 'ENTER - REMATCH', x, 139, C.WHITE, 1);
-    label(r, 'ESC - TITLE', x + 18 * 6, 139, C.STEEL, 1);
+    if (Math.floor(time * 2) & 1) label(r, 'ENTER - REMATCH', x, yc, C.WHITE, 1);
+    label(r, 'ESC - TITLE', x + 18 * 6, yc, C.STEEL, 1);
   }
   labelC(r, 'LEFT/RIGHT - RESULT', cx, 151, C.SLATE, 1);
 }

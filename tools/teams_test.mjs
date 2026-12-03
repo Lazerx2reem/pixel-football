@@ -679,7 +679,7 @@ function drive(pad) {
   let out = '', okv = false;
   try {
     out = execFileSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
-    okv = /59\/59 cases identical/.test(out);   // 34 + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 2 start cases
+    okv = /64\/64 cases identical/.test(out);   // 34 + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls + 2 start cases
   } catch (err) { out = String(err.stdout || err.message); }
   const last = out.trim().split('\n').pop();
   check('fingerprint', okv, `tools/sim_fingerprint.mjs: ${last}`);

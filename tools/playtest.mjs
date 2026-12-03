@@ -499,7 +499,7 @@ try {
     await play(24);
     await page.evaluate(() => { __pf.startTeams(__pf.app.teams); });
     await sleep(1500);
-    const club = await page.evaluate(() => ({ mode: __pf.match.mode, info: __pf.match.info.map((x) => x.name).join('-'), names: !!__pf.match.pname }));
+    const club = await page.evaluate(() => ({ mode: __pf.match.mode, info: __pf.match.info.map((x) => x.name).join('-'), names: !!__pf.match.pname, fouls: __pf.match.fouls !== null }));
     await page.evaluate(() => { __pf.frameMs.fill(0); __pf.app.profile = false; });
 
     // Three 6 s windows of live play. Sampled allocations are attributed to our own
@@ -553,8 +553,8 @@ try {
     // No JavaScript source can prevent that. So the check is on the best window: an
     // allocation written into the frame loop would show up in every window.
     const rates = windows.map((x) => x.perFrame).sort((x, y) => x - y);
-    check('no per-frame allocations in the hot path (optimised steady state, club match, SKILL moves used)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names,
-      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}`);
+    check('no per-frame allocations in the hot path (optimised steady state, club match with fouls on, SKILL moves used)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names && club.fouls,
+      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}, fouls ${club.fouls ? 'on' : 'off'}`);
     await cdp.detach();
   }
 
@@ -568,6 +568,8 @@ try {
     await sleep(700);
     await page.screenshot({ path: resolve(OUT, '07-halftime.png') });
     check('half time reached after 90 s of play', st.half);
+    // ENTER skips the break from 0.4 s into it (a shot pressed at the whistle does not)
+    await page.waitForFunction(() => __pf.match.stateT >= 0.45, null, { timeout: 5000 }).catch(() => {});
     await page.keyboard.press('Enter');
     await sleep(900);
     check('half time skippable, second half starts', await page.evaluate(() => __pf.match.half === 2));
@@ -581,6 +583,8 @@ try {
     await sleep(2200);
     await page.screenshot({ path: resolve(OUT, '08-result.png') });
     check('full time -> result screen', ft.full && await page.evaluate(() => __pf.match.stateT > 1.6), `score ${ft.s.join('-')}`);
+    // the panel shows from 1.6 s and takes ENTER from 2.0 s (a shot at the whistle does not skip it)
+    await page.waitForFunction(() => __pf.match.stateT >= 2.05, null, { timeout: 5000 }).catch(() => {});
     await press('Enter');
     await sleep(300);
     check('rematch starts a fresh match (same clubs and sides)', await page.evaluate(() =>
@@ -944,7 +948,7 @@ try {
       const def = await page.evaluate(() => __pf.settings.drawPens);
       await page.evaluate((c) => __pf.startTeams(c), club);
       const ft = await levelFT();
-      const after = await page.evaluate(() => { __pf.step(400); const m = __pf.match; return { st: m.state, due: m.pensDue, pk: m.pk === null }; });
+      const after = await page.evaluate(() => { __pf.step(400); const m = __pf.match; return { st: m.state, due: m.pensDue, pk: !m.pens }; });
       await sleep(300);
       const t = await texts();
       check('SHOOT-OUTS default OFF: a level friendly ends with the result panel, no shoot-out',
@@ -1250,6 +1254,8 @@ try {
       await page.evaluate(() => { __pf.app.tickHook = null; return __forceGoal(); });
       const on = await waitActive(true, 6000);
       await sleep(400);
+      // a press in the replay's first 0.4 s is let go (6.1b): this one comes after
+      await page.waitForFunction(() => !__pf.replay.active || __pf.replay.r.elapsed >= 0.5, null, { timeout: 5000 }).catch(() => {});
       await page.evaluate(() => {
         const inp = __pf.input;
         window.__latched = 0; window.__shots = __pf.match.shots[0] + __pf.match.shots[1];
@@ -1625,6 +1631,131 @@ try {
       const pal2 = await palCheck();
       check('cage: a lofted ball rebounds high off the far wall and stays in play (no EV.OUT, no dead ball); palette-exact (screenshot 24)',
         reb.at > 0 && reb.high && reb.out === 0 && reb.play && !reb.ballOut && pal2.off === 0, `${JSON.stringify(reb)}; ${pal2.off} off-palette px`);
+    }
+
+    // ---- fouls, free kicks and penalties (phase 6.5, createMatch fouls; docs/specs/phase6-5-fouls.md) ----
+    // FOULS is ON by default: a 1P club match has fouls on. A slide into the carrier's back just
+    // outside the D (a real foul roll, tried again until it is a foul): the FREE KICK call (screenshot
+    // 25), then the kick taken: the fouled side on the ball outside the D, nobody within 38 px (26).
+    // A foul in the area (__pf.forceFoul): the PENALTY call, the set piece (27: the taker line and the
+    // aim hint, the marker on the taker only), taken with the keyboard (W aims up, J held and
+    // released; 28 in the aim): it scores (a save: another penalty, up to four), the score goes up.
+    // Then full time and the stats page with its FOULS row (29). Every frame palette-exact, the HUD
+    // text clear (frame_check). (The frames and their layout are taken in one page task each, so the
+    // game loop cannot move the match on in between.)
+    {
+      const savePng = (name, b64) => writeFileSync(resolve(OUT, name), Buffer.from(b64, 'base64'));
+      await page.evaluate(() => {
+        window.__look = async () => {
+          const { PAL_U8 } = await import('./src/palette.js');
+          const set = new Set();
+          for (let i = 0; i < 32; i++) set.add((PAL_U8[i * 3] << 16) | (PAL_U8[i * 3 + 1] << 8) | PAL_U8[i * 3 + 2]);
+          const png = __grabPng();
+          const L = __pf.layout(), f = __pf.renderer.readFrame();
+          let off = 0;
+          for (let i = 0, n = f.w * f.h * 4; i < n; i += 4) if (!set.has((f.data[i] << 16) | (f.data[i + 1] << 8) | f.data[i + 2])) off++;
+          return { png, items: L.items, w: L.w, h: L.h, off, texts: L.items.filter((i) => i.k === 't').map((i) => i.s).join('|') };
+        };
+      });
+      // the commentary strip slides in past the bottom edge for 6 ticks: not a layout problem
+      const issues = (lk) => layoutIssues(lk.items.filter((i) => !(i.k === 't' && i.y + i.h > lk.h - 4)), lk.w, lk.h);
+      await page.evaluate((c) => { __pf.replay.off = true; __pf.startTeams(c); }, base);
+      const on = await page.evaluate(() => ({ fouls: __pf.match.fouls !== null, setting: __pf.settings.fouls, pk: __pf.match.pk !== null }));
+      const fk = await page.evaluate(async () => {
+        const { FIELD, AREA_R, PLAYER } = await import('./src/config.js');
+        const { PS, oppGoalX } = await import('./src/sim/defs.js');
+        const M = await import('./src/sim/match.js');
+        const m = __pf.match, { ST } = __pf;
+        let tries = 0, ok = false;
+        while (!ok && tries++ < 40) {
+          let g = 0; while (m.state !== ST.PLAY && g++ < 900) __pf.step(1);
+          const t0 = m.teams[0], d = t0.side, c = t0.players[3], s = m.teams[1].players[2];
+          const x = oppGoalX(t0) - d * (AREA_R + 12), y = FIELD.cy - 14;
+          M.resetPlayer(c, x, y); c.fx = d; c.fy = 0;
+          M.resetBall(m.ball, x + 3 * d, y); M.takeBall(m, c);
+          M.resetPlayer(s, x - 11 * d, y);
+          s.state = PS.SLIDE; s.stateT = 0; s.stateDur = PLAYER.slideTime; s.sdx = d; s.sdy = 0; s.fx = d; s.fy = 0;
+          s.slideV0 = PLAYER.slideV0; s.slideV1 = PLAYER.slideV1; s.slideHit = false; s.slideFoul = false;
+          g = 0; while (m.state === ST.PLAY && g++ < 20) __pf.step(1);
+          ok = m.state === ST.DEAD && m.restart.kind === 1;
+        }
+        __pf.step(24); __pf.scene.snap(m, null);
+        const lk = await __look();
+        return { ok, tries, fouls: Array.from(m.fouls), rx: m.restart.x, ry: m.restart.y, gx: oppGoalX(m.teams[0]), dead: m.state === ST.DEAD, lk };
+      });
+      savePng('25-free-kick.png', fk.lk.png);
+      const fkIss = issues(fk.lk);
+      check('fouls: FOULS ON by default gives a club match fouls on; a late slide outside the D is a free kick with the FREE KICK call; palette-exact, HUD clear (screenshot 25)',
+        on.fouls && on.setting === true && on.pk && fk.ok && fk.dead && /FREE KICK/.test(fk.lk.texts) && fk.lk.off === 0 && fkIss.length === 0,
+        `fouls ${fk.fouls.join('-')} after ${fk.tries} slide(s), spot ${f1(fk.rx)},${f1(fk.ry)}; ${fk.lk.off} off-palette px; ${fkIss.slice(0, 2).join('; ')}`);
+      const taken = await page.evaluate(async () => {
+        const { AREA_R, FIELD } = await import('./src/config.js');
+        const m = __pf.match, { ST } = __pf, r = m.restart;
+        let g = 0; while (m.state === ST.DEAD && g++ < 200) __pf.step(1);
+        __pf.scene.snap(m, null);
+        const tk = m.ball.owner, t1 = m.teams[1];
+        let near = 99;
+        for (const q of t1.players) near = Math.min(near, Math.hypot(q.x - tk.x, q.y - tk.y));
+        const lk = await __look();
+        return { play: m.state === ST.PLAY, team: tk ? tk.team.idx : -1, near, d: Math.hypot(tk.x - (t1.side > 0 ? FIELD.x0 : FIELD.x1), tk.y - FIELD.cy), area: AREA_R, kind: r.kind, lk };
+      });
+      savePng('26-free-kick-taken.png', taken.lk.png);
+      check('fouls: the free kick is taken: team 0 on the ball outside the D, every opponent at least 38 px off (screenshot 26)',
+        taken.play && taken.team === 0 && taken.near >= 38 - 1e-6 && taken.d > taken.area && taken.lk.off === 0,
+        `nearest opponent ${f1(taken.near)} px, taker ${f1(taken.d)} px from the goal (D ${taken.area})`);
+      // the penalty, with the keyboard
+      let pen = null, scored = false, tries = 0, setLk = null, aimLk = null, before = null, after = null;
+      while (!scored && tries++ < 4) {
+        pen = await page.evaluate(async () => {
+          const m = __pf.match, { ST } = __pf;
+          const ok = __pf.forceFoul(true);
+          const call = /PENALTY/.test(__pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+          const kind = m.restart.kind, t = m.time;
+          let g = 0; while (m.state === ST.DEAD && g++ < 200) __pf.step(1);
+          __pf.step(10); __pf.scene.snap(m, null);
+          const pk = m.pk, team = m.teams[0];
+          const lk = await __look();
+          const marks = lk.items.filter((i) => i.k === 'g').length;
+          return { ok, call, kind, held: m.time === t, state: m.state, end: pk.end, humanT: pk.humanT, humanK: pk.humanK, sel: team.selected, taker: pk.taker.idx,
+            tgi: pk.taker.gi, score: m.score[0], glog: m.glog.n, lk, marks };
+        });
+        if (!setLk) { setLk = pen.lk; savePng('27-penalty-set-piece.png', pen.lk.png); }
+        before = pen.score;
+        await page.waitForFunction(() => __pf.match.state === __pf.ST.PENALTY && __pf.match.pk.phase === 1, null, { timeout: 6000 }).catch(() => {});
+        await page.keyboard.down('KeyW');
+        await page.keyboard.down('KeyJ');
+        await sleep(450);
+        if (!aimLk) {
+          aimLk = await page.evaluate(async () => { __pf.scene.snap(__pf.match, null); const lk = await __look(); const pk = __pf.match.pk; return { ...lk, aim: pk.aimY, charging: pk.taker.charging }; });
+          savePng('28-penalty-aim.png', aimLk.png);
+        }
+        await page.keyboard.up('KeyJ');
+        await sleep(120);
+        await page.keyboard.up('KeyW');
+        await page.waitForFunction(() => __pf.match.state !== __pf.ST.PENALTY && !__pf.match.pk.flight, null, { timeout: 8000 }).catch(() => {});
+        await sleep(200);
+        after = await page.evaluate((gi) => { const m = __pf.match, g = m.glog; return { score: m.score[0], st: m.state, n: g.n, scorer: g.n ? g.scorer[g.n - 1] : -1, assist: g.n ? g.assist[g.n - 1] : 0, gi }; }, pen.tgi);
+        scored = after.score === before + 1 && after.scorer === pen.tgi;
+      }
+      const setIss = issues(setLk), aimIss = issues(aimLk);
+      check('fouls: a foul in the area is a PENALTY: the call, then the set piece at the goal team 1 defends (the clock held, the human takes it, the taker line and the aim hint, the marker on the taker only); palette-exact, HUD clear (screenshot 27)',
+        pen && pen.ok && pen.call && pen.kind === 2 && pen.held && pen.state === 7 && pen.humanT && !pen.humanK && pen.sel === pen.taker &&
+        /UP\/DOWN AIM - HOLD SHOOT, RELEASE/.test(setLk.texts) && /PENALTY/.test(setLk.texts) && setLk.off === 0 && setIss.length === 0,
+        `end ${pen && pen.end}, taker no. ${pen && pen.taker + 1}; ${setLk.off} off-palette px; ${setIss.slice(0, 2).join('; ')}`);
+      check('fouls: the penalty taken with the keyboard (W aims up, J held, released to strike) scores: the score goes up, the goal log has the taker (screenshot 28: the aim)',
+        scored && aimLk.aim < -0.5 && aimLk.charging && aimLk.off === 0 && aimIss.length === 0,
+        `${tries} penalt${tries > 1 ? 'ies' : 'y'}; aim ${f1(aimLk.aim)}, score ${before} -> ${after.score}, scorer gi ${after.scorer} (taker ${pen.tgi}), assist ${after.assist}`);
+      // full time, the result, RIGHT: the stats page with its FOULS row
+      await page.evaluate(() => { const m = __pf.match, { ST } = __pf; let g = 0; while (m.state !== ST.FULLTIME && g++ < 40000) { m.skip = true; __pf.step(1); } __pf.step(110); });
+      await sleep(200);
+      await press('ArrowRight');
+      const st = await page.evaluate(async () => ({ page: __pf.app.resultPage, fouls: Array.from(__pf.match.fouls), lk: await __look() }));
+      savePng('29-stats-fouls.png', st.lk.png);
+      const stIss = issues(st.lk);
+      check('fouls: the stats page has a FOULS row (both sides\' counts) in a match with fouls on; palette-exact, no text over text (screenshot 29)',
+        st.page === 1 && /FOULS/.test(st.lk.texts) && /PLAYER OF THE MATCH/.test(st.lk.texts) && st.lk.off === 0 && stIss.length === 0,
+        `fouls ${st.fouls.join('-')}; ${st.lk.off} off-palette px; ${stIss.slice(0, 2).join('; ')}`);
+      await press('Escape');
     }
 
     // A goal replay in the rain: the scene keeps the match's weather (particles, light, pitch).
