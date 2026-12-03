@@ -126,7 +126,7 @@ function goalForUs() {
 }
 
 // In the page: the end state forced (the score set, the clock run down in live play), then on
-// past full time to the result panel (it shows 1.6 s after; a shoot-out if one is due is played
+// past full time to the result panel (it shows 1.6 s after, OK from 2.0 s; a shoot-out if one is due is played
 // out by stepping when `pens`). score: [a, b] or null to keep it.
 function endWith(score) {
   const { ST } = __pf, m = __pf.match, inp = __pf.input;
@@ -137,7 +137,7 @@ function endWith(score) {
   m.time = 0.25;
   g = 0;
   while (m.state !== ST.FULLTIME && g++ < 3000) { m.skip = true; __pf.step(1); }
-  __pf.step(110);
+  __pf.step(126);     // 2.1 s: the panel shows from 1.6 s and takes OK from 2.0 s (1b's OK_GUARD)
   return { full: m.state === ST.FULLTIME, score: [m.score[0], m.score[1]] };
 }
 
