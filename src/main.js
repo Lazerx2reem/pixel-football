@@ -25,6 +25,8 @@ import { createFiles } from './extras/files.js';
 import { createTournamentUi } from './tournament/ui.js';
 import { createTrainingUi } from './training/ui.js';
 import { drillOpts } from './training/logic.js';
+import { createChallengeUi } from './challenge/ui.js';
+import { challengeSpec, challengeOpts, prepareMatch, keepOff } from './challenge/logic.js';
 import { createStats } from './stats.js';
 import { createCommentary } from './commentary.js';
 import { loadSettings, storeSettings } from './settings.js';
@@ -36,7 +38,7 @@ import { createOnlineUi } from './online/ui.js';
 import { drawHostPaused, drawGuestMenu } from './online/screens.js';
 import { createHostSnap, createGuestInput, SNAP_HZ, X_FLAGS, X_RPROG, X_EVN, X_EV, EV_F, F_PAUSED, F_REPLAY, F_SLOW } from './online/snap.js';
 
-const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7 };
+const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7, CHALLENGE: 8 };
 const MENU_ROWS = 7;            // 1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TOURNAMENT, TEAMS, EXTRAS
 const RESULT_DELAY = 1.6;       // seconds of celebration before the result panel
 const RESULT_OK = RESULT_DELAY + OK_GUARD;   // ... and before it takes OK (ENTER shoots in 1P)
@@ -116,6 +118,7 @@ async function boot() {
   const teamsUi = createTeamsUi({ input, sfx, storage, target: window });   // same
   const cupUi = createTournamentUi({ input, sfx, storage });                // same (SUMMER CUP)
   const trainingUi = createTrainingUi({ input, sfx, storage });             // same (EXTRAS -> TRAINING)
+  const challengeUi = createChallengeUi({ input, sfx, storage });           // same (EXTRAS -> CHALLENGES)
   // Settings are read once here (never written at boot); EXTRAS -> SETTINGS hands back changes.
   // The title's DIFFICULTY row is a stored setting too (app.diff is the live copy): a change
   // there is saved at once, and the SETTINGS screen hands back its object with it kept.
@@ -233,6 +236,10 @@ async function boot() {
     // TRAINING (src/training/): a drill or the tutorial on the pitch (app.mode 'training'): no
     // records, replays, stats or commentary; trainingUi runs its logic, pause and result.
     training: false,
+    // CHALLENGES (src/challenge/): a challenge's match is a 1 PLAYER club match (app.mode '1p')
+    // with app.challenge its challenge (else null): the target line, its own pause and result
+    // panels (challengeUi), and its stars instead of a match in the records.
+    challenge: null,
     // ONLINE (src/online/): app.online ROLE.HOST runs the match (mode 'online', the guest's input
     // on team 1's slot) and sends snapshots; ROLE.GUEST (mode 'guest') never steps its match: it
     // is a shadow filled from the snapshots. ROLE.NONE in every other match. Never recorded.
@@ -337,7 +344,7 @@ async function boot() {
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
     app.teams = null; app.teamSpec = null; app.careerSpec = null;
     app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
-    app.training = false; scene.marks = null;
+    app.training = false; scene.marks = null; app.challenge = null;
     // an online match ends here (the title, the backdrop of a menu): leave the room
     if (app.online !== ROLE.NONE) { net.leave(); app.online = ROLE.NONE; }
     app.guestMenu = false; app.hostPaused = false; guestRp.active = false;
@@ -405,6 +412,45 @@ async function boot() {
     app.screen = SCREEN.TRAINING;
   }
 
+  // CHALLENGES: a challenge's match (src/challenge/logic.js): a 1 PLAYER club match against the
+  // CPU, the human's club at home (engine team 0) at the challenge's level, from the user's club
+  // edits. Its createMatch options come from challengeOpts (the one place they are built), its
+  // weather and time of day from the challenge (the cage: CLEAR under the hall's lights). Players
+  // sitting out are parked after createMatch (prepareMatch) and after every tick (keepOff).
+  function startChallenge(ch) {
+    const spec = challengeSpec(ch, challengeUi.edits || Teams.loadEdits(storage), nextSeed());
+    if (!spec) { toTitle(); return; }
+    paintSpecKits(spec);                  // (a retry keeps them)
+    scene.keepFocus = false;
+    input.twoPlayer = false;
+    input.textMode = false;
+    app.mode = '1p';
+    app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
+    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
+    app.training = false; scene.marks = null;
+    app.teams = null; app.teamSpec = spec; app.careerSpec = null;
+    app.challenge = ch;
+    app.screen = SCREEN.MATCH;
+    app.paused = false;
+    app.pauseIdx = 0;
+    const o = challengeOpts(ch, spec, input.slots[0], settings.autoSwitch === true, settings.fouls === true);
+    o.weather = ch.cage ? cageConditions(spec.seed) : conditions(ch.weather, ch.time, spec.seed);
+    applyConditions(o.weather);
+    app.match = createMatch(o);
+    prepareMatch(app.match, ch);
+    kickoff(app.match);
+    challengeUi.begin(app.match, ch);
+    scene.snap(app.match, focusOf(app.match));
+    T[ACC] = 0;
+  }
+
+  // Back to the CHALLENGES list (a fresh attract match, default kits, as the frozen backdrop).
+  function toChallenges() {
+    startMatch('demo', 'normal');
+    challengeUi.open();
+    app.screen = SCREEN.CHALLENGE;
+  }
+
   // A club match (1P/2P/co-op) from the team pickers: setup = { home, away, humans, weather?, time?, cage? }
   // (humans [2, 0]: co-op, both humans on the home club)
   // (weather / time: the match-up screen's choices, RANDOM included; missing = CLEAR NIGHT; cage:
@@ -427,7 +473,7 @@ async function boot() {
     input.textMode = false;
     app.mode = coop ? 'coop' : two ? '2p' : '1p';
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
-    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
+    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS; app.challenge = null;
     app.teams = {
       home: spec.home, away: spec.away, humans: [spec.humans[0], spec.humans[1]], diff: spec.difficulty,
       weather: setup.weather || 'CLEAR', time: setup.time || 'NIGHT',      // the rematch keeps the choice
@@ -459,7 +505,7 @@ async function boot() {
     input.twoPlayer = false;
     input.textMode = false;
     app.mode = 'career';
-    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
+    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS; app.challenge = null;
     app.side = spec.human;
     app.teams = null; app.teamSpec = null; app.careerSpec = spec;
     app.screen = SCREEN.MATCH;
@@ -514,7 +560,7 @@ async function boot() {
     input.twoPlayer = two || coop || x.p2 === true;
     input.textMode = false;
     app.mode = x.mode;
-    app.cup = true;
+    app.cup = true; app.challenge = null;
     app.hudSide = two && x.p1Side === 1 ? 1 : -1;
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
     app.teams = null; app.teamSpec = spec; app.careerSpec = null;
@@ -574,7 +620,7 @@ async function boot() {
     app.mode = role === ROLE.HOST ? 'online' : 'guest';
     app.online = role;
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
-    app.cup = false; app.cupAch = NO_TOASTS; app.training = false; scene.marks = null;
+    app.cup = false; app.cupAch = NO_TOASTS; app.training = false; scene.marks = null; app.challenge = null;
     app.hudSide = role === ROLE.GUEST ? 1 : -1;      // your own marker is WHITE
     app.teams = null; app.teamSpec = spec; app.careerSpec = null;
     app.screen = SCREEN.MATCH;
@@ -802,6 +848,8 @@ async function boot() {
     if (app.recorded || app.mode === 'demo' || app.training || app.online !== ROLE.NONE || !matchOver(m)) return;
     app.recorded = true;
     app.resultPage = 0;
+    // CHALLENGES: never a match in the records; the challenge's stars instead (a better result only)
+    if (app.challenge !== null) { challengeUi.matchDone(m); return; }
     try {
       if (!stats.ready) stats.finish(m);
       const rec = Records.loadRecords(storage);
@@ -908,6 +956,7 @@ async function boot() {
     if (app.online === ROLE.HOST) net.remote.apply(input.slots[1]);
     if (rumbleOn()) { selPre[0] = drivenBy(m, 0); selPre[1] = drivenBy(m, 1); }
     stepMatch(m);
+    if (app.challenge !== null) keepOff(m);     // a player sitting out stays off (a kick-off re-places him)
     if (app.training) {
       // the drill's logic reads this tick's events before they are dispatched
       trainingUi.tick(m);
@@ -1024,6 +1073,7 @@ async function boot() {
       const res = extrasUi.update();
       if (res === 'title') toTitle();
       else if (res === 'training') { trainingUi.open(); app.screen = SCREEN.TRAINING; }
+      else if (res === 'challenges') { challengeUi.open(); app.screen = SCREEN.CHALLENGE; }
       else if (res === 'online') { onlineUi.open(app.diff, settings.weather); app.screen = SCREEN.ONLINE; }
       return;
     }
@@ -1041,6 +1091,13 @@ async function boot() {
       const res = trainingUi.update();
       if (res === 'extras') { extrasUi.open(); app.screen = SCREEN.EXTRAS; }
       else if (res !== null && typeof res === 'object') startTraining(res.drill);
+      return;
+    }
+    if (app.screen === SCREEN.CHALLENGE) {
+      input.textMode = false;
+      const res = challengeUi.update();
+      if (res === 'extras') { extrasUi.open(); app.screen = SCREEN.EXTRAS; }
+      else if (res !== null && typeof res === 'object') startChallenge(res.play);
       return;
     }
     if (app.screen === SCREEN.TOURNAMENT) {
@@ -1121,6 +1178,15 @@ async function boot() {
       app.paused = trainingUi.paused;
       if (res === 'again') startTraining(trainingUi.kind);
       else if (res === 'menu') toTraining();
+      return;
+    }
+    if (app.challenge !== null) {
+      if (app.paused && !challengeUi.paused) challengeUi.pause();    // the tab was hidden
+      if (matchOver(m) && !app.recorded) recordFinished(m);          // its stars, once
+      const res = challengeUi.updateMatch(m);
+      app.paused = challengeUi.paused;
+      if (res === 'retry') startChallenge(app.challenge);
+      else if (res === 'list') toChallenges();
       return;
     }
     const career = app.mode === 'career', cup = app.cup;
@@ -1241,8 +1307,8 @@ async function boot() {
   function renderView() {
     const cur = app.match;
     app.ticker = false;
-    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE) {
-      // Career / team / extras / cup / training / online screens: the 400x225 menu view, opaque over the whole frame
+    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE || app.screen === SCREEN.CHALLENGE) {
+      // Career / team / extras / cup / training / online / challenge screens: the 400x225 menu view, opaque over the whole frame
       // (the frozen match underneath is not drawn; it would never show).
       sfx.want = 0.05;
       sfx.updateCrowd();
@@ -1253,6 +1319,7 @@ async function boot() {
       else if (app.screen === SCREEN.TOURNAMENT) cupUi.draw(renderer, app.time);
       else if (app.screen === SCREEN.TRAINING) trainingUi.draw(renderer, app.time);
       else if (app.screen === SCREEN.ONLINE) onlineUi.draw(renderer, app.time);
+      else if (app.screen === SCREEN.CHALLENGE) challengeUi.draw(renderer, app.time);
       else extrasUi.draw(renderer, app.time);
       if (app.showDebug) drawDebug(renderer, stat.fps, stat.msAvg, stat.msMax);
       renderer.flush(atlas);
@@ -1308,8 +1375,12 @@ async function boot() {
       // (not in a penalty's set piece either: the taker line and hints sit there)
       app.ticker = !result && !pens && cur.state !== ST.PENALTY && !held && settings.commentary && commentary.active && !(touch.visible && !touch.bars);
       if (app.ticker) commentary.draw(renderer);
+      // a challenge: its target line under the scoreboard (under the markers too)
+      const chal = app.challenge !== null;
+      if (chal && !result) challengeUi.drawTarget(renderer, cur);
       drawHud(renderer, cur, scene, !held, career ? app.side : app.hudSide);
-      if (result) {
+      if (result && chal) challengeUi.drawResult(renderer, cur, app.time);
+      else if (result) {
         // (online: no stats page)
         drawResult(renderer, cur, app.mode, scene, app.side, app.pens0, app.pens1, app.resultPage,
           settings.statsPage !== 'off' && app.online === ROLE.NONE ? stats : null, app.cup);
@@ -1318,7 +1389,8 @@ async function boot() {
           const i = Math.floor((cur.stateT - RESULT_DELAY) / TOAST_TIME);
           if (i >= 0 && i < n) drawToast(renderer, app.toasts[i]);
         }
-      } else if (app.paused) drawPause(renderer, career || app.cup, app.pauseIdx, pens);
+      } else if (app.paused && chal) challengeUi.drawPause(renderer);
+      else if (app.paused) drawPause(renderer, career || app.cup, app.pauseIdx, pens);
       else if (guest && app.guestMenu) drawGuestMenu(renderer);
       else if (guest && app.hostPaused) drawHostPaused(renderer);
     }
@@ -1363,8 +1435,8 @@ async function boot() {
     handleUi();
 
     const m = app.match;
-    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE) {
-      // Career / team / extras / cup / training / online screens: the match underneath is frozen (no ticks).
+    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE || app.screen === SCREEN.CHALLENGE) {
+      // Career / team / extras / cup / training / online / challenge screens: the match underneath is frozen (no ticks).
       T[ACC] = 0;
       scene.alpha = 1;
     } else if (app.online === ROLE.GUEST) {
@@ -1488,6 +1560,11 @@ async function boot() {
       training: trainingUi,
       startTraining,
       toTraining,
+      // CHALLENGES: the UI (ui.testDate: a date for the daily instead of today's), and a challenge
+      // started directly (a CHALLENGES entry or dailyChallenge(date))
+      challenge: challengeUi,
+      startChallenge,
+      toChallenges,
       stats,
       commentary,
       get settings() { return settings; },

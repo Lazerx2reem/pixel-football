@@ -308,5 +308,15 @@
   "hash": "e8861d8a",
   "score": "1-1",
   "ticks": 11916
+ },
+ "start/1p/h2": {
+  "hash": "49ec18b7",
+  "score": "0-6",
+  "ticks": 4589
+ },
+ "start/1p/h1": {
+  "hash": "c45efd6c",
+  "score": "2-13",
+  "ticks": 10660
  }
 }

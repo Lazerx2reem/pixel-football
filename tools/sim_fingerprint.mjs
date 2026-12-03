@@ -78,6 +78,7 @@ function run(c) {
   if (c.coop) opts.ctrl0b = p1.slot;        // co-op: P2 is team 0's second human (mode '1p')
   if (c.cage) opts.cage = true;
   if (c.fouls) opts.fouls = true;
+  if (c.start) opts.start = c.start;
   const m = createMatch(opts);
   let h = 2166136261, guard = 0;
   while (m.state !== ST.FULLTIME) {
@@ -127,6 +128,10 @@ cases.push({ id: 'fouls/2p', mode: '2p', difficulty: 'normal', seed: 9808, feel:
 cases.push({ id: 'fouls/demo', mode: 'demo', difficulty: 'normal', seed: 9901, skills: ['hard', 'hard'], fouls: true });
 cases.push({ id: 'fouls/coop', mode: '1p', difficulty: 'normal', seed: 10014, feel: true, coop: true, fouls: true });
 cases.push({ id: 'fouls/cage', mode: '2p', difficulty: 'normal', seed: 10187, feel: true, cage: true, fouls: true });
+// Opt-in start (createMatch start: the score, the half and its clock at the kick-off, for
+// challenge mode; docs/specs/phase6-8-challenges.md), appended after the 62 above.
+cases.push({ id: 'start/1p/h2', mode: '1p', difficulty: 'normal', seed: 9803, feel: true, start: { score: [0, 1], half: 2, time: 50 } });
+cases.push({ id: 'start/1p/h1', mode: '1p', difficulty: 'hard', seed: 9811, feel: true, autoSwitch: [true, false], start: { score: [2, 2], half: 1, time: 30 } });
 
 const out = {};
 for (const c of cases) out[c.id] = run(c);
