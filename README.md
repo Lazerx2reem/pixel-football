@@ -149,6 +149,8 @@ Touch is player 1 only: in a 2-player or co-op match, player 2 uses the keyboard
   out there, so it never sits under your thumbs).
 - **On the half-time, result and pause panels** tap the panel or a line on it
   (`ENTER - CONTINUE`, `ESC - TITLE`, `LEFT/RIGHT - STATS` ...): each line is a button.
+- **A goal replay:** keep a finger anywhere on the screen for half a second to skip it
+  (*HOLD TO SKIP*); a tap does nothing.
 - **In the menus:** tap a row to move the cursor to it, and tap it again to choose it. Swipe
   up or down to move through a list, left or right to change a value or a page. The tabs, the
   `<` `>` arrows beside a selected setting and the prompts along the bottom (`ENTER - KICK OFF`,
@@ -189,11 +191,19 @@ Shots on target are goals scored (own goals aside) plus the other keeper's saves
 
 ## Goal replays
 
-After a goal in a 1 PLAYER, 2 PLAYERS or career match, the celebration runs for a moment and
-then the goal is shown again: the last four seconds before it at real speed, then the final
-second and a half again in slow motion, with a blinking **REPLAY** tag and a progress bar in
-the top-left corner. Any key or pad button skips it (that press does nothing else), as does
-hiding the tab. The match then carries on exactly where it stopped. A replay is only a
+After a goal in a 1 PLAYER, 2 PLAYERS or career match, the celebration runs for a moment (0.6 s)
+and then the goal is shown again: the last two and a half seconds before it at real speed, then
+the final second again in slow motion (about 6 seconds in all), with a blinking **REPLAY** tag
+and a progress bar in the top-left corner.
+
+To skip it, **hold `Enter`** for half a second (or `Space`, your pass key, a pad's **A**, or a
+finger anywhere on a touch screen); the bar under the **HOLD ENTER - SKIP** hint at the bottom
+fills while you hold, and empties if you let go early. A tap does nothing, so pressing shoot as
+the replay starts cannot throw it away, and a key you were already holding when the goal went in
+(a shot charging) only counts once you press it again. In 2-player matches either player can
+hold: player 1 `Space`, player 2 `Enter` or his pass key. `Esc` (or `P`, a pad's START) skips at
+once, as does hiding the tab; the press that skips does nothing else (no pause, no shot). Online,
+only the host skips. The match then carries on exactly where it stopped. A replay is only a
 recording of the last six seconds: the match plays out the same with replays on or off.
 Shoot-out kicks are not replayed. **SETTINGS → REPLAYS: OFF** turns them off.
 

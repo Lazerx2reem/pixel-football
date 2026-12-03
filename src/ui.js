@@ -420,8 +420,15 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
 // score and clock as they are now, and top left a plate with the REPLAY tag (its red dot blinks;
 // SLOW beside it in the slow-motion part) over a slim progress bar. No markers, no ticker, no
 // centre calls. rp: the replay (progress 0..1, part 0 real speed / 1 slow motion).
+// Bottom centre, the skip hint over a bar that fills while it is held (skip: main.js skipHud
+// { hint: one of the SKIP_ strings, fill 0..1 }; null on the online guest, who cannot skip).
 const RP_X = 4, RP_Y = 3, RP_W = 84, RP_H = 22, RP_BAR = RP_W - 10;
-export function drawReplayHud(r, m, scene, rp) {
+export const SKIP_KB = 'HOLD ENTER - SKIP';            // the keyboard, 1 player
+export const SKIP_KB2 = 'HOLD SPACE OR ENTER - SKIP';  // the keyboard, 2 players (VERSUS, co-op)
+export const SKIP_PAD = 'HOLD A - SKIP';               // a pad was used last
+export const SKIP_TOUCH = 'HOLD TO SKIP';              // touch was used last
+const SK_H = 20, SK_Y = VIEW_H - 3 - SK_H;
+export function drawReplayHud(r, m, scene, rp, skip) {
   panel(r, 103, 1, 114, 24);
   scoreLine(r, m, 4, 1);
   clock(r, m, VIEW_W / 2, 14, C.CHALK);
@@ -438,6 +445,15 @@ export function drawReplayHud(r, m, scene, rp) {
   rect(r, bx, by, RP_BAR, 3, C.SLATE, 1);
   const w = Math.round(RP_BAR * rp.progress);
   if (w > 0) rect(r, bx, by, w < RP_BAR ? w : RP_BAR, 3, rp.part === 1 ? C.SKY : C.YELLOW, 1);
+  if (skip === null) return;
+  const s = skip.hint, tw = s.length * 6, pw = tw + 10, px = (VIEW_W - pw) >> 1;
+  panel(r, px, SK_Y, pw, SK_H);
+  label(r, s, px + 5, SK_Y + 4, C.CHALK, 1);
+  const hx = px + 5, hy = SK_Y + 14;
+  logGfx(hx, hy, tw, 3, 'bar');
+  rect(r, hx, hy, tw, 3, C.SLATE, 1);
+  const hw = Math.round(tw * skip.fill);
+  if (hw > 0) rect(r, hx, hy, hw < tw ? hw : tw, 3, C.WHITE, 1);
 }
 
 // One shoot-out dot, 5 x 5: v 1 scored (G5), 0 missed (RED), -1 still to take (hollow).
