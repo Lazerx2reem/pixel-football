@@ -11,6 +11,7 @@ import { Rng } from '../src/sim/rng.js';
 import * as T from '../src/teams/teams.js';
 import { TEAM_CLUBS } from '../src/teams/data.js';
 import * as R from '../src/records.js';
+import { CHALLENGE_IDS } from '../src/challenge/logic.js';
 import * as S from '../src/settings.js';
 import { createStats } from '../src/stats.js';
 
@@ -49,7 +50,7 @@ function got(rec, s) { return R.recordMatch(rec, s).newAchievements; }
   const A = R.ACHIEVEMENTS, ids = new Set(A.map((a) => a.id));
   const bad = A.filter((a) => !/^[a-z0-9-]+$/.test(a.id) || typeof a.name !== 'string' || a.name.length < 1 || a.name.length > 18 ||
     typeof a.desc !== 'string' || a.desc.length < 1 || a.desc.length > 36 || !/^[A-Z0-9 .,'!+%/-]+$/.test(a.name + a.desc));
-  check('ach-list', A.length === 21 && ids.size === A.length && bad.length === 0,
+  check('ach-list', A.length === 22 && ids.size === A.length && bad.length === 0,
     `${A.length} achievements, unique ids, names <= 18 and descriptions <= 36 characters in the font${bad.length ? ': bad ' + bad.map((a) => a.id).join(',') : ''}`);
 }
 
@@ -226,8 +227,17 @@ function got(rec, s) { return R.recordMatch(rec, s).newAchievements; }
   const n3 = R.recordTutorial(g, { complete: true }).newAchievements, n4 = R.recordTutorial(g, { complete: true }).newAchievements;
   const ga = R.achievement('graduate');
   check('graduate', n1.length === 0 && n2.length === 0 && same(n3, ['graduate']) && n4.length === 0 && same(g.ach, ['graduate']) &&
-    ga !== null && ga.name === 'GRADUATE' && ga.desc === 'FINISH THE TUTORIAL' && R.ACHIEVEMENTS[R.ACHIEVEMENTS.length - 1] === ga,
-    'GRADUATE (the last achievement) unlocks once, on a tutorial finished with every step done');
+    ga !== null && ga.name === 'GRADUATE' && ga.desc === 'FINISH THE TUTORIAL' && R.ACHIEVEMENTS[20] === ga,
+    'GRADUATE (the 21st achievement) unlocks once, on a tutorial finished with every step done');
+  // CHALLENGER (the last): 3 stars in any challenge, once; never from a match
+  const cr = fresh();
+  const c1 = R.recordChallenge(cr, 'late-show', 2).newAchievements, c2 = R.recordChallenge(cr, 'daily', 3, '2026-12-04').newAchievements;
+  const c3 = R.recordChallenge(cr, 'goal-rush', 3).newAchievements;
+  const ca = R.achievement('challenger');
+  check('challenger', c1.length === 0 && same(c2, ['challenger']) && c3.length === 0 && same(cr.ach, ['challenger']) &&
+    ca !== null && ca.name === 'CHALLENGER' && ca.desc === '3 STARS IN ANY CHALLENGE' && R.ACHIEVEMENTS[R.ACHIEVEMENTS.length - 1] === ca &&
+    same(cr.challenges, { stars: { 'late-show': 2, 'goal-rush': 3 }, daily: { date: '2026-12-04', best: 3 } }) && R.decodeRecords(R.encodeRecords(cr)) !== null,
+    'CHALLENGER (the last achievement) unlocks once, on 3 stars in a challenge (the daily too); the stars kept per challenge and for the day');
 }
 
 // ---- per-mode counts, the run, bests -----------------------------------------------------------
@@ -315,7 +325,19 @@ function validRecords(x) {
   // drills: may be missing (a save from before training: all zeros); otherwise
   // { gallery, gates, slalom, pens }, whole numbers >= 0 (slalom in tenths, 0 = none)
   if (obj(x) && !Object.prototype.hasOwnProperty.call(x, 'drills')) x = { ...x, drills: { gallery: 0, gates: 0, slalom: 0, pens: 0 } };
-  if (!keysAre(x, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach', 'shootouts', 'drills']) || x.v !== 1) return false;
+  // challenges: may be missing (a save from before challenges: none played); otherwise
+  // { stars: { <a CHALLENGE_IDS id>: 1..3 }, daily: { date: '' (best 0) or a real 'YYYY-MM-DD', best: 0..3 } }
+  if (obj(x) && !Object.prototype.hasOwnProperty.call(x, 'challenges')) x = { ...x, challenges: { stars: {}, daily: { date: '', best: 0 } } };
+  if (!keysAre(x, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach', 'shootouts', 'drills', 'challenges']) || x.v !== 1) return false;
+  const ch = x.challenges;
+  if (!keysAre(ch, ['stars', 'daily']) || !obj(ch.stars) || !keysAre(ch.daily, ['date', 'best']) || !n(ch.daily.best, 0, 3)) return false;
+  if (!Object.keys(ch.stars).every((id) => CHALLENGE_IDS.includes(id) && n(ch.stars[id], 1, 3))) return false;
+  const dd = ch.daily.date;
+  if (dd === '') { if (ch.daily.best !== 0) return false; } else {
+    if (typeof dd !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dd)) return false;
+    const [yy, mm, da] = dd.split('-').map(Number), t = new Date(Date.UTC(yy, mm - 1, da));
+    if (yy < 2000 || yy > 2199 || t.getUTCFullYear() !== yy || t.getUTCMonth() !== mm - 1 || t.getUTCDate() !== da) return false;
+  }
   const dr = x.drills;
   if (!keysAre(dr, ['gallery', 'gates', 'slalom', 'pens']) || !n(dr.gallery, 0, 9999) || !n(dr.gates, 0, 9999) || !n(dr.slalom, 0, 99999) || !n(dr.pens, 0, 999)) return false;
   if (!keysAre(x.shootouts, ['p', 'w']) || !n(x.shootouts.p) || !n(x.shootouts.w) || x.shootouts.w > x.shootouts.p) return false;
@@ -356,6 +378,7 @@ function validRecords(x) {
   const base = fresh();
   for (const s of [sum('1p', 3, 1, { players: [[3, 3, 0]] }), sum('2p', 2, 5), sum('career', 1, 1), sum('1p', 0, 2), sum('coop', 2, 1)]) R.recordMatch(base, s);
   base.scorers.push({ name: "O'NEIL-ROSS", g: 1 });
+  R.recordChallenge(base, 'late-show', 2); R.recordChallenge(base, 'goal-rush', 3); R.recordChallenge(base, 'daily', 1, '2026-12-04');
   const text = R.encodeRecords(base);
   check('decode-base', R.decodeRecords(text) !== null && validRecords(JSON.parse(text)), 'the fuzz base decodes and passes the independent validator');
   const BADV = [-1, 0, 1, 3, 1.5, '1', null, true, false, [], {}, '', 'a', 'ABC', 'bad', 'X'.repeat(30), NaN, 1e12, 'first-win', 'nope', '1p', '3p'];

@@ -246,7 +246,7 @@ menu does. **EXTRAS → RECORDS** shows:
   draw into a win);
 - the top ten scorers of all time for the human sides (both sides in 2 players).
 
-**EXTRAS → ACHIEVEMENTS** lists 21 achievements, unlocked ones lit, locked ones dimmed with
+**EXTRAS → ACHIEVEMENTS** lists 22 achievements, unlocked ones lit, locked ones dimmed with
 what they ask: FIRST WIN, HAT-TRICK, CLEAN SHEET, THRASHING (win by 5), GIANT KILLER
 (beat a club with 2+ more stars), COMEBACK (win from 2 down), HARD WIN (on HARD or
 EXPERT, or a career on HARD), TEN WINS,
@@ -254,7 +254,8 @@ FIFTY GOALS, PLAYMAKER (3 assists), DERBY DAY (a 2-player match), MIRROR MATCH (
 against itself), TOP OF THE CLUB (win with a 5-star club), CAREER DEBUT, LEAGUE CHAMPIONS
 and CUP WINNERS (a career season won), SHOOT-OUT WIN (win a played shoot-out against
 the CPU), SCORE A CHIP (a goal from a chip shot), TEAM PLAYERS (win a co-op match), TOURNAMENT
-WINNERS (win the SUMMER CUP), GRADUATE (finish the tutorial, every step done). Wins count
+WINNERS (win the SUMMER CUP), GRADUATE (finish the tutorial, every step done), CHALLENGER
+(3 stars in any challenge). Wins count
 against the CPU only. A new one shows as
 **ACHIEVEMENT!** under the result panel.
 
@@ -448,6 +449,47 @@ when you beat it): `Enter` plays again, `Esc` goes back. Bests are kept with the
 - **PENALTY PRACTICE.** Ten kicks to take and ten to save, in turn, against the CPU. Score:
   goals plus saves.
 
+## Challenges
+
+**EXTRAS → CHALLENGES** lists match scenarios to win for 1 to 3 stars, each with your best
+stars beside it, and the total (STARS n/36). All are open from the start. `Enter` shows a
+challenge's brief: the situation, the match-up (your club, the CPU's club and level, the
+score and minute it starts at, the pitch and weather) and the three targets. `Enter` again
+plays it as a 1 PLAYER match. A line under the scoreboard shows the stars you have if it
+ended now and the next target (WIN BY 2 FOR 3 STARS). `Esc` pauses (RESUME, RETRY, QUIT TO
+CHALLENGES). At the end a panel shows the stars won (NEW BEST! when you beat your best):
+`Enter` retries, `Esc` goes back to the list.
+
+Stars build on each other: 3 stars means the first two targets were met as well. Every
+target is read from the final score, the starting score, your chipped goals and a shoot-out,
+never from how the match went. A minute is 2 seconds of the clock (a half is 1:30 for 45
+minutes), so a challenge from the 65th minute has 0:50 to play.
+
+| Challenge | Start | 1 star | 2 stars | 3 stars |
+| --- | --- | --- | --- | --- |
+| LATE SHOW | HOL v MAR (ROOKIE), 0-1, 65th minute | draw | win | win by 2 |
+| HOLD THE LINE | FEN v CAS (EXPERT), 1-0, 60th | win | clean sheet too | and score again |
+| DOWN TO FOUR | CRG v TID (EASY), 0-0 at half time, four against five | draw | win | win by 2 |
+| GIANT KILLERS | BRN v PHV (HARD), a whole match | draw | win | win to nil |
+| GOAL RUSH | GUL v MRK (ROOKIE), 0-0, 70th | score 1 | score 2 | score 3 |
+| COMEBACK KINGS | STV v OAK (ROOKIE), 0-2 at half time | draw | win | win by 2 |
+| SNOW DERBY | BRK v CAS (EASY), snow at dusk, 1-1, 60th | win | win by 2 | win by 3 |
+| STORM WARNING | SEA v CVW (EASY), rain at night, 0-1, 70th | draw | win | win by 2 |
+| IN THE CAGE | MAR v BRK (EXPERT), the indoor cage, a whole match | draw | win | win by 3 |
+| CHIP SHOP | MRK v DUN (NORMAL), 0-0 at half time | win | with a chipped goal | with two |
+| SPOT KICKS | TID v CRG (NORMAL), 1-1, 85th; level at the end means penalties | reach the shoot-out (or win) | win | win the shoot-out without a miss |
+| CLEAN HANDS | CAS v PHV (EXPERT), a whole match | draw | clean sheet | win to nil |
+
+The **DAILY** challenge, first in the list, is new every day at midnight UTC and the same for
+everyone on that day (DAILY - 4 DEC): one of five situations (a goal down late on, a goal up
+against EXPERT, level and needing a win, two down at half time, goals against the clock),
+with its clubs, weather, score, minute and level drawn from the date. Play it as often as you
+like; the day's best stars are kept until the next day's challenge.
+
+Stars are kept with the records (`challenges`). A challenge never counts as a match: no
+played, won or lost, no runs, clean sheets, scorers or match achievements, only its stars
+and CHALLENGER. Your club edits (names, codes, line-ups) are used in the challenge matches.
+
 ## SUMMER CUP
 
 Pick **TOURNAMENT** on the title screen (between CAREER and TEAMS). The SUMMER CUP is the
@@ -604,6 +646,10 @@ src/
     logic.js     the steps and drills, run on the match each tick (pure, runs under Node)
     ui.js        the menu, pause, result and records
     screens.js   drawing: the menu and the drill HUD
+  challenge/     EXTRAS -> CHALLENGES: the twelve scenarios and the daily challenge
+    logic.js     the scenarios as data, the daily from the UTC date, the match options, the stars (pure, runs under Node)
+    ui.js        the list, the brief, pause, result and records
+    screens.js   drawing: the list, the brief, the target line, the pause and result panels
 server/          online play's server (npm run server; not part of the cached app)
   server.mjs     serves the game's files and pairs two players in rooms of 2 (4-letter codes)
   ws.mjs         a minimal WebSocket (RFC 6455): handshake, frames, masking, ping, close
@@ -638,6 +684,9 @@ tools/
   playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
   playtest_training.mjs headless browser run through TRAINING: the tutorial, every drill, results
+  challenge_test.mjs   challenge logic: the scenarios' options and stars, the daily's seed, records, the engine's start, the CPU bot's star rates
+  challenge_bot.mjs    the scripted human that play-tests the challenges headless
+  playtest_challenge.mjs headless browser run through CHALLENGES: list, briefs, a challenge played, result, daily, taps
   make_icons.mjs       renders icons/ from the code-drawn art (Playwright)
   build_atlas.py       raw images -> palette-snapped atlas
   atlas_manifest.json  which raw images make which sprites, and the kit recolours
@@ -673,7 +722,7 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (57 cases)
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (59 cases)
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
@@ -692,6 +741,8 @@ npm run test:tournament          # SUMMER CUP logic, whole cups on the real engi
 npm run test:tournament-ui       # the SUMMER CUP screens and cup matches in headless Chromium
 npm run test:training            # training logic: tutorial steps, drill scoring, under a second
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
+npm run test:challenge           # challenge logic and the CPU bot's star rates, about 40 seconds
+npm run test:challenge-ui        # CHALLENGES in headless Chromium: list, brief, a challenge, result, daily
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
@@ -702,10 +753,10 @@ npm run icons                    # re-render icons/ (only when the art changes)
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/` and `.playtest/saves/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/` and `.playtest/challenge/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

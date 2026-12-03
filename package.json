@@ -28,6 +28,8 @@
     "test:touch": "node tools/playtest_touch.mjs",
     "test:controls": "node tools/playtest_controls.mjs",
     "test:saves": "node tools/playtest_saves.mjs",
+    "test:challenge": "node tools/challenge_test.mjs",
+    "test:challenge-ui": "node tools/playtest_challenge.mjs",
     "server": "node server/server.mjs",
     "test:online": "node tools/online_test.mjs",
     "test:ws": "node tools/ws_test.mjs",

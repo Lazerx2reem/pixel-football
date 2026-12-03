@@ -253,7 +253,7 @@ export function menuRow(r, s, cx, y, sel) {
   }
 }
 
-function scoreLine(r, m, y, scale) {
+export function scoreLine(r, m, y, scale) {
   // "BLUES 1 - 0 REDS", centred on the dash
   const info = m.info || TEAM_INFO;
   const cx = VIEW_W / 2, w = 6 * scale;
@@ -278,13 +278,14 @@ function clock(r, m, cx, y, tint) {
 }
 
 // "J. SURNAME 34'" (or "OWN GOAL 34'") under GOAL!, from the newest m.glog entry.
-// Only when m.pname is set and the log holds every goal of the match, so a goal
-// past the 64-entry log never shows an older scorer.
+// Only when m.pname is set and the log holds every goal since the kick-off (it is not full, or
+// it holds the whole score), so a goal past the 64-entry log never shows an older scorer. (A
+// challenge's starting score - createMatch start - has no log entries: the log is not full.)
 function scorerLine(r, m, y) {
   const g = m.glog, pn = m.pname;
   if (!pn || !g || !g.team) return;
   const n = g.n;
-  if (!(n > 0) || n > g.team.length || n !== m.score[0] + m.score[1]) return;
+  if (!(n > 0) || n > g.team.length || (n === g.team.length && n !== m.score[0] + m.score[1])) return;
   const i = n - 1;
   if (g.team[i] !== m.lastGoalTeam) return;
   let s = 'OWN GOAL', tint = C.SALMON;

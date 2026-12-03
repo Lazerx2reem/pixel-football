@@ -1,6 +1,6 @@
 // Shared by the browser playtests. The game presents two view sizes: 320x180 for the title,
 // matches and the in-match panels, 400x225 for the menu screens (career, teams, extras, the
-// SUMMER CUP, training, online). These helpers read the frame presented now at whatever size
+// SUMMER CUP, training, online, challenges). These helpers read the frame presented now at whatever size
 // it has, check it against the 32-colour palette, and on menu screens check the layout log (src/ui.js
 // setTextLog, read through the ?debug hook __pf.layout()) for text boxes that overlap each
 // other, overlap a small graphic (stars, kit icons, heads, bars) or leave the frame.
@@ -26,7 +26,7 @@ export function grabFrame(page) {
       if (!set.has(c)) off++; else used.add(c);
     }
     const sc = __pf.app.screen;
-    const menu = sc === 2 || sc === 3 || sc === 4 || sc === 5 || sc === 6 || sc === 7;
+    const menu = sc === 2 || sc === 3 || sc === 4 || sc === 5 || sc === 6 || sc === 7 || sc === 8;
     return { w: f.w, h: f.h, scale: f.scale, off, used: used.size, app: sc, menu, items: menu ? L.items : [], ticker: __pf.app.ticker };
   });
 }

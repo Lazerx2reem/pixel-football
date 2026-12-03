@@ -28,7 +28,7 @@ function star(r, x, y, t) {
 
 // ---- menu -----------------------------------------------------------------------------------
 // Seven rows, 18 px apart (32..140), above the rule at 160 and the help line at 170. A row
-// that is not there yet (soon: CHALLENGES) is dimmer.
+// that is not there yet (soon: true; none now) is dimmer.
 const MENU_Y0 = 32, MENU_PITCH = 18;
 function drawMenu(r, u) {
   frame(r, 'EXTRAS', '');
