@@ -1196,28 +1196,29 @@ try {
     const started = await waitActive(true, 6000);
     const t0 = Date.now();
     const at = await page.evaluate(() => { const m = __pf.match, r = __pf.replay.r; return { st: m.state, stateT: m.stateT, tick: m.tick, score: Array.from(m.score), part: r.part }; });
-    await sleep(3300);                 // about 0.7 s before the goal
+    await sleep(1800);                 // about 0.7 s before the goal
     await page.screenshot({ path: resolve(OUT, '17-replay.png') });
     const realText = await texts(), realPal = await palCheck(), realIss = await hudIssues();
     const realPart = await page.evaluate(() => __pf.replay.r.part);
     const slowOn = await page.waitForFunction(() => __pf.replay.r.part === 1, null, { timeout: 8000 }).then(() => true).catch(() => false);
     const tSlow = Date.now();
-    await sleep(3500);                 // about 0.3 s before the goal
+    await sleep(1750);                 // about 0.3 s before the goal
     await page.screenshot({ path: resolve(OUT, '18-replay-slow.png') });
     const slowText = await texts(), slowPal = await palCheck(), slowIss = await hudIssues();
     const ended = await waitActive(false, 12000);
     const t1 = Date.now();
     const after = await page.evaluate(() => ({ score: Array.from(__pf.match.score), screen: __pf.app.screen, paused: __pf.app.paused, count: __pf.replay.count }));
-    check('REPLAYS defaults ON; a goal in a live 1P match makes a replay due, which starts 1.2 s into the celebration (the match stopped there)',
-      def === true && g1.goal && g1.due && started && at.st === 2 && at.stateT >= 1.2 && at.stateT < 1.2 + 1 / 60 + 1e-9 && at.tick - g1.tick >= 71 && at.tick - g1.tick <= 73 && at.part === 0,
-      `goal ${g1.goal} (score ${g1.score && g1.score.join('-')}), due ${g1.due}; replay started at stateT ${at.stateT.toFixed(4)}, ${at.tick - g1.tick} ticks after the goal`);
-    check('replay frames (real speed, then slow motion): REPLAY tag, SLOW in slow motion, scoreboard; no markers / centre calls; palette-exact; no text overlaps',
+    check('REPLAYS defaults ON; a goal in a live 1P match makes a replay due, which starts 0.6 s into the celebration (the match stopped there)',
+      def === true && g1.goal && g1.due && started && at.st === 2 && at.stateT >= 0.6 && at.stateT < 0.6 + 1 / 60 + 1e-9 && at.tick - g1.tick >= 35 && at.tick - g1.tick <= 37 && at.part === 0,
+      `goal ${g1.goal} (score ${g1.score && g1.score.join('-')}), due ${g1.due}; replay started at stateT ${at.stateT.toFixed(4)}, ${at.tick - g1.tick} ticks after the goal (was 1.2 s)`);
+    check('replay frames (real speed, then slow motion): REPLAY tag, SLOW in slow motion, scoreboard, the skip hint (HOLD ENTER - SKIP); no markers / centre calls; palette-exact; no text overlaps',
       realPart === 0 && /REPLAY/.test(realText) && !/SLOW/.test(realText) && !/GOAL!/.test(realText) && /\|1ST\|/.test('|' + realText + '|') &&
       slowOn && /REPLAY/.test(slowText) && /SLOW/.test(slowText) && !/GOAL!/.test(slowText) &&
+      /\|HOLD ENTER - SKIP\|/.test('|' + realText + '|') && /\|HOLD ENTER - SKIP\|/.test('|' + slowText + '|') &&
       realPal.off === 0 && slowPal.off === 0 && realIss.length === 0 && slowIss.length === 0,
       `texts '${realText}' / '${slowText}'; ${realPal.off} + ${slowPal.off} off-palette px; issues ${realIss.concat(slowIss).slice(0, 3).join('; ')}`);
-    check('the replay ends by itself (real speed ~4.4 s, then slow motion ~4.9 s) and the match carries on (score kept, not paused)',
-      ended && after.score.join() === at.score.join() && after.screen === 1 && !after.paused && t1 - t0 > 8000 && t1 - t0 < 13000,
+    check('the replay ends by itself (real speed ~2.8 s, then slow motion ~3 s; was 4.4 + 4.9) and the match carries on (score kept, not paused)',
+      ended && after.score.join() === at.score.join() && after.screen === 1 && !after.paused && t1 - t0 > 4800 && t1 - t0 < 9000,
       `real-speed part ${((tSlow - t0) / 1000).toFixed(1)} s, slow motion ${((t1 - tSlow) / 1000).toFixed(1)} s (wall clock, polled)`);
 
     // 2. Frame by frame: the same, exactly; and the match resumes where it stopped.
@@ -1239,45 +1240,126 @@ try {
       return { g, start, end, next: m.tick, parts, frames, ticked, seq, seg: Array.from(r.seg), goalAt: r.goalAt };
     }, MS);
     const [a0, a1, b0, b1] = det.seg;
-    const wantSlow = (b1 - b0) / 0.35;
-    check('frame by frame at 60 fps: 4.4 s real speed (264 frames) then slow motion at 0.35x (~291 frames), from 4 s before the goal to 0.4 s after, then 1.5 s before to 0.2 s after',
+    const wantSlow = (b1 - b0) / 0.4;
+    check('frame by frame at 60 fps: 2.8 s real speed (168 frames) then slow motion at 0.4x (180 frames), from 2.5 s before the goal to 0.3 s after, then 1 s before to 0.2 s after (5.8 s)',
       det.g.goal && det.seq === '01' && Math.abs(det.parts[0] - (a1 - a0)) <= 2 && Math.abs(det.parts[1] - wantSlow) <= 2 &&
-      a0 === det.goalAt - 240 && a1 === det.goalAt + 24 && b0 === det.goalAt - 90 && b1 === det.goalAt + 12,
+      Math.abs(det.parts[0] - 168) <= 2 && Math.abs(det.parts[1] - 180) <= 2 &&
+      a0 === det.goalAt - 150 && a1 === det.goalAt + 18 && b0 === det.goalAt - 60 && b1 === det.goalAt + 12,
       `${det.parts[0]} + ${det.parts[1]} frames (${(det.frames / 60).toFixed(2)} s); parts ${a0 - det.goalAt}..+${a1 - det.goalAt} and ${b0 - det.goalAt}..+${b1 - det.goalAt} ticks around the goal`);
     check('afterwards the match resumes exactly where it stopped (same state, stateT, tick, score; not stepped during the replay; camera snapped back)',
       det.start.state === 2 && det.end.state === det.start.state && det.end.stateT === det.start.stateT && det.end.tick === det.start.tick &&
       det.end.score === det.start.score && det.ticked === 0 && det.end.snapped && det.next > det.end.tick,
       `stopped at tick ${det.start.tick} stateT ${det.start.stateT.toFixed(4)} ${det.start.score}; after ${det.frames} replay frames tick ${det.end.tick} stateT ${det.end.stateT.toFixed(4)} ${det.end.score}; 3 frames later tick ${det.next}`);
 
-    // 3. A key press skips it at once; the press does not pause, kick or fire later.
-    const skip = async (key) => {
-      await page.evaluate(() => { __pf.app.tickHook = null; return __forceGoal(); });
-      const on = await waitActive(true, 6000);
-      await sleep(400);
-      // a press in the replay's first 0.4 s is let go (6.1b): this one comes after
-      await page.waitForFunction(() => !__pf.replay.active || __pf.replay.r.elapsed >= 0.5, null, { timeout: 5000 }).catch(() => {});
-      await page.evaluate(() => {
+    // 3. Skipping (phase 6, quicker replays): OK held 0.5 s skips (ENTER here); a tap does not, and
+    // letting go early empties the bar; ESC skips at once; a key held from before the replay, or a
+    // hold begun in its first 0.4 s (OK_GUARD), counts only once pressed again. Afterwards nothing
+    // of it reaches play: no latch, no shot, no pause. Frames are run with __pf.drive
+    // (deterministic times, in one task each so the game loop cannot add frames) and the keys are
+    // window key events, as the browser sends them.
+    await page.evaluate(() => {
+      const F = 1000 / 60;
+      window.__rpKey = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code === 'Escape' ? 'Escape' : code === 'Space' ? ' ' : 'Enter' }));
+      // a goal, then frames until its replay is `el` s in (ENTER held over the goal when `held`)
+      window.__toReplay = (el, held) => {
+        __pf.app.tickHook = null;
+        const g = __forceGoal();
+        if (held) __rpKey('keydown', 'Enter');
+        let f = 0;
+        while (!__pf.replay.active && f++ < 300) __pf.drive(1, F);
+        const r = __pf.replay.r;
+        while (__pf.replay.active && r.elapsed < el - 1e-9 && f++ < 1000) __pf.drive(1, F);
+        return g.goal && __pf.replay.active;
+      };
+      // the next ticks of play: a key latch reaching a tick, shots, the pause, a charging shot
+      window.__watch = () => {
         const inp = __pf.input;
         window.__latched = 0; window.__shots = __pf.match.shots[0] + __pf.match.shots[1];
         __pf.app.tickHook = () => { for (let i = 0; i < inp.latch.length; i++) if (inp.latch[i]) { window.__latched++; break; } };
-      });
-      const f0 = await page.evaluate(() => __pf.app.frames);
-      await page.keyboard.press(key);
-      await page.waitForFunction((f) => !__pf.replay.active || __pf.app.frames > f + 30, f0, { timeout: 5000 }).catch(() => {});
-      const r = await page.evaluate((f) => ({ active: __pf.replay.active, frames: __pf.app.frames - f, paused: __pf.app.paused }), f0);
-      await sleep(400);
-      const r2 = await page.evaluate(() => {
-        const o = { paused: __pf.app.paused, screen: __pf.app.screen, latched: window.__latched, shots: __pf.match.shots[0] + __pf.match.shots[1] - window.__shots, ui: Array.from(__pf.input.ui).reduce((a, v) => a + v, 0) };
+      };
+      window.__watched = () => {
+        const m = __pf.match, t = m.teams[0], p = t.players[t.selected];
+        const o = { paused: __pf.app.paused, screen: __pf.app.screen, latched: window.__latched, shots: m.shots[0] + m.shots[1] - window.__shots,
+          charging: !!p.charging, shoot: __pf.slot.shoot, ui: Array.from(__pf.input.ui).reduce((a, v) => a + v, 0) };
         __pf.app.tickHook = null;
         return o;
-      });
-      return { key, on, ...r, after: r2 };
-    };
-    const sk1 = await skip('Escape');
-    const sk2 = await skip('KeyJ');
-    const skOk = (s) => s.on && !s.active && s.frames <= 3 && !s.paused && !s.after.paused && s.after.screen === 1 && s.after.latched === 0 && s.after.shots === 0;
-    check('a key press skips a replay at once and does nothing else: ESC (pause) does not pause, J (shoot / OK) leaves no latch for the next ticks',
-      skOk(sk1) && skOk(sk2), JSON.stringify([sk1, sk2]));
+      };
+      // the frame drawn now as a PNG, 4x, base64 (as the cage checks below)
+      window.__grabPng = () => {
+        __pf.scene.alpha = 1; __pf.render();
+        const f = __pf.renderer.readFrame(), w = f.w, h = f.h, px = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) px.set(f.data.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+        const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+        const cv = document.createElement('canvas'); cv.width = w * 4; cv.height = h * 4;
+        const c2 = cv.getContext('2d'); c2.imageSmoothingEnabled = false; c2.drawImage(t, 0, 0, w * 4, h * 4);
+        return cv.toDataURL('image/png').split(',')[1];
+      };
+    });
+    // a tap, then a hold let go at 0.3 s (the bar part filled: screenshot 18b), then a 0.5 s hold
+    const hold = await page.evaluate(() => {
+      const F = 1000 / 60, A = __pf.app, r = __pf.replay.r;
+      const on = __toReplay(0.5, false);
+      __rpKey('keydown', 'Enter'); __pf.drive(3, F); __rpKey('keyup', 'Enter'); __pf.drive(30, F);
+      const tap = { active: __pf.replay.active, skipT: A.skipT };
+      __rpKey('keydown', 'Enter'); __pf.drive(18, F);
+      const mid = { active: __pf.replay.active, skipT: A.skipT, el: r.elapsed };
+      const L = __pf.layout(), png = __grabPng();
+      const texts = L.items.filter((i) => i.k === 't').map((i) => i.s);
+      const bars = L.items.filter((i) => i.k === 'g' && i.s === 'bar').map((i) => [i.x, i.y, i.w, i.h]);
+      __rpKey('keyup', 'Enter'); __pf.drive(1, F);
+      const let1 = { active: __pf.replay.active, skipT: A.skipT };
+      __pf.drive(10, F);
+      __rpKey('keydown', 'Enter');
+      let n = 0;
+      while (__pf.replay.active && n < 90) { __pf.drive(1, F); n++; if (n === 1) __watch(); }
+      const skip = { active: __pf.replay.active, frames: n, el: r.elapsed };
+      __pf.drive(30, F);                         // ENTER still held: it must not shoot
+      __rpKey('keyup', 'Enter'); __pf.drive(5, F);
+      return { on, tap, mid, let1, skip, after: __watched(), texts, bars, items: L.items, w: L.w, h: L.h, png };
+    });
+    writeFileSync(resolve(OUT, '18b-replay-hold.png'), Buffer.from(hold.png, 'base64'));
+    const holdIss = layoutIssues(hold.items, hold.w, hold.h);
+    const holdPal = await palCheck();
+    const quiet = (a) => !a.paused && a.screen === 1 && a.latched === 0 && a.shots === 0 && !a.charging && !a.shoot;
+    check('replay skip hint: HOLD ENTER - SKIP bottom centre over a bar (beside the REPLAY plate\'s progress bar), clear of the other HUD; palette-exact (screenshot 18b: held 0.3 s)',
+      hold.texts.includes('HOLD ENTER - SKIP') && hold.bars.length === 2 && hold.bars.some((b) => b[1] > 150 && b[2] === 17 * 6) && holdIss.length === 0 && holdPal.off === 0,
+      `texts ${JSON.stringify(hold.texts)}; bars ${JSON.stringify(hold.bars)}; ${holdPal.off} off-palette px; ${holdIss.slice(0, 2).join('; ')}`);
+    check('replay skip: a tap of ENTER does not skip; held 0.3 s and let go does not (the bar empties); held 0.5 s skips (30 frames); held on, it does not shoot, latch or pause',
+      hold.on && hold.tap.active && hold.tap.skipT === 0 && hold.mid.active && Math.abs(hold.mid.skipT - 0.3) < 0.02 && hold.let1.active && hold.let1.skipT === 0 &&
+      !hold.skip.active && Math.abs(hold.skip.frames - 30) <= 1 && quiet(hold.after), JSON.stringify({ tap: hold.tap, mid: hold.mid, let1: hold.let1, skip: hold.skip, after: hold.after }));
+    // ENTER held over the goal (a shot charging) and on into the replay: not a hold; a hold begun in
+    // the replay's first 0.4 s: let go; the same key pressed again: a hold
+    const stale = await page.evaluate(() => {
+      const F = 1000 / 60, A = __pf.app, r = __pf.replay.r;
+      const on = __toReplay(0.05, true);
+      __pf.drive(60, F);
+      const fromBefore = { active: __pf.replay.active, skipT: A.skipT, el: r.elapsed };
+      __rpKey('keyup', 'Enter');
+      __pf.replay.end();
+      const on2 = __toReplay(0.1, false);
+      __rpKey('keydown', 'Enter'); __pf.drive(48, F);
+      const guard = { active: __pf.replay.active, skipT: A.skipT, el: r.elapsed };
+      __rpKey('keyup', 'Enter'); __pf.drive(2, F);
+      __rpKey('keydown', 'Enter');
+      let n = 0;
+      while (__pf.replay.active && n < 90) { __pf.drive(1, F); n++; }
+      __rpKey('keyup', 'Enter'); __pf.drive(2, F);
+      return { on, fromBefore, on2, guard, again: { active: __pf.replay.active, frames: n } };
+    });
+    check('replay skip: ENTER held from before the goal into the replay does not count (1 s); a hold begun in its first 0.4 s is let go (0.8 s held); pressed again it skips (0.5 s)',
+      stale.on && stale.fromBefore.active && stale.fromBefore.skipT === 0 && stale.fromBefore.el > 1 && stale.on2 && stale.guard.active && stale.guard.skipT === 0 &&
+      stale.guard.el > 0.85 && !stale.again.active && Math.abs(stale.again.frames - 30) <= 1, JSON.stringify(stale));
+    // ESC skips at once (from 0.4 s in) and does not pause
+    const esc = await page.evaluate(() => {
+      const F = 1000 / 60;
+      const on = __toReplay(0.5, false);
+      __watch();
+      __rpKey('keydown', 'Escape'); __pf.drive(1, F);
+      const one = __pf.replay.active;
+      __rpKey('keyup', 'Escape'); __pf.drive(30, F);
+      return { on, one, after: __watched() };
+    });
+    check('replay skip: ESC skips at once and does nothing else (no pause, no latch)', esc.on && !esc.one && quiet(esc.after), JSON.stringify(esc));
     // a hidden tab ends the replay (and pauses the match, as it always has)
     await page.evaluate(() => __forceGoal());
     const hidOn = await waitActive(true, 6000);
@@ -1386,7 +1468,13 @@ try {
         __forceGoal();
         let f = 0;
         while (!__pf.replay.active && f++ < 300) __pf.drive(1, ms);
-        while (__pf.replay.active && f++ < 2000) __pf.drive(1, ms);
+        // and the skip bar: ENTER (key index 17) held 0.25 s at a time, never long enough to skip
+        let h = 0;
+        while (__pf.replay.active && f++ < 2000) {
+          if (__pf.replay.r.elapsed > 0.5) { h = (h + 1) % 40; __pf.input.down[17] = h < 15 ? 1 : 0; }
+          __pf.drive(1, ms);
+        }
+        __pf.input.down[17] = 0;
       }
     }, [club, MS]);
     const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)');
@@ -1417,7 +1505,23 @@ try {
     for (let i = 0; i < 3; i++) {
       await page.evaluate(() => __forceGoal());
       await waitActive(true, 6000);
-      rwins.push(await sample(() => sleep(6000)));
+      rwins.push(await sample(async () => {
+        // ENTER held in bursts as the replay plays: the skip bar fills to about 0.2 s and empties
+        // (never a skip; frame-paced, so a slow frame cannot stretch a burst)
+        await page.evaluate(() => {
+          const d = __pf.input.down;
+          let off = 0;
+          window.__burst = true;
+          const t = () => {
+            if (!window.__burst) { d[17] = 0; return; }
+            if (d[17]) { if (__pf.app.skipT >= 0.2) { d[17] = 0; off = 0; } } else if (++off >= 20) d[17] = 1;
+            requestAnimationFrame(t);
+          };
+          requestAnimationFrame(t);
+        });
+        await sleep(4500);
+        await page.evaluate(() => { window.__burst = false; });
+      }));
       await page.evaluate(() => __pf.replay.end());
     }
     const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
@@ -1468,8 +1572,8 @@ try {
     }
     const rr = rwins.map((x) => x.perFrame).sort((x, y) => x - y), lr = lwins.map((x) => x.perFrame).sort((x, y) => x - y);
     const rf = rwins.reduce((s, w) => s + w.rf, 0), rfAll = rwins.reduce((s, w) => s + w.frames, 0);
-    check('no per-frame allocations during a goal replay (optimised steady state)', rr[0] < 32 && rf > rfAll * 0.8,
-      `B/frame over three 6 s windows: best ${f1(rr[0])}, median ${f1(rr[1])}, worst ${f1(rr[2])}; pass = best under 32; ${rf}/${rfAll} frames in a replay`);
+    check('no per-frame allocations during a goal replay, the skip bar filling and emptying (optimised steady state)', rr[0] < 32 && rf > rfAll * 0.8,
+      `B/frame over three 4.5 s windows: best ${f1(rr[0])}, median ${f1(rr[1])}, worst ${f1(rr[2])}; pass = best under 32; ${rf}/${rfAll} frames in a replay`);
     check('no per-frame allocations in live play with replays on (optimised steady state)', lr[0] < 32,
       `B/frame over three 6 s windows: best ${f1(lr[0])}, median ${f1(lr[1])}, worst ${f1(lr[2])}; pass = best under 32`);
 

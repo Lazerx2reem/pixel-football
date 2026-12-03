@@ -529,13 +529,19 @@ try {
     const okH = await RH.waitFor(() => __pf.replay.active, null, 6000);
     const okG = await RG.waitFor(() => __pf.guestRp.active, null, 3000);
     await RG.frames(30);
-    const tg = await RG.texts();
+    const tg = await RG.texts(), th = await RH.texts();
     await RG.pal('replay');
+    // the host skips it with a hold (phase 6: SPACE held 0.5 s; a tap does not skip)
     await RH.press('Space');
-    const okEnd = await RG.waitFor(() => !__pf.guestRp.active, null, 3000);
+    await RH.frames(5);
+    const tapOn = await hp.evaluate(() => __pf.replay.active);
+    await hp.keyboard.down('Space');
+    const okEnd = await RG.waitFor(() => !__pf.guestRp.active, null, 4000);
+    await hp.keyboard.up('Space');
     await hp.evaluate(() => { __pf.replay.off = true; });
-    check('the host\'s goal replay plays on the guest (REPLAY on screen), and ends there when the host skips it',
-      okH && okG && /REPLAY/.test(tg) && okEnd, `host ${okH} guest ${okG} ended ${okEnd}`);
+    check('the host\'s goal replay plays on the guest (REPLAY on screen, no skip hint there: only the host skips), and ends there when the host skips it (a tap does not, SPACE held does)',
+      okH && okG && /REPLAY/.test(tg) && !/HOLD/.test(tg) && /HOLD ENTER - SKIP/.test(th) && tapOn && okEnd,
+      `host ${okH} guest ${okG}; hint on the host ${/HOLD ENTER - SKIP/.test(th)}, on the guest ${/HOLD/.test(tg)}; after a tap ${tapOn}; ended ${okEnd}`);
   }
 
   // full time, nothing recorded, the rematch

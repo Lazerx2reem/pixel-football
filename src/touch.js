@@ -6,11 +6,15 @@
 //   touch.textNow = () => string    the name being typed (main.js), for the hidden <input>
 //   touch.update(mode)              once per frame, after input.pollPads(), before the UI:
 //                                   mode TOUCH.PLAY (on the pitch), TOUCH.MENU (title, menus,
-//                                   the pause and result panels) or TOUCH.REPLAY
+//                                   the pause and result panels) or TOUCH.REPLAY (a goal replay:
+//                                   a touch anywhere is a hold, touch.holds)
 //   touch.draw(renderer, atlas)     once per frame after renderer.present(): the stick, the
 //                                   buttons and the pause button over a match (TOUCH.PLAY)
 //   touch.visible                   the controls are showing (main.js tells ui.js: setTouchUi)
 //   touch.bars                      they sit in the letterbox bars (else over the pitch corners)
+//   touch.holds                     touches down now that began in TOUCH.REPLAY (main.js: held
+//                                   for REPLAY.skipHold s, they skip the replay)
+//   touch.letGo()                   every touch down now is ignored until lifted (holds 0)
 //
 // On the pitch: a floating stick under the left thumb (it appears where the thumb lands in the
 // left half, with a dead zone and a clamped radius), PASS / SHOOT / SPRINT / SKILL buttons for
@@ -57,7 +61,7 @@ const TAP_MOVE = 8, TAP_MS = 700;
 const SEEK_MAX = 40;
 
 // roles of a tracked touch
-const R_FREE = 0, R_STICK = 1, R_BTN = 2, R_MENU = 3, R_DONE = 4;
+const R_FREE = 0, R_STICK = 1, R_BTN = 2, R_MENU = 3, R_DONE = 4, R_HOLD = 5;
 const MAXT = 10;
 // queued actions (taps and swipe steps are queued by the event handlers, one handled a frame)
 const Q_KEY = 0, Q_TAP = 1;
@@ -76,6 +80,7 @@ export class Touch {
     this.pad = input.makePadState();
     this.textNow = null;
     this.taps = 0;                      // taps handled (tests)
+    this.holds = 0;                     // tracked touches with the role R_HOLD (a goal replay's skip)
     this.padSeen = input.padPresses;
     // tracked touches
     this.tid = new Int32Array(MAXT).fill(-1);
@@ -129,11 +134,15 @@ export class Touch {
   // Every tracked touch stops acting (it is ignored until lifted); the pad is let go.
   _releaseAll() {
     for (let k = 0; k < MAXT; k++) if (this.tid[k] >= 0) this.role[k] = R_DONE;
+    this.holds = 0;
     this.stick = -1;
     this.held.fill(0);
     const p = this.pad;
     p.mx = 0; p.my = 0; p.pass = false; p.shoot = false; p.sprint = false; p.skill = false;
   }
+
+  // main.js: a goal replay starts, or a hold made in its first OK_GUARD s is let go.
+  letGo() { this._releaseAll(); }
 
   // ---- coordinates -----------------------------------------------------------------------------
   // Client point -> canvas device pixels, into this.cx / this.cy.
@@ -176,7 +185,7 @@ export class Touch {
       this.moved[k] = 0; this.axis[k] = -1;
       this.t0[k] = performance.now();
       this._dev(t, rc);
-      if (this.mode === TOUCH.REPLAY) { this.input.presses++; continue; }       // ends the replay
+      if (this.mode === TOUCH.REPLAY) { this.role[k] = R_HOLD; this.holds++; continue; }   // a skip hold
       if (this.mode === TOUCH.PLAY) { this._startPlay(k); continue; }
       this._shown();
       const o = k * 6;
@@ -244,6 +253,8 @@ export class Touch {
       if (role === R_STICK) {
         this.stick = -1;
         this.pad.mx = 0; this.pad.my = 0;
+      } else if (role === R_HOLD) {
+        if (this.holds > 0) this.holds--;
       } else if (role === R_BTN) {
         const b = this.btn[k];
         if (this.held[b] > 0) this.held[b]--;
