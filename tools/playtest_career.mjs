@@ -11,7 +11,7 @@
 // src/career/flow.js, injected through localStorage and loaded with CONTINUE.
 
 import { chromium } from 'playwright';
-import { frameRecord, frameSummary } from './frame_check.mjs';
+import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -554,22 +554,42 @@ async function runSuite(browser, run, late) {
     await R.pal('pause-menu');
     await sleep(200);
     const t2 = await page.evaluate(() => __pf.app.ticks);
+    // the rows (6.6a): RESUME, TACTIC, SIM TO FULL TIME; frame_check on the panel. DOWN to TACTIC,
+    // ENTER cycles it (still paused); DOWN to SIM, DOWN wraps to RESUME; ENTER resumes with the pick.
+    const lay = () => page.evaluate(() => __pf.layout());
+    const L0 = await lay();
+    const rows0 = L0.items.filter((i) => i.k === 't').map((i) => i.s).join('|');
+    const iss0 = layoutIssues(L0.items, L0.w, L0.h);
     await R.press('ArrowDown');
+    const tc0 = await page.evaluate(() => ({ i: __pf.app.pauseIdx, k: __pf.app.tacPick, side: __pf.match.tactics.cpu[0] === 0 ? 0 : 1 }));
+    await R.pal('pause-menu-tactic');
+    await R.press('Enter', 1, 100);
+    const tc1 = await page.evaluate(() => ({ p: __pf.app.paused, i: __pf.app.pauseIdx, k: __pf.app.tacPick }));
+    await R.press('ArrowDown');
+    const simIdx = await page.evaluate(() => __pf.app.pauseIdx);
+    const L1 = await lay();
+    const iss1 = layoutIssues(L1.items, L1.w, L1.h);
     await R.pal('pause-menu-sim');
-    await R.press('ArrowUp');
+    await R.press('ArrowDown');
+    const wrap = await page.evaluate(() => __pf.app.pauseIdx);
     await R.press('Enter', 1, 150);                      // RESUME
     const p2 = await page.evaluate(() => ({ p: __pf.app.paused, s: __pf.app.screen }));
+    const tc2 = await page.evaluate((t) => ({ cur: __pf.match.tactics.cur[t], same: __pf.match.teams[t].skill === __pf.match.tactics.sets[t][__pf.match.tactics.cur[t]], stamina: __pf.match.stamina }), tc0.side);
+    R.check('career pause rows: RESUME, TACTIC, SIM TO FULL TIME (no QUIT); TACTIC cycles on ENTER without resuming, applies on RESUME; UP / DOWN wrap; frame_check clean',
+      /PAUSED\|RESUME\|(>\|<\|)?TACTIC\|(DEFENSIVE|BALANCED|ATTACKING)\|SIM TO FULL TIME/.test(rows0) && !/QUIT/.test(rows0) && iss0.length === 0 && iss1.length === 0 &&
+      tc0.i === 1 && tc1.p && tc1.i === 1 && tc1.k === (tc0.k + 1) % 3 && simIdx === 2 && wrap === 0 && !p2.p && tc2.cur === tc1.k && tc2.same && tc2.stamina,
+      `${rows0}; ${JSON.stringify({ tc0, tc1, simIdx, wrap, tc2 })}; ${iss0.concat(iss1).slice(0, 3).join('; ')}`);
     // A pad's START sets PAUSE and OK in the same frame: with SIM TO FULL TIME selected it
     // must only resume (PAUSE is read first), and the menu reopens on RESUME.
     await R.press('Escape', 1, 150);
-    await R.press('ArrowDown');
+    await R.press('ArrowUp');                            // wraps to SIM TO FULL TIME
     const idxStart = await page.evaluate(() => __pf.app.pauseIdx);
     await page.evaluate(() => { __pf.input.ui[6] = 1; __pf.input.ui[4] = 1; });   // UI.PAUSE + UI.OK
     await sleep(150);
     const p3 = await page.evaluate(() => ({ p: __pf.app.paused, s: __pf.app.screen, i: __pf.app.pauseIdx, round: __pf.career.state.round }));
     await R.press('Escape', 1, 150);
     const idxReopen = await page.evaluate(() => __pf.app.pauseIdx);
-    await R.press('ArrowDown');
+    await R.press('ArrowUp');                            // SIM TO FULL TIME
     const idx = await page.evaluate(() => __pf.app.pauseIdx);
     const minute = await page.evaluate(() => {
       const m = __pf.match, hs = m.halfSeconds;
@@ -583,9 +603,9 @@ async function runSuite(browser, run, late) {
         played: f ? f.played : -1, simFrom: f ? f.simFrom : -1 };
     });
     R.check('pause menu: RESUME / SIM TO FULL TIME (sim frozen while paused, RESUME resumes)',
-      p1.p && p1.i === 0 && t2 === p1.t && !p2.p && p2.s === 1 && idx === 1, `paused ${p1.p}, ticks ${p1.t} -> ${t2}, resumed ${!p2.p}`);
+      p1.p && p1.i === 0 && t2 === p1.t && !p2.p && p2.s === 1 && idx === 2, `paused ${p1.p}, ticks ${p1.t} -> ${t2}, resumed ${!p2.p}`);
     R.check('pause menu: PAUSE + OK together (pad START) on SIM TO FULL TIME resumes; menu reopens on RESUME',
-      idxStart === 1 && !p3.p && p3.s === 1 && p3.i === 0 && p3.round === round0 && idxReopen === 0,
+      idxStart === 2 && !p3.p && p3.s === 1 && p3.i === 0 && p3.round === round0 && idxReopen === 0,
       `index before ${idxStart}, paused after ${p3.p}, screen ${p3.s}, round ${p3.round}, reopened on ${idxReopen}`);
     R.check("pause -> SIM TO FULL TIME ends on the report with app.paused false, round +1, played 2 from the minute reached",
       rep && a.paused === false && a.app === 2 && a.round === round0 + 1 && a.live === 0 && a.played === 2 && a.simFrom === minute,
@@ -927,8 +947,8 @@ async function runSuite(browser, run, late) {
       const st = __pf.career.state, f = st.report && st.report.fixture;
       return { round: st.round, live: st.live, played: f ? f.played : -1, pens: f && f.pens ? f.pens.slice() : null, hg: f ? f.hg : -1, ag: f ? f.ag : -1, paused: __pf.app.paused };
     });
-    R.check('cup tie: pause in the shoot-out reads SIM SHOOT-OUT; choosing it commits a simulated shoot-out (played 1, level score kept)',
-      /SIM SHOOT-OUT/.test(ptext) && !/SIM TO FULL TIME/.test(ptext) && rep && !sim.paused && sim.round === b.ft.round + 1 && sim.live === 0 && sim.played === 1 &&
+    R.check('cup tie: pause in the shoot-out reads SIM SHOOT-OUT (no TACTIC row); choosing it commits a simulated shoot-out (played 1, level score kept)',
+      /SIM SHOOT-OUT/.test(ptext) && !/SIM TO FULL TIME/.test(ptext) && !/TACTIC/.test(ptext) && rep && !sim.paused && sim.round === b.ft.round + 1 && sim.live === 0 && sim.played === 1 &&
       sim.hg === sim.ag && Array.isArray(sim.pens) && sim.pens[0] !== sim.pens[1],
       `pause rows '${ptext}', report ${sim.hg}-${sim.ag} pens ${sim.pens && sim.pens.join('-')}, played ${sim.played}`);
     await R.waitGuard();
@@ -1179,7 +1199,7 @@ async function runSuite(browser, run, late) {
     R.check(`every screen palette-exact (${R.pals.length} screens)`, offs.length === 0,
       offs.length ? offs.map((p) => `${p.label}: ${p.off} off-palette px, ${p.used} colours`).join(' | ') : `${R.pals.map((p) => p.label).join(' ')}`);
     const need = ['root', 'wiz-type', 'wiz-diff', 'wiz-club', 'wiz-confirm', 'wiz-pos', 'wiz-look', 'wiz-name', 'wiz-proclub', 'hub', 'squad', 'card',
-      'table', 'fixtures', 'cup', 'stats', 'transfers', 'pro', 'confirm-quicksim', 'prematch-home', 'prematch-away', 'match-home', 'result-home', 'pause-menu',
+      'table', 'fixtures', 'cup', 'stats', 'transfers', 'pro', 'confirm-quicksim', 'prematch-home', 'prematch-away', 'match-home', 'result-home', 'pause-menu', 'pause-menu-tactic', 'pause-menu-sim',
       'report-home-p1', 'report-home-p2', 'review-table', 'review-awards', 'review-dev', 'review-retired', 'review-offers', 'review5-end', 'summary',
       'squad-gk-confirm', 'squad-out-of-position', 'squad-rotate-off', 'transfers-row', 'transfers-card', 'report-simulated-rest', 'root-after-hub-esc',
       'wiz-name-max', 'hub-tired', 'confirm-quicksim-tired', 'mid-stats', 'mid-prematch', 'review5-awards',
