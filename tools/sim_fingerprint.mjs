@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMatch, stepMatch, makeInputSlot, setTactic } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, setTactic, queueSub } from '../src/sim/match.js';
 import { ST } from '../src/sim/defs.js';
 import { AI } from '../src/config.js';
 import { conditions } from '../src/weather.js';
@@ -54,6 +54,10 @@ function hashState(h, m) {
   if (m.fouls !== null) { h = mix(h, m.fouls[0]); h = mix(h, m.fouls[1]); }   // fouls cases only
   if (m.stamina) for (const p of m.players) h = mix(h, p.sta);                // stamina cases only
   if (m.tactics !== null) { h = mix(h, m.tactics.cur[0]); h = mix(h, m.tactics.cur[1]); }   // tactics cases only
+  if (m.bench !== null) {                                                     // bench cases only
+    for (let gi = 0; gi < 10; gi++) h = mix(h, m.bench.occ[gi]);
+    h = mix(h, m.bench.made[0]); h = mix(h, m.bench.made[1]);
+  }
   return h;
 }
 
@@ -119,20 +123,25 @@ function run(c, cel) {
       if (c.feel) opts.feel = true;
       if (c.stamina) opts.stamina = true;
       if (c.autoSwitch) opts.autoSwitch = c.autoSwitch;
+      if (c.bench) opts.bench = spec.bench;
     } else {
       const sk = c.skills || (c.mode === 'demo' ? ['normal', 'normal'] : ['mate', c.difficulty]);
       opts.tactics = [tacticProfiles(AI[sk[0]]), tacticProfiles(AI[sk[1]])];
     }
   }
   if (c.start) opts.start = c.start;
+  if (c.bench === 'plain') opts.bench = Teams.plainBench();
+  if (c.lock) opts.lock = c.lock;
   const m = createMatch(opts);
   let h = 2166136261, guard = 0, outside = 0, goalTicks = 0;
   while (m.state !== ST.FULLTIME) {
     if (m.state === ST.HALFTIME && (c.seed & 1)) m.skip = true;
     const held = cel !== undefined && m.state === ST.GOAL;      // --celebrate: pads still in the goal state
     if (c.mode !== 'demo' && !held) { drive(p0); if (c.mode === '2p' || c.coop) drive(p1); }
-    // the pause menu's change; --celebrate counts ticks outside the goal state (it is longer with celebrations)
-    if (c.switchAt) { const tk = cel === undefined ? m.tick : m.tick - goalTicks; for (const [at, t, k] of c.switchAt) if (tk === at) setTactic(m, t, k); }
+    // the pause menu's changes; --celebrate counts ticks outside the goal state (it is longer with celebrations)
+    const tk = cel === undefined ? m.tick : m.tick - goalTicks;
+    if (c.switchAt) for (const [at, t, k] of c.switchAt) if (tk === at) setTactic(m, t, k);   // the TACTIC row
+    if (c.subAt) for (const [at, t, gi, pin] of c.subAt) if (tk === at) queueSub(m, t, gi, pin);   // the SUBS panel's pick
     stepMatch(m);
     if (cel === undefined) { if (m.tick % 600 === 0) h = hashState(h, m); }
     else if (m.state === ST.GOAL) goalTicks++;
@@ -198,6 +207,14 @@ cases.push({ id: 'tactics/1p', mode: '1p', difficulty: 'hard', seed: 10313, feel
 cases.push({ id: 'tactics/coop', mode: '1p', difficulty: 'easy', seed: 10331, feel: true, coop: true, stamina: true, tactics: true, switchAt: [[5000, 0, 0]] });
 cases.push({ id: 'tactics/demo', mode: 'demo', difficulty: 'normal', seed: 10357, stamina: true, tactics: true });
 cases.push({ id: 'tactics/club', mode: '1p', difficulty: 'normal', seed: 10369, feel: true, stamina: true, tactics: true, club: [3, 11], autoSwitch: [true, false] });
+// Opt-in substitutions (createMatch bench; docs/specs/phase6-6b-subs.md), appended after the 69
+// above: a club match (the squad's three on the bench) with the human's picks queued and the CPU's
+// late subs; a plain 1P match (teams.js plainBench) with fouls; co-op; lock mode (the manager subs
+// the pro's side). Each has at least one CPU sub.
+cases.push({ id: 'subs/club', mode: '1p', difficulty: 'normal', seed: 10401, feel: true, fouls: true, stamina: true, tactics: true, club: [3, 11], bench: 'club', subAt: [[2400, 0, 4, 12], [2400, 0, 1, 11]] });
+cases.push({ id: 'subs/1p', mode: '1p', difficulty: 'hard', seed: 10433, feel: true, fouls: true, stamina: true, tactics: true, bench: 'plain', subAt: [[4000, 0, 3, 12]] });
+cases.push({ id: 'subs/coop', mode: '1p', difficulty: 'normal', seed: 10459, feel: true, coop: true, stamina: true, tactics: true, bench: 'plain', subAt: [[7000, 0, 0, 10]] });
+cases.push({ id: 'subs/lock', mode: '1p', difficulty: 'normal', seed: 10487, feel: true, fouls: true, stamina: true, bench: 'plain', lock: [3, -1] });
 
 if (process.argv.includes('--celebrate')) {
   let bad = 0, goals = 0, extra = 0, seen = 0;

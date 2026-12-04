@@ -11,7 +11,8 @@
 //     poss        Int32Array(2) possession ticks
 //     pct         Int32Array(2) possession %, adding up to 100 (50/50 with no possession)
 //     onTarget, passes, passOk, tackles, intercepts   Int32Array(2) per team
-//     potm        player of the match gi (0..9) or -1; potmTeam; potmRating (tenths)
+//     potm        player of the match gi (0..9) or -1; potmTeam; potmRating (tenths); potmName
+//                 his name with a bench (substitutions: '' without one, the page reads m.pname)
 //   }
 //
 // Shots, saves and goals come straight from the match (m.shots, m.saves, m.score). The rest
@@ -19,10 +20,13 @@
 // excluded) plus the opposing keeper's saves from a shot (pstat SAVES counts only saves from
 // a shot), capped at the shots. Player of the match: the career match rating
 // (src/career/model.js matchRating, the weights career reports use), highest first; ties go
-// to more goals, then more assists, then the winning side.
+// to more goals, then more assists, then the winning side. With a bench (m.bench) per person who
+// played (sim/match.js benchStats: his own spells' stats, rated in the slot he played): potm is
+// the slot he played in, potmName his name.
 
 import { ST, PSTAT, PSTAT_N } from './sim/defs.js';
 import { matchRating } from './career/model.js';
+import { benchStats, personLabel, NPERS } from './sim/match.js';
 
 export function createStats() {
   const s = {
@@ -35,7 +39,7 @@ export function createStats() {
     tackles: new Int32Array(2),
     intercepts: new Int32Array(2),
     ratings: new Int32Array(10),
-    potm: -1, potmTeam: 0, potmRating: 0,
+    potm: -1, potmTeam: 0, potmRating: 0, potmName: '',
     reset, tick, finish,
   };
 
@@ -43,7 +47,7 @@ export function createStats() {
     s.ready = false;
     s.poss.fill(0); s.pct.fill(0); s.onTarget.fill(0); s.passes.fill(0); s.passOk.fill(0);
     s.tackles.fill(0); s.intercepts.fill(0); s.ratings.fill(0);
-    s.potm = -1; s.potmTeam = 0; s.potmRating = 0;
+    s.potm = -1; s.potmTeam = 0; s.potmRating = 0; s.potmName = '';
   }
 
   function tick(m) {
@@ -80,7 +84,26 @@ export function createStats() {
     s.potm = best;
     s.potmTeam = best < 5 ? 0 : 1;
     s.potmRating = best >= 0 ? s.ratings[best] : 0;
+    s.potmName = '';
+    if (m.bench !== null && m.bench !== undefined) potmPerson(m, win);
     s.ready = true;
+  }
+
+  // substitutions: the player of the match per person (each his own spells), not per slot
+  function potmPerson(m, win) {
+    const bs = benchStats(m);
+    let best = -1, bestKey = -1, bestRat = 0;
+    for (let pi = 0; pi < NPERS; pi++) {
+      const gi = bs.slot[pi];
+      if (gi < 0) continue;
+      const t = bs.team[pi], o = pi * PSTAT_N, ps = bs.pstat;
+      const rat = matchRating(ps.subarray(o, o + PSTAT_N), gi % 5, m.score[t], m.score[1 - t]);
+      const key = ((rat * 64 + Math.min(ps[o + PSTAT.GOALS], 63)) * 64 + Math.min(ps[o + PSTAT.ASSISTS], 63)) * 2 + (t === win ? 1 : 0);
+      if (key > bestKey) { bestKey = key; best = pi; bestRat = rat; }
+    }
+    if (best < 0) return;
+    s.potm = bs.slot[best]; s.potmTeam = bs.team[best]; s.potmRating = bestRat;
+    s.potmName = personLabel(m.bench.name, best);
   }
 
   return s;

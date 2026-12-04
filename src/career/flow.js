@@ -23,8 +23,9 @@
 // (why = short uppercase reason for the UI) and leave the state untouched when refused.
 
 import { Rng } from '../sim/rng.js';
-import { createMatch, stepMatch } from '../sim/match.js';
+import { createMatch, stepMatch, benchStats, NPERS } from '../sim/match.js';
 import { ST, PSTAT, PSTAT_N } from '../sim/defs.js';
+import { SUBS } from '../config.js';
 import { PEN_ORDER, skipPens } from '../sim/pens.js';
 import {
   CLUBS, LOOKS, FIRST_NAMES, fixtureKits, kitSpec, ROUND_LABELS, ROUND_KIND, ROUNDS, SEASONS,
@@ -34,7 +35,7 @@ import {
 import {
   overall, slotOverall, effOverall, valueOf, makePlayer, makePro, teamSetup, humanProfile,
   difficultyProfile, matchRating, develop, retires, proXp, XP_PER_POINT, proWage,
-  TACTICS_ENABLED, SLOT_POS, tacticOf,
+  TACTICS_ENABLED, SLOT_POS, tacticOf, slotMods,
 } from './model.js';
 import {
   drawSeats, leagueFromSeats, drawCup, roundFixtures, cupAfterRound, tieWinner, matchSeed,
@@ -870,8 +871,15 @@ function buildSpec(state, fi, fx, human) {
     // tactics = each side's starting tactic (its club's), tacSets = its profile at each tactic as
     // `profiles` builds it, aiTacSets = the plain ones as `aiProfiles` (see leftTactics)
     tactics: null, tacSets: null, aiTacSets: null,
+    // and substitutions (createMatch `bench`, main.js): bench = per side up to 3 { spd, aim, pow,
+    // pas, tak, sheet, pos, name } (benchOf; sheet 10 + t * 3 + j), benchPids their player ids,
+    // benchKits [6] their kits by sheet - 10 (null where a side has fewer)
+    bench: null, benchPids: null, benchKits: null,
   };
-  if (human >= 0) { out.tactics = []; out.tacSets = []; out.aiTacSets = []; }
+  if (human >= 0) {
+    out.tactics = []; out.tacSets = []; out.aiTacSets = [];
+    out.bench = []; out.benchPids = []; out.benchKits = [null, null, null, null, null, null];
+  }
   for (let t = 0; t < 2; t++) {
     const c = t ? a : h, club = state.clubs[c], lu = lineupOf(state, c);
     const ps = lu.map(pid => P[pid]);
@@ -901,10 +909,41 @@ function buildSpec(state, fi, fx, human) {
         set.push(played(pr)); ai.push(pr);
       }
       out.tactics.push(tc); out.tacSets.push(set); out.aiTacSets.push(ai);
+      const bl = benchOf(state, c, lu), row = [];
+      for (let j = 0; j < bl.length; j++) {
+        const p = P[bl[j]], keeper = p.pos === 0, md = slotMods(p, keeper, false);
+        row.push({ spd: md.spd, aim: md.aim, pow: md.pow, pas: md.pas, tak: md.tak, sheet: 10 + t * 3 + j, pos: p.pos, name: dispName(p) });
+        out.benchKits[t * 3 + j] = kitSpec(keeper ? gk : kit, LOOKS[p.look], keeper);
+      }
+      out.bench.push(row); out.benchPids.push(bl);
     }
     if (human === t && state.mode === 'player') out.lock[t] = lu.indexOf(state.proId);
   }
   return out;
+}
+
+// A played fixture's substitutes for club c (line-up lu): up to 3 of the squad who do not start and
+// can play (not injured or banned): the best keeper, defender and forward (effective overall at
+// their own slot type), then the best of the rest, outfielders first; listed keeper, defenders,
+// forwards (squad order on ties).
+function benchOf(state, c, lu) {
+  const P = state.players;
+  const free = state.clubs[c].squad.filter(pid => lu.indexOf(pid) < 0 && !isOut(state, pid) && !isProId(state, pid));
+  const val = pid => effOverall(P[pid], P[pid].pos === 0 ? 0 : P[pid].pos === 1 ? 1 : 3, false);
+  const best = (ok) => {
+    let b = -1, bv = -1;
+    for (const pid of free) { if (out.indexOf(pid) >= 0 || !ok(P[pid])) continue; const v = val(pid); if (v > bv) { bv = v; b = pid; } }
+    return b;
+  };
+  const out = [];
+  for (const pos of [0, 1, 2]) { const b = best(p => p.pos === pos); if (b >= 0) out.push(b); }
+  while (out.length < 3) {
+    let b = best(p => p.pos !== 0);
+    if (b < 0) b = best(() => true);
+    if (b < 0) break;
+    out.push(b);
+  }
+  return out.map((pid, i) => [P[pid].pos, i, pid]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 }
 
 export function matchSpec(state) {
@@ -935,7 +974,29 @@ export function summarize(m) {
     score: [m.score[0], m.score[1]], shots: [m.shots[0], m.shots[1]], saves: [m.saves[0], m.saves[1]],
     pstat: Array.from(m.pstat), goals,
     ctrlShare: [pt > 0 ? m.ctrlTicks[0] / pt : 0, pt > 0 ? m.ctrlTicks[1] / pt : 0],
+    persons: personsOf(m),
   };
+}
+
+// A match with substitutions (m.bench): every person's part (match.js benchStats), as plain
+// arrays: slot (the gi he played in, -1 never on), share (of the match he was on), on (the minute
+// he came on; 0 a starter), pstat (PSTAT_N per person), scorer / assist (the person for each goal,
+// as goals[k].scorer / assist by gi) and occ (who was in each slot at the end). null without one.
+function personsOf(m) {
+  const st = benchStats(m);
+  if (st === null) return null;
+  return {
+    slot: Array.from(st.slot), share: Array.from(st.share), on: Array.from(st.on), pstat: Array.from(st.pstat),
+    scorer: Array.from(st.scorer), assist: Array.from(st.assist), occ: Array.from(m.bench.occ),
+  };
+}
+
+// The player id of person pi in a played fixture's spec (pids by gi, then benchPids), or -1.
+function personPid(sp, pi) {
+  if (pi >= 0 && pi < 10) return sp.pids[pi];
+  if (pi < 10 || pi >= NPERS || !sp.benchPids) return -1;
+  const B = SUBS.bench, t = pi - 10 < B ? 0 : 1, j = pi - 10 - t * B, row = sp.benchPids[t];
+  return row && j < row.length ? row[j] : -1;
 }
 
 function runToEnd(m) {
@@ -1050,7 +1111,9 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
       if (pid >= 0 && mine.indexOf(pid) < 0 && outWhy(state, pid)) addNews(state, `${dispName(P[pid])} ${outWhy(state, pid)} - ${dispName(P[mine[s]])} PLAYS`, news);
     }
   }
-  const fit0 = [], tackles = [];        // per fixture: kick-off fitness and tackles, by engine slot
+  // per fixture: the players who played (sp.pids by engine slot, then any subs), their kick-off
+  // fitness and tackles
+  const who = [], fit0 = [], tackles = [];
   const report = {
     season: state.season, round, label: ROUND_LABELS[round], kind, fixture: null,
     results: [], pos: 0, gate: 0, xp: 0, points: 0, wage: 0, news,
@@ -1062,26 +1125,37 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
     if (kind !== 'L' && hg === ag && sp === spec && played && playedPens) {
       pens = [playedPens[0], playedPens[1]];     // the shoot-out the user played
     } else if (kind !== 'L' && hg === ag) {
-      // the fives that played (sp.pids: the stored line-ups unless a starter was covered)
-      const lh = sp.pids.slice(0, 5), la = sp.pids.slice(5, 10);
+      // the fives that played (sp.pids: the stored line-ups unless a starter was covered; with
+      // substitutions, the five on the pitch at the end)
+      const ps = sum.persons, end = ps ? ps.occ.map(pi => personPid(sp, pi)) : sp.pids;
+      const lh = end.slice(0, 5), la = end.slice(5, 10);
       pens = shootout(sp.seed, PEN_ORDER.map(s => P[lh[s]].sho), P[lh[0]].gk, PEN_ORDER.map(s => P[la[s]].sho), P[la[0]].gk);
     }
-    const goals = sum.goals.map(g => ({
-      t: g.t, pid: g.scorer >= 0 && g.scorer < 10 ? sp.pids[g.scorer] : -1,
-      aid: g.assist >= 0 && g.assist < 10 ? sp.pids[g.assist] : -1, min: clampi(g.min, 1, 90), og: g.og ? 1 : 0,
+    // (with substitutions the person on the pitch at the time: sum.persons.scorer / assist)
+    const pg = sum.persons;
+    const goals = sum.goals.map((g, k) => ({
+      t: g.t, pid: pg ? personPid(sp, pg.scorer[k]) : g.scorer >= 0 && g.scorer < 10 ? sp.pids[g.scorer] : -1,
+      aid: pg ? personPid(sp, pg.assist[k]) : g.assist >= 0 && g.assist < 10 ? sp.pids[g.assist] : -1, min: clampi(g.min, 1, 90), og: g.og ? 1 : 0,
     }));
     const r = { h: sp.home, a: sp.away, hg, ag, pens, goals };
     res.push(r);
     report.results.push({ h: r.h, a: r.a, hg, ag, pens });
-    // player stats, ratings, fitness
-    const ratings = [], f0 = [], tk = [];
-    fit0.push(f0); tackles.push(tk);
-    for (let gi = 0; gi < 10; gi++) {
-      const t = gi < 5 ? 0 : 1, slot = gi % 5, p = P[sp.pids[gi]];
+    // player stats, ratings, fitness: the ten starters by gi (as sp.pids), then (a played match
+    // with substitutions) each sub who came on. With substitutions every person counts only his
+    // own spell (sum.persons), and loses fitness for the share of the match he played: a sub who
+    // played 20 minutes less than a starter, an unused one none (he is not in the list).
+    const ratings = [], f0 = [], tk = [], ids = sp.pids.slice(), subs = [];
+    fit0.push(f0); tackles.push(tk); who.push(ids);
+    const per = sum.persons;
+    const n = per ? 10 + per.slot.slice(10).filter(x => x >= 0).length : 10;
+    for (let k = 0, pi = 0; k < n; k++, pi++) {
+      if (k >= 10) { while (per.slot[pi] < 0) pi++; ids.push(personPid(sp, pi)); }
+      const gi = k < 10 ? k : per.slot[pi], t = gi < 5 ? 0 : 1, slot = gi % 5, p = P[ids[k]];
       const gf = t ? ag : hg, ga = t ? hg : ag;
-      const row = sum.pstat.slice(gi * PSTAT_N, gi * PSTAT_N + PSTAT_N);
+      const row = per ? per.pstat.slice(pi * PSTAT_N, pi * PSTAT_N + PSTAT_N) : sum.pstat.slice(gi * PSTAT_N, gi * PSTAT_N + PSTAT_N);
       const rat = matchRating(row, slot, gf, ga);
-      ratings.push(rat);
+      if (k < 10) ratings.push(rat);
+      else subs.push({ pid: p.id, gi, rat, min: clampi(per.on[pi], 1, 90) });
       f0.push(p.fit); tk.push(row[PSTAT.TACKLES]);
       const s = p.s, c = p.c;
       s.apps++; c.apps++;
@@ -1090,7 +1164,8 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
       s.rat += rat; c.rat += rat;
       s.saves += row[PSTAT.SAVES];
       if (slot === 0 && ga === 0) s.cs++;
-      if (!isProId(state, p.id)) p.fit = Math.max(0, p.fit - (slot === 0 ? FITNESS.LOSS_GK : FITNESS.LOSS));
+      const loss = slot === 0 ? FITNESS.LOSS_GK : FITNESS.LOSS;
+      if (!isProId(state, p.id)) p.fit = Math.max(0, p.fit - (per ? Math.round(loss * per.share[pi]) : loss));
       if (isProId(state, p.id)) {
         const share = sp === spec && played ? sum.ctrlShare[t] : 0;
         const xp = proXp(rat, Math.sign(gf - ga), share);
@@ -1118,7 +1193,7 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
         fi, home: r.h, away: r.a, hg, ag, pens, human: spec.human,
         played: played ? (simFrom >= 0 ? 2 : 1) : 0, simFrom: played && simFrom >= 0 ? simFrom : 0,
         goals: goals.slice(), shots: sum.shots.slice(), saves: sum.saves.slice(),
-        pids: sp.pids.slice(), ratings,
+        pids: sp.pids.slice(), ratings, subs,
       };
       addNews(state, `${kind !== 'L' ? 'CUP ' : ''}${ROUND_LABELS[round]}: ${scoreLine(r)}`, news);
     } else if (kind !== 'L') {
@@ -1137,7 +1212,7 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
     }
     if (kind === 'F' && res.length && res[0].h !== uc && res[0].a !== uc) addNews(state, `${CLUBS[tieWinner(res[0])].code} WIN THE CUP`, news);
   }
-  injuriesAndBans(state, rng, specs, fit0, tackles, news);
+  injuriesAndBans(state, rng, specs, who, fit0, tackles, news);
   // recovery, pro wage, CPU line-ups
   for (const p of P) {
     if (p.club === -2) continue;
@@ -1160,7 +1235,7 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
 // then each player who played (CPU sides too, never the pro) may be injured (more likely the
 // more tired he kicked off) and booked from his tackles (3 bookings -> 1-match ban; a rare
 // straight red -> 2). News of the user's club go into the report.
-function injuriesAndBans(state, rng, specs, fit0, tackles, news) {
+function injuriesAndBans(state, rng, specs, who, fit0, tackles, news) {
   const P = state.players, E = EXTRAS, uc = state.userClub;
   const playedClubs = [];
   for (const sp of specs) playedClubs.push(sp.home, sp.away);
@@ -1169,9 +1244,9 @@ function injuriesAndBans(state, rng, specs, fit0, tackles, news) {
     if (p.ban > 0 && p.club >= 0 && playedClubs.indexOf(p.club) >= 0) p.ban--;
   }
   for (let fi = 0; fi < specs.length; fi++) {
-    const sp = specs[fi];
-    for (let gi = 0; gi < 10; gi++) {
-      const pid = sp.pids[gi], p = P[pid];
+    const ids = who[fi];
+    for (let gi = 0; gi < ids.length; gi++) {
+      const pid = ids[gi], p = P[pid];
       if (isProId(state, pid)) continue;
       const mine = p.club === uc;
       if (rng.next() < injuryChance(fit0[fi][gi])) {

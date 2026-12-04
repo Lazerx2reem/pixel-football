@@ -2,17 +2,17 @@
 //   frame(): poll input -> fixed 60 Hz sim ticks (accumulator) -> one interpolated draw.
 // The loop itself allocates nothing; everything it touches is created once here.
 
-import { DT, MAX_STEPS_PER_FRAME, TEAM_INFO, REPLAY, AI } from './config.js';
+import { DT, MAX_STEPS_PER_FRAME, TEAM_INFO, REPLAY, AI, SUBS } from './config.js';
 import { Renderer } from './renderer.js';
 import { Scene } from './scene.js';
 import { Input, UI, RUMBLE, OK_GUARD } from './input.js';
 import { loadKeys } from './keys.js';
 import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
-import { createMatch, stepMatch, matchOver, stageFoul, setTactic } from './sim/match.js';
+import { createMatch, stepMatch, matchOver, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
 import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi,
-  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW } from './ui.js';
+  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG } from './ui.js';
 import { Touch, TOUCH } from './touch.js';
 import { createCareerUi } from './career/ui.js';
 import { matchOpts } from './career/flow.js';
@@ -208,6 +208,10 @@ async function boot() {
     pRows: new Uint8Array(4),   // pause menu: its rows this frame (PAUSE_ROW kinds; ui.js pauseRows)
     pRowsN: 0,
     tacPick: 1,           // pause menu: the TACTIC row's choice (0..2), applied when play resumes
+    // pause menu -> SUBS (substitutions, m.bench): the panel is open; its step (0 who comes off, 1
+    // who comes on, 2 confirm), cursor, the picks (slot gi off, person on), and a message
+    // (SUB_MSG index) shown until subMsgT (app.time); on the pause menu itself for the lock refusal
+    subsOpen: false, subStep: 0, subIdx: 0, subOff: -1, subOn: -1, subMsg: 0, subMsgT: 0.5,
     pens0: -1, pens1: -1, // the shoot-out shown when level at full time (career: the report's;
                           // 1P / 2P: the one played, m.pensScore)
     committed: false,     // career: this match's result is in the career (playRound + save)
@@ -256,6 +260,7 @@ async function boot() {
     hostPaused: false,    // guest: the host has paused
     guestEvPending: false,  // guest: events in the shadow's m.ev not yet read by the commentary
   };
+  app.subMsgT = 0;
   const frameMs = new Float32Array(FT_RING);     // rAF-to-rAF interval
   const workMs = new Float32Array(FT_RING);      // time spent inside frame()
   let ftI = 0;
@@ -347,7 +352,10 @@ async function boot() {
     o.stamina = true;
     o.tactics = spec.tacSets;
     o.tactic = [tacticOf(spec.tactics[0]), tacticOf(spec.tactics[1])];
+    if (spec.bench) o.bench = spec.bench;     // substitutions (createMatch `bench`)
   }
+  // A club / career spec's kits by sheet: the ten starters', then the substitutes' (sheets 10-15).
+  function specKits(spec) { return spec.benchKits ? spec.kits.concat(spec.benchKits) : spec.kits; }
 
   function startMatch(mode, difficulty, opts) {
     // Back to the default kits, camera and keys after a career match.
@@ -394,6 +402,7 @@ async function boot() {
       if (!(opts && opts.stamina === false)) o.stamina = true;
       const sk = o.skills || ['mate', difficulty || 'normal'];
       if (!(opts && opts.tactics === false)) o.tactics = [tacticProfiles(AI[sk[0]]), tacticProfiles(AI[sk[1]])];
+      if (!(opts && opts.bench === false)) o.bench = Teams.plainBench();     // substitutions
     }
     // Weather only when asked for (tests: opts.weather / opts.time names); the attract match
     // and a plain start are CLEAR NIGHT, with no option passed to the engine. Tests may ask for
@@ -489,7 +498,7 @@ async function boot() {
     if (!spec) { toTitle(); return; }
     const same = kitsPainted && app.teamSpec !== null && app.teamSpec.home === spec.home && app.teamSpec.away === spec.away;
     if (!same) {
-      paintKits(atlasCanvas, spec.kits);
+      paintKits(atlasCanvas, specKits(spec));
       renderer.updateTexture(atlas, atlasCanvas);
       kitsPainted = true;
     }
@@ -526,7 +535,7 @@ async function boot() {
 
   // A career fixture (spec from the career UI, which has set state.live and saved).
   function startCareerMatch(spec) {
-    paintKits(atlasCanvas, spec.kits);
+    paintKits(atlasCanvas, specKits(spec));
     renderer.updateTexture(atlas, atlasCanvas);
     kitsPainted = true;
     scene.keepFocus = spec.lock[spec.human] >= 0;
@@ -582,7 +591,7 @@ async function boot() {
   // weather (seeded from the match) are built here, once, at kick-off.
   function startTournamentMatch(x) {
     const spec = x.spec;
-    paintKits(atlasCanvas, spec.kits);
+    paintKits(atlasCanvas, specKits(spec));
     renderer.updateTexture(atlas, atlasCanvas);
     kitsPainted = true;
     const two = x.mode === '2p', coop = x.mode === 'coop';
@@ -869,10 +878,22 @@ async function boot() {
     const humans = career ? [app.side === 0, app.side === 1] : app.mode === '2p' ? [true, true] : [true, false];
     const name = (gi) => (pn && gi >= 0 && gi < 10 && typeof pn[gi] === 'string' ? pn[gi] : '');
     const goals = [];
-    for (let i = 0; i < g.n && i < g.team.length; i++) goals.push({ t: g.team[i], name: g.og[i] ? '' : name(g.scorer[i]), og: !!g.og[i], chip: !!g.chip[i] });
     const players = [];
-    for (let gi = 0; gi < 10; gi++) {
-      players.push({ t: gi < 5 ? 0 : 1, name: name(gi), goals: ps[gi * PSTAT_N + PSTAT.GOALS], assists: ps[gi * PSTAT_N + PSTAT.ASSISTS] });
+    const bs = benchStats(m);
+    if (bs !== null) {
+      // substitutions: per person (each his own spells), everyone who played
+      const bn = m.bench.name;
+      const pname = (pi) => (bn !== null && pi >= 0 && typeof bn[pi] === 'string' ? bn[pi] : '');
+      for (let i = 0; i < g.n && i < g.team.length; i++) goals.push({ t: g.team[i], name: g.og[i] ? '' : pname(bs.scorer[i]), og: !!g.og[i], chip: !!g.chip[i] });
+      for (let pi = 0; pi < NPERS; pi++) {
+        if (bs.slot[pi] < 0) continue;
+        players.push({ t: bs.team[pi], name: pname(pi), goals: bs.pstat[pi * PSTAT_N + PSTAT.GOALS], assists: bs.pstat[pi * PSTAT_N + PSTAT.ASSISTS] });
+      }
+    } else {
+      for (let i = 0; i < g.n && i < g.team.length; i++) goals.push({ t: g.team[i], name: g.og[i] ? '' : name(g.scorer[i]), og: !!g.og[i], chip: !!g.chip[i] });
+      for (let gi = 0; gi < 10; gi++) {
+        players.push({ t: gi < 5 ? 0 : 1, name: name(gi), goals: ps[gi * PSTAT_N + PSTAT.GOALS], assists: ps[gi * PSTAT_N + PSTAT.ASSISTS] });
+      }
     }
     let clubs = null, stars = null, difficulty = -1;
     if (career && app.careerSpec) {
@@ -1000,6 +1021,7 @@ async function boot() {
         case EV.OUT: sfx.whistle(1, false); break;
         case EV.PEN: if (a === 1) sfx.goal(); break;      // a miss: the save / post already sounded
         case EV.FOUL: sfx.foul(); break;
+        case EV.SUB: sfx.whistle(2, false); break;        // a substitution (the HUD shows its call)
         default: break;
       }
     }
@@ -1093,23 +1115,87 @@ async function boot() {
     if (tac === null) return -1;
     return tac.cpu[0] === 0 ? 0 : tac.cpu[1] === 0 ? 1 : -1;
   }
-  // This match's pause rows into app.pRows (no TACTIC in a shoot-out); returns how many.
+  // The side whose subs the human makes (substitutions: the side with a human), or -1. A lock-mode
+  // side (a career pro) has the row too, and is refused there: its manager makes them.
+  function subSide(m) {
+    if (m.bench === null) return -1;
+    return m.teams[0].ctrl !== null ? 0 : m.teams[1].ctrl !== null ? 1 : -1;
+  }
+  // This match's pause rows into app.pRows (no TACTIC or SUBS in a shoot-out); returns how many.
   function pauseMenu(m) {
     const pens = m.state === ST.PENS || m.pensDue;
-    app.pRowsN = pauseRows(app.pRows, !pens && tacSide(m) >= 0, app.mode === 'career' || app.cup);
+    app.pRowsN = pauseRows(app.pRows, !pens && tacSide(m) >= 0, app.mode === 'career' || app.cup, !pens && subSide(m) >= 0);
     return app.pRowsN;
   }
   // The menu opens on RESUME, the TACTIC row on the tactic played now.
   function openPause(m) {
     app.paused = true; app.pauseIdx = 0;
+    app.subsOpen = false; app.subMsgT = 0;
     const t = tacSide(m);
     app.tacPick = t >= 0 ? m.tactics.cur[t] : 1;
   }
-  // Play goes on (or is simulated): a tactic changed on the TACTIC row applies now.
+  // Play goes on (or is simulated): a tactic changed on the TACTIC row applies now. (Subs picked on
+  // the SUBS panel are already queued in the match: they come on at the next stoppage.)
   function resume(m) {
     app.paused = false; app.pauseIdx = 0;
+    app.subsOpen = false; app.subMsgT = 0;
     const t = tacSide(m);
     if (t >= 0 && app.tacPick !== m.tactics.cur[t]) setTactic(m, t, app.tacPick);
+  }
+  // A short message on the SUBS panel (or, for the lock refusal, the pause menu): SUB_MSG index k.
+  function subSay(k) { app.subMsg = k; app.subMsgT = app.time + 2; }
+  // Bench person pin can be picked to come on for slot gi now (not used, not queued, the right
+  // kind: a keeper only for a keeper): 0, or the SUB_MSG / SUB_WHY reason.
+  function subPickWhy(m, t, gi, pin) {
+    const w = subWhy(m, t, gi, pin);
+    if (w !== SUB_WHY.OK) return w;
+    const b = m.bench, o = t * SUBS.max;
+    for (let i = 0; i < b.qn[t]; i++) if (b.qin[o + i] === pin) return SUB_WHY.QUEUED;
+    return 0;
+  }
+  // The pause menu's SUBS panel (main.js handleUi while it is open): step 0 picks who comes off (UP
+  // / DOWN over the five; OK on one already queued cancels that sub), 1 who comes on (the bench),
+  // 2 confirms: the sub is queued (queueSub) and comes on at the next stoppage. BACK (ESC) goes a
+  // step back (from step 0, to the pause menu); PAUSE alone (P, a pad's START) resumes the match.
+  // PAUSE is read before OK (a pad's START sets both); OK by takeOk (1b's guard).
+  function subsPanel(m) {
+    const t = subSide(m), b = m.bench;
+    const back = input.take(UI.BACK), pz = input.take(UI.PAUSE);
+    const up = input.take(UI.UP), down = input.take(UI.DOWN);
+    input.take(UI.LEFT); input.take(UI.RIGHT);
+    const ok = input.takeOk();
+    if (t < 0) { app.subsOpen = false; return; }
+    if (back) {
+      sfx.blip(false);
+      if (app.subStep === 2) { app.subStep = 1; app.subIdx = app.subOn - benchPerson(t, 0); }
+      else if (app.subStep === 1) { app.subStep = 0; app.subIdx = app.subOff - t * 5; }
+      else app.subsOpen = false;
+      return;
+    }
+    if (pz) { resume(m); sfx.blip(true); return; }
+    const n = app.subStep === 0 ? 5 : app.subStep === 1 ? b.n[t] : 1;
+    if ((up || down) && n > 1) { app.subIdx = (app.subIdx + (down ? 1 : n - 1)) % n; sfx.blip(false); }
+    if (!ok) return;
+    if (app.subStep === 0) {
+      const gi = t * 5 + app.subIdx;
+      if (queuedFor(m, t, gi) >= 0) { unqueueSub(m, t, gi); subSay(SUB_MSG.CANCELLED); sfx.blip(false); return; }
+      if (b.made[t] + b.qn[t] >= SUBS.max) { subSay(SUB_WHY.NONE); sfx.blip(false); return; }
+      let first = -1;
+      for (let j = 0; j < b.n[t] && first < 0; j++) if (subPickWhy(m, t, gi, benchPerson(t, j)) === 0) first = j;
+      if (first < 0) { subSay(gi % 5 === 0 ? SUB_MSG.NO_KEEPER : SUB_MSG.NO_ONE); sfx.blip(false); return; }
+      app.subOff = gi; app.subStep = 1; app.subIdx = first; app.subMsgT = 0;
+      sfx.blip(true);
+    } else if (app.subStep === 1) {
+      const pin = benchPerson(t, app.subIdx), w = subPickWhy(m, t, app.subOff, pin);
+      if (w !== 0) { subSay(w); sfx.blip(false); return; }
+      app.subOn = pin; app.subStep = 2; app.subIdx = 0; app.subMsgT = 0;
+      sfx.blip(true);
+    } else {
+      const w = queueSub(m, t, app.subOff, app.subOn);
+      subSay(w === SUB_WHY.OK ? SUB_MSG.QUEUED : w);
+      app.subStep = 0; app.subIdx = app.subOff - t * 5;
+      sfx.blip(w === SUB_WHY.OK);
+    }
   }
 
   // ---- per-frame UI handling ------------------------------------------------
@@ -1306,12 +1392,13 @@ async function boot() {
       return;
     }
     if (app.paused) {
-      // The pause menu, one for every match (pauseMenu builds its rows): RESUME, TACTIC (against
-      // the CPU), SIM TO FULL TIME / SIM SHOOT-OUT (career and cup) or QUIT TO TITLE (the rest).
+      // The pause menu, one for every match (pauseMenu builds its rows): RESUME, TACTIC and SUBS
+      // (against the CPU), SIM TO FULL TIME / SIM SHOOT-OUT (career and cup) or QUIT TO TITLE (the rest).
       // UP/DOWN move round the rows; LEFT/RIGHT or OK on TACTIC change the choice, applied when
       // play resumes. PAUSE is read before OK: a pad's START sets both, and must only resume. Q:
       // SIM TO FULL TIME in career and the cup, QUIT TO TITLE otherwise. (takeOk: the ENTER that
       // resumes does not also shoot.)
+      if (app.subsOpen) { subsPanel(m); return; }
       const n = pauseMenu(m), rows = app.pRows;
       if (app.pauseIdx >= n) app.pauseIdx = 0;
       const up = input.take(UI.UP), down = input.take(UI.DOWN);
@@ -1323,6 +1410,12 @@ async function boot() {
       const sim = career || cup;
       if (pz || (ok && row === PAUSE_ROW.RESUME)) { resume(m); sfx.blip(true); }
       else if (ok && row === PAUSE_ROW.TACTIC) { app.tacPick = (app.tacPick + 1) % 3; sfx.blip(false); }
+      else if (ok && row === PAUSE_ROW.SUBS) {
+        // SUBS: the panel; a lock-mode side (the career pro) is refused - his manager makes them
+        const t = subSide(m);
+        if (m.teams[t].lock >= 0) { subSay(SUB_WHY.LOCK); sfx.blip(false); }
+        else { app.subsOpen = true; app.subStep = 0; app.subIdx = 0; app.subOff = -1; app.subOn = -1; app.subMsgT = 0; sfx.blip(true); }
+      }
       else if (sim && (q || (ok && row === PAUSE_ROW.SIM))) {
         sfx.blip(true);
         resume(m);                          // (a changed tactic is the one the rest is simulated with)
@@ -1468,7 +1561,9 @@ async function boot() {
           if (i >= 0 && i < n) drawToast(renderer, app.toasts[i]);
         }
       } else if (app.paused && chal) challengeUi.drawPause(renderer);
-      else if (app.paused) drawPause(renderer, app.pRows, pauseMenu(cur), app.pauseIdx, app.tacPick, pens);
+      else if (app.paused && app.subsOpen && subSide(cur) >= 0) {
+        drawSubs(renderer, cur, subSide(cur), app.subStep, app.subIdx, app.subOff, app.subOn, app.time < app.subMsgT ? app.subMsg : 0);
+      } else if (app.paused) drawPause(renderer, app.pRows, pauseMenu(cur), app.pauseIdx, app.tacPick, pens, app.time < app.subMsgT ? app.subMsg : 0);
       else if (guest && app.guestMenu) drawGuestMenu(renderer);
       else if (guest && app.hostPaused) drawHostPaused(renderer);
     }
