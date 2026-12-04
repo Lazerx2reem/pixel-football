@@ -52,6 +52,8 @@ export class Scene {
     // Career pro mode: clamp the camera itself so the focus player stays well inside
     // the view (see _keep). Off in every other mode.
     this.keepFocus = false;
+    // The last _target followed a goal celebration's scorer (m.cele.who): keepFocus waits.
+    this._cel = false;
     this._lastState = -1;   // m.state seen by the last tick/snap (keepFocus kick-off snap)
     this.order = new Uint8Array(MAX_ENT);
     this.keys = new Float32Array(MAX_ENT);
@@ -130,15 +132,24 @@ export class Scene {
 
   _target(m, focus) {
     const b = m.ball;
-    let tx = b.x + Math.min(Math.max(b.vx * CAMERA.leadX, -42), 42);
-    let ty = b.y - b.z * 0.35 + Math.min(Math.max(b.vy * CAMERA.leadY, -22), 22);
-    if (focus !== null && m.state === ST.PLAY) {
-      tx += (focus.x - tx) * CAMERA.playerBias;
-      ty += (focus.y - ty) * CAMERA.playerBias;
+    // Goal celebrations (createMatch celebrate, m.cele): in the goal state the camera follows the
+    // scorer leading it, so his run and slide are on screen (a replay's view has no m.cele).
+    const cw = m.state === ST.GOAL && m.cele !== undefined ? m.cele.who : null;
+    this._cel = cw !== null;
+    let tx, ty;
+    if (cw !== null) {
+      tx = cw.x; ty = cw.y - 6;
+    } else {
+      tx = b.x + Math.min(Math.max(b.vx * CAMERA.leadX, -42), 42);
+      ty = b.y - b.z * 0.35 + Math.min(Math.max(b.vy * CAMERA.leadY, -22), 22);
+      if (focus !== null && m.state === ST.PLAY) {
+        tx += (focus.x - tx) * CAMERA.playerBias;
+        ty += (focus.y - ty) * CAMERA.playerBias;
+      }
     }
     this._tx = Math.min(Math.max(tx - VIEW_W / 2, 0), CAM_MAX_X);
     this._ty = Math.min(Math.max(ty - VIEW_H / 2 - 4, 0), CAM_MAX_Y);
-    if (this.keepFocus && focus !== null) {
+    if (this.keepFocus && focus !== null && !this._cel) {
       this._tx = Math.min(Math.max(
         Math.min(Math.max(this._tx, focus.x - (VIEW_W - KEEP_SIDE)), focus.x - KEEP_SIDE), 0), CAM_MAX_X);
       this._ty = Math.min(Math.max(
@@ -159,7 +170,7 @@ export class Scene {
   snap(m, focus) {
     this._target(m, focus);
     this.cx = this._tx; this.cy = this._ty;
-    if (this.keepFocus && focus !== null) this._keep(focus);
+    if (this.keepFocus && focus !== null && !this._cel) this._keep(focus);
     this.pcx = this.cx; this.pcy = this.cy;
     this.shake = 0; this.flash = 0;
     this._lastState = m.state;
@@ -179,7 +190,7 @@ export class Scene {
     } else {
       this.cx += (this._tx - this.cx) * k;
       this.cy += (this._ty - this.cy) * k;
-      if (this.keepFocus && focus !== null) this._keep(focus);
+      if (this.keepFocus && focus !== null && !this._cel) this._keep(focus);
     }
     this._lastState = m.state;
     this.time += DT;
