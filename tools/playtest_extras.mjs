@@ -134,6 +134,9 @@ function makeRun(page, tag) {
     await R.frames(2);
     return r;
   };
+  // the result panel takes OK only from 2.0 s after full time (main.js RESULT_OK: 1.6 s + 1b's
+  // OK_GUARD), and an early press is dropped: wait for it (a loaded machine runs few frames)
+  R.okReady = () => page.waitForFunction(() => __pf.match.stateT >= 2.02, null, { timeout: 8000 }).catch(() => {});
   R.result = () => page.evaluate(() => {
     const s = __pf.stats, m = __pf.match;
     return { recorded: __pf.app.recorded, page: __pf.app.resultPage, toasts: __pf.app.toasts.slice(), ready: s.ready,
@@ -554,6 +557,7 @@ async function runSuite(browser, run, cs) {
     await R.press('ArrowLeft');
     const back = await R.result();
     await R.press('ArrowRight');
+    await R.okReady();
     await R.press('Enter');                   // rematch from the stats page
     await R.frames(2);
     const re = await page.evaluate(() => ({ s: __pf.app.screen, rec: __pf.app.recorded, page: __pf.app.resultPage, half: __pf.match.half, st: __pf.match.state, ready: __pf.stats.ready }));
@@ -743,6 +747,7 @@ async function runSuite(browser, run, cs) {
     R.check('career manager: recorded at full time (CAREER played +1), CAREER DEBUT toast, stats page',
       res.recorded && r1.modes.career.p === r0.modes.career.p + 1 && res.toasts.includes('ACHIEVEMENT! CAREER DEBUT') && pg.page === 1 && R.statsOk(pg) && !pt.ticker,
       `career played ${r0.modes.career.p} -> ${r1.modes.career.p}, toasts ${JSON.stringify(res.toasts)}, possession ${pg.pct.join('/')}`);
+    await R.okReady();
     await R.press('Enter');
     const rep = await R.waitScreen('report');
     R.check('career: ENTER on the stats page goes on to the report as before', rep);
