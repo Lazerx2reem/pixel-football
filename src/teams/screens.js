@@ -57,10 +57,12 @@ const PICK_TITLE = {
   online: ['HOST - PICK YOUR TEAM', 'GUEST - PICK YOUR TEAM'],     // EXTRAS -> ONLINE (src/online/)
 };
 
-// (exported for ONLINE's picks: src/online/screens.js; u.kind 'online', the host's clubs)
+// (exported for ONLINE's picks: src/online/screens.js; u.kind 'online', the host's clubs; u.coop:
+// TOGETHER VS CPU online, the host picks both clubs and the titles are co-op's)
 export function drawPick(r, u) {
   const e = u.edits, teams = u.kind === 'teams';
-  frame(r, teams ? 'TEAMS - PICK A CLUB' : PICK_TITLE[u.kind][u.role], teams ? '16 CLUBS - 2 LEAGUES' : 'STEP ' + (u.role + 1) + ' OF 3');
+  const online = u.kind === 'online', ocoop = online && u.coop === true;
+  frame(r, teams ? 'TEAMS - PICK A CLUB' : PICK_TITLE[ocoop ? 'coop' : u.kind][u.role], teams ? '16 CLUBS - 2 LEAGUES' : 'STEP ' + (u.role + 1) + ' OF 3');
   // league tabs
   tabs(r, LEAGUES, u.league, 8, 21);
   labelR(r, 'LEFT/RIGHT - LEAGUE', MR, 24, C.PALE);
@@ -72,8 +74,7 @@ export function drawPick(r, u) {
   hline(r, 6, 53, SW - 12, C.NAVY);
   // the other side's club, tagged in the second pick
   const other = !teams && u.role === 1 ? u.picks[0] : -1;
-  const online = u.kind === 'online';
-  const tag = u.kind === '2p' ? 'P1' : online ? 'HOST' : 'YOU';
+  const tag = u.kind === '2p' ? 'P1' : online && !ocoop ? 'HOST' : 'YOU';
   for (let i = 0; i < 8; i++) {
     const id = u.league * 8 + i, y = 59 + i * 13, on = u.row === i, c = e.clubs[id];
     hitRow(6, y - 3, SW - 12, 13, on, 0);
@@ -143,16 +144,17 @@ export function vsStep(u, k) {
   return i;
 }
 
-// ONLINE (src/online/screens.js; u.kind 'online'): HOST v GUEST, no squads; the guest's copy
-// (u.guest) has no selected row and waits for the host to kick off.
+// ONLINE (src/online/screens.js; u.kind 'online'): HOST v GUEST (u.coop: HOST + GUEST v the CPU),
+// no squads; the guest's copy (u.guest) has no selected row and waits for the host to kick off.
 export function drawVs(r, u, t) {
-  const sp = u.vs.spec, online = u.kind === 'online', two = u.kind === '2p' || online, coop = u.kind === 'coop';
+  const online = u.kind === 'online', ocoop = online && u.coop === true;
+  const sp = u.vs.spec, two = u.kind === '2p' || (online && !ocoop), coop = u.kind === 'coop' || ocoop;
   const guest = online && u.guest === true;
-  frame(r, (online ? 'ONLINE' : two ? '2 PLAYERS' : coop ? 'TOGETHER VS CPU' : '1 PLAYER') + ' - MATCH-UP', 'STEP 3 OF 3');
+  frame(r, (ocoop ? 'ONLINE TOGETHER' : online ? 'ONLINE' : two ? '2 PLAYERS' : coop ? 'TOGETHER VS CPU' : '1 PLAYER') + ' - MATCH-UP', 'STEP 3 OF 3');
   const second = sp.home === sp.away || sp.kits[6].shirt !== TEAM_CLUBS[sp.away].kit.shirt;
   for (let side = 0; side < 2; side++) {
     const c = u.vs.clubs[side], x = side ? 204 : 8;
-    const who = online ? (side ? 'GUEST' : 'HOST') : two ? (side ? 'P2' : 'P1') : side ? 'CPU' : coop ? 'P1 + P2' : 'YOU';
+    const who = ocoop ? (side ? 'CPU' : 'HOST + GUEST') : online ? (side ? 'GUEST' : 'HOST') : two ? (side ? 'P2' : 'P1') : side ? 'CPU' : coop ? 'P1 + P2' : 'YOU';
     box(r, x, 22, 188, 110, null);
     kitIcon(r, sp.kits[side * 5 + 1], x + 8, 28);
     kitIcon(r, sp.kits[side * 5], x + 21, 28);
@@ -199,9 +201,14 @@ export function drawVs(r, u, t) {
     label(r, lock ? INDOOR_HINT[row] : (row === 'weather' ? WX_HINT : row === 'time' ? TIME_HINT : PITCH_HINT)[v], 190, y, on ? C.PALE : C.STEEL, 1);
   }
   if (online) {
+    // each player's own keys (player 1 on their own computer); TOGETHER: the CPU's level
     const mv = keyLabel(0, 'move'), rest = keyLabel(0, 'pass') + ' ' + keyLabel(0, 'shoot') + ' ' + keyLabel(0, 'sprint') + ' ' + keyLabel(0, 'skill');
     labelFit(r, 'YOUR KEYS: ' + mv + (arrowsToo() && mv !== 'ARROWS' ? ' OR ARROWS' : '') + ', ' + rest + ' - OR A PAD', 10, 180, SW - 20, C.CHALK, 1);
-    labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 191, C.PALE, 1);
+    if (ocoop) {
+      const d = LEVEL_LABEL[u.diff], w = (11 + d.length) * 6, dx = Math.round(CX - w / 2);
+      label(r, 'DIFFICULTY', dx, 191, C.PALE, 1);
+      label(r, d, dx + 66, 191, LEVEL_TINT[u.diff], 1);
+    } else labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 191, C.PALE, 1);
   } else if (two) {
     labelFit(r, bothKeysLine(), 10, 180, SW - 20, C.CHALK, 1);
     labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 191, C.PALE, 1);

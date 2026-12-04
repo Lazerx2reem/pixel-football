@@ -307,7 +307,8 @@ async function boot() {
 
   function focusOf(m) {
     if (app.mode === '1p' || app.training) return m.teams[0].players[m.teams[0].selected];
-    if (app.mode === 'coop') {
+    // co-op, here or online (both computers: team 0 has a second human, the guest)
+    if (app.mode === 'coop' || (app.online !== ROLE.NONE && m.teams[0].h2.ctrl !== null)) {
       // the human carrier, or the midpoint of the two humans' players
       const t = m.teams[0], a = t.players[t.selected], b = t.players[t.h2.selected], o = m.ball.owner;
       if (o === a || o === b) return o;
@@ -559,7 +560,8 @@ async function boot() {
     kitsPainted = true;
   }
 
-  // Both online roles: the app state of a club match between two humans (team 0 the host).
+  // Both online roles: the app state of a club match between two humans (team 0 the host;
+  // co-op, spec.humans [2, 0]: both on team 0, the guest its second human, v the CPU).
   function onlineCommon(spec, role) {
     scene.keepFocus = false;
     input.twoPlayer = false;            // each player is P1 on their own computer (keys, pad, touch)
@@ -568,25 +570,34 @@ async function boot() {
     app.online = role;
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
     app.cup = false; app.cupAch = NO_TOASTS; app.training = false; scene.marks = null;
-    app.hudSide = role === ROLE.GUEST ? 1 : -1;      // your own marker is WHITE
+    // versus: your own marker is WHITE (the guest plays team 1); co-op: P1's WHITE, P2's (the
+    // guest's) YELLOW, as on one computer
+    app.hudSide = role === ROLE.GUEST && spec.humans[0] !== 2 ? 1 : -1;
     app.teams = null; app.teamSpec = spec; app.careerSpec = null;
     app.screen = SCREEN.MATCH;
     app.paused = false; app.pauseIdx = 0;
     app.guestMenu = false; app.hostPaused = false; guestRp.active = false;
   }
 
-  // The host kicks off (setup: the match-up's { home, away, weather, time, diff, cage }). The guest
-  // is told everything it needs to build the same match to show: the clubs, the level, the seed,
-  // the weather and time of day as picked here (the cage: CLEAR, INDOOR), the half length, the cage.
+  // The host kicks off (setup: the match-up's { home, away, weather, time, diff, cage, coop }). The
+  // guest is told everything it needs to build the same match to show: the protocol, the clubs, the
+  // level, the seed, the weather and time of day as picked here (the cage: CLEAR, INDOOR), the half
+  // length, the cage, co-op, and the host's SHOOT-OUTS and FOULS settings. Co-op (TOGETHER VS
+  // CPU) is the engine's co-op as on one computer: mode 1p, the guest's slot (slots[1], filled
+  // from its messages) team 0's second human (ctrl0b).
   function startOnlineHost(setup) {
     const seed = nextSeed();
-    const spec = Teams.matchSpec(onlineUi.edits, setup.home, setup.away, [true, true], setup.diff, seed);
+    const coop = setup.coop === true;
+    const spec = Teams.matchSpec(onlineUi.edits, setup.home, setup.away, coop ? [2, 0] : [true, true], setup.diff, seed);
     if (!spec) { toTitle(); return; }
     paintSpecKits(spec);
     onlineCommon(spec, ROLE.HOST);
     app.onlineSetup = setup;
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], settings.autoSwitch === true);
     o.feel = true;                                      // space on the ball and passing (config FEEL)
+    const pens = settings.drawPens === true, fouls = settings.fouls === true;
+    if (pens) o.pens = true;                            // SHOOT-OUTS: a level match goes to penalties
+    if (fouls) o.fouls = true;                          // FOULS: free kicks and penalties
     if (app.onlineHalf > 0) o.halfSeconds = app.onlineHalf;
     const cage = setup.cage === true;
     if (cage) o.cage = true;
@@ -604,32 +615,43 @@ async function boot() {
     hostSnap.clear();
     T[OT] = 0; T[OS] = 1;                               // the first snapshot goes with the first frame
     net.send({
-      t: 'start', mid: app.onlineMid, home: spec.home, away: spec.away, diff: spec.difficulty, seed,
-      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0, cage,
+      t: 'start', v: net.protocol, mid: app.onlineMid, home: spec.home, away: spec.away, diff: spec.difficulty, seed,
+      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0, cage, coop, pens, fouls,
     });
     scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
   }
 
   // The guest's copy of the match the host started (s: the host's 'start' message). The match
-  // object is built like the host's (names, kits, HUD) but never stepped: every frame fills it
-  // from the snapshots. A malformed message leaves the room. cage (true, false or absent): the
-  // indoor cage, then always CLEAR / INDOOR (the guest only needs its look).
+  // object is built like the host's (names, kits, HUD; co-op: the guest's slot as team 0's second
+  // human; pens / fouls: m.pk and m.fouls for the snapshot's shoot-out, penalty and foul fields)
+  // but never stepped: every frame fills it from the snapshots. A malformed message leaves the
+  // room; another protocol (v) says UPDATE THE GAME ON BOTH COMPUTERS. cage: the indoor cage,
+  // then always CLEAR / INDOOR (the guest only needs its look).
   function startOnlineGuest(s) {
+    if (s && typeof s === 'object' && s.v !== net.protocol) {
+      startMatch('demo', 'normal');          // a fresh backdrop; leaves the room
+      onlineUi.version(Number.isInteger(s.v) ? s.v : 0);
+      app.screen = SCREEN.ONLINE;
+      return;
+    }
     const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-    const cage = !!s && s.cage === true;
+    const bool = (v) => v === true || v === false;
     const ok = s && int(s.home, 0, 15) && int(s.away, 0, 15) && int(s.diff, 0, Teams.LEVELS.length - 1) &&
       int(s.seed, 1, 0x7fffffff) && int(s.mid, 1, 1e9) &&
-      (s.cage === undefined || s.cage === false || cage) &&
-      (cage ? s.weather === 'CLEAR' && s.time === INDOOR : WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0) &&
+      bool(s.cage) && bool(s.coop) && bool(s.pens) && bool(s.fouls) &&
+      (s.cage ? s.weather === 'CLEAR' && s.time === INDOOR : WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0) &&
       typeof s.half === 'number' && s.half >= 0 && s.half <= 3600;
     const edits = onlineUi.edits || Teams.defaultEdits();
-    const spec = ok ? Teams.matchSpec(edits, s.home, s.away, [true, true], s.diff, s.seed) : null;
+    const spec = ok ? Teams.matchSpec(edits, s.home, s.away, s.coop ? [2, 0] : [true, true], s.diff, s.seed) : null;
     if (!spec) { toTitle(); return; }
+    const cage = s.cage;
     paintSpecKits(spec);
     onlineCommon(spec, ROLE.GUEST);
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], false);
     o.feel = true;
+    if (s.pens) o.pens = true;
+    if (s.fouls) o.fouls = true;
     if (s.half > 0) o.halfSeconds = s.half;
     if (cage) o.cage = true;
     o.weather = cage ? cageConditions(s.seed) : conditions(s.weather, s.time, s.seed);
@@ -639,7 +661,7 @@ async function boot() {
     net.snaps.reset(s.mid);
     guestIn.reset();
     app.guestEvPending = false;
-    scene.snap(app.match, null);
+    scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
   }
 
@@ -675,7 +697,7 @@ async function boot() {
     const ob = gs.off(gs.b), f = R[ob + X_FLAGS] | 0;
     app.hostPaused = (f & F_PAUSED) !== 0;
     const rp = (f & F_REPLAY) !== 0, part = (f & F_SLOW) !== 0 ? 1 : 0;
-    if (rp !== guestRp.active || (rp && part !== guestRp.part)) scene.snap(m, null);   // a cut
+    if (rp !== guestRp.active || (rp && part !== guestRp.part)) scene.snap(m, rp ? null : focusOf(m));   // a cut
     guestRp.active = rp; guestRp.part = part; guestRp.progress = R[ob + X_RPROG];
     // the events of the snapshots passed since the last frame
     if (!app.guestEvPending) m.ev.n = 0;
@@ -713,7 +735,7 @@ async function boot() {
       if (v !== null) net.sendBin(v);
       if (!guestRp.active) commentary.tick(m);
       if (app.guestEvPending) { m.ev.n = 0; app.guestEvPending = false; }
-      scene.tick(m, null);
+      scene.tick(m, guestRp.active ? null : focusOf(m));     // co-op: the co-op camera, as the host's
       app.ticks++;
       T[ACC] -= DT; steps++;
     }
@@ -727,11 +749,13 @@ async function boot() {
     if (type > 0 && type < 16) guestEvCount[type]++;
     if (type === EV.GOAL || type === EV.POST || type === EV.PEN) scene.onEvent(type, a, x, y);
     if (lt === -2) return;
-    // rumble: the guest plays team 1 (its kicks and steals: the player it drives; its goals)
+    // rumble: the guest plays team 1, or in co-op team 0's second human (its kicks and steals,
+    // a foul on it: the player it drives; its side's goals)
     if (rumbleOn()) {
-      const m = app.match, t1 = m.teams[1];
-      if (type === EV.GOAL && a === 1) input.rumble(0, RUMBLE.GOAL);
-      else if ((type === EV.KICK || type === EV.STEAL) && lt >= 5 && lt < 10 && m.players[lt] === t1.players[t1.selected]) input.rumble(0, type === EV.KICK ? RUMBLE.KICK : RUMBLE.TACKLE);
+      const m = app.match, t0 = m.teams[0], t1 = m.teams[1], coop = t0.h2.ctrl !== null;
+      const mine = coop ? t0.players[t0.h2.selected] : t1.players[t1.selected];
+      if (type === EV.GOAL && a === (coop ? 0 : 1)) input.rumble(0, RUMBLE.GOAL);
+      else if ((type === EV.KICK || type === EV.STEAL || type === EV.FOUL) && lt >= 0 && lt < 10 && m.players[lt] === mine) input.rumble(0, type === EV.KICK ? RUMBLE.KICK : RUMBLE.TACKLE);
     }
     switch (type) {
       case EV.KICK: sfx.kick(a); break;
@@ -746,6 +770,8 @@ async function boot() {
       case EV.HALF: sfx.whistle(2, false); break;
       case EV.FULL: sfx.whistle(3, true); break;
       case EV.OUT: sfx.whistle(1, false); break;
+      case EV.PEN: if (a === 1) sfx.goal(); break;      // a shoot-out kick: a miss already sounded
+      case EV.FOUL: sfx.foul(); break;
       default: break;
     }
   }
@@ -1069,6 +1095,9 @@ async function boot() {
     }
 
     // In a match.
+    // online: a played shoot-out is the result panel's (both computers; the guest's from the
+    // snapshots)
+    if (app.online !== ROLE.NONE && matchOver(m) && m.pensDone && app.pens0 < 0) { app.pens0 = m.pensScore[0]; app.pens1 = m.pensScore[1]; }
     if (app.online === ROLE.GUEST) {
       // the guest: the host runs the match; ESC opens the guest's own menu (Q leaves)
       if (matchOver(m) && m.stateT > RESULT_DELAY) {

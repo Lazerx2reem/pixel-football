@@ -82,7 +82,7 @@ that confirms does not also shoot when play goes on.
   goal: `↑` `↓` move along the line, **pass** or **shoot** with `↑` or `↓` held dives that
   way (once the taker has started; once per kick). In a career Pro match you take only your
   own kick and never keep goal.
-- **Fouls** (**SETTINGS → FOULS**, ON by default; every match you play, never online): a late
+- **Fouls** (**SETTINGS → FOULS**, ON by default; every match you play, online the host's setting): a late
   tackle on the player with the ball can be a foul: a slide that misses the ball and takes the
   man, a slide that wins it through him from behind, or a challenge from behind. Referees are
   lenient: from behind is often a foul, from the front seldom. A foul gives the other side a
@@ -291,14 +291,14 @@ applies until the page is closed, and the screen says COULD NOT SAVE (STORAGE BL
 | COMMENTARY | the match ticker | ON |
 | STATS PAGE | the result screen's second page (AUTO) or not (OFF) | AUTO |
 | AUTO-SWITCH | switch to the player nearest the ball (see Controls) | ON |
-| SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls) | OFF |
+| SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls); online, the host's | OFF |
 | REPLAYS | a replay after every goal (see Goal replays) | ON |
 | WEATHER | the weather a friendly's match-up screen starts on (see Weather) | RANDOM |
 | MUSIC | the title and menu music, OFF and 1-10 (OFF: none is played) | 6 |
 | EFFECTS | kicks, whistles, saves and the goal tune, OFF and 1-10 | 8 |
 | CROWD | the crowd in the stands, OFF and 1-10 | 8 |
 | VIBRATION | gamepad rumble on kicks, tackles and goals | ON |
-| FOULS | free kicks and penalties for late tackles (see Controls); never online | ON |
+| FOULS | free kicks and penalties for late tackles (see Controls); online, the host's | ON |
 | CONTROLS | opens the key bindings (see Changing the keys) | |
 
 The volumes go up about 3 dB a step (8 is the game's usual mix, 10 twice as loud, OFF
@@ -520,19 +520,33 @@ Floodlight Fives server listening on 0.0.0.0:8090
    four-letter code.
 2. The friend opens the second address on their own device, picks **EXTRAS → ONLINE → JOIN A
    MATCH** and types the code.
-3. The host picks a club, then the friend picks one. Both see the match-up; the host chooses
-   the weather, the time of day and the pitch (grass or the cage) and kicks off.
+3. The host chooses the mode, and the friend's screen follows the choice:
+   - **VERSUS**: the host picks a club, then the friend picks one, and you play each other.
+   - **TOGETHER VS CPU**: you play on one club against the CPU. The host picks your club and
+     the CPU's (the friend sees each pick); the CPU plays at the host's DIFFICULTY.
+4. Both see the match-up; the host chooses the weather, the time of day and the pitch (grass
+   or the cage) and kicks off.
 
 - **Playing.** The host's computer runs the match. The friend's screen shows it about a tenth
   of a second behind and sends the friend's keys back, so each of you plays with player 1's
   controls on your own device: the keyboard (WASD or the arrows), a pad, or touch. The host's
-  goal replays play on both screens.
+  goal replays play on both screens. Together, the host is P1 (the WHITE marker with a 1) and
+  the friend P2 (YELLOW, with a 2), as when two play together on one computer.
+- **Shoot-outs and fouls** follow the host's settings (**SHOOT-OUTS**, **FOULS**). A level
+  match goes to penalties on both screens, and each of you takes your own kicks and keeps your
+  own goal with your keys (together, you share your side's kicks and saves as on one
+  computer). Fouls give free kicks and penalties as in any match; a penalty for or against
+  your side is yours to take or to save.
 - **Pause and leaving.** Only the host can pause; the friend sees HOST PAUSED. `Esc` on the
   friend's side opens a small menu with `Q` to leave. After full time the host chooses a
   rematch. If either of you leaves, or the connection drops, the other sees OPPONENT LEFT and
   goes back to the title.
 - **Online matches are friendlies.** They are not recorded and give no achievements, and
-  there is no stats page and no shoot-out (a draw is a draw).
+  there is no stats page.
+- **Both computers need the same version.** The two check this as soon as the friend joins.
+  If one has an older copy (a page or an installed app cached from before an update), both say
+  UPDATE THE GAME ON BOTH COMPUTERS and leave the room: reload the page on both (close and
+  reopen an installed app), then host and join again.
 - **The server is needed.** Served any other way (`python3 -m http.server`, GitHub Pages),
   ONLINE says START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE.
 - **macOS** may ask, the first time, whether Node may accept incoming network connections.
@@ -588,9 +602,10 @@ src/
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
-  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server,
-                 snap.js the host's snapshots (the replay frame layout + HUD + events, 30 a
-                 second, binary) and the guest's input, ui.js / screens.js the lobby
+  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server and
+                 the protocol check, snap.js the host's snapshots (the replay frame layout + HUD
+                 + co-op, shoot-out, penalty and foul fields + events, 30 a second, binary) and
+                 the guest's input, ui.js / screens.js the lobby (VERSUS / TOGETHER VS CPU)
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
     match.js     rules, players, ball physics
     pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting) and a
@@ -647,6 +662,7 @@ tools/
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
   career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
   ws_test.mjs          the online server's WebSocket framing (npm run test:ws)
+  snap_test.mjs        online play's snapshot layout and the protocol check, under Node (npm run test:snap)
   online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
@@ -723,6 +739,7 @@ npm run test:controls            # the key bindings: CONTROLS screen, rebound ke
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
 npm run test:music               # the title and menu music; writes .playtest/music/title.wav and menus.wav
 npm run test:ws                  # the online server's WebSocket framing, under a second
+npm run test:snap                # online play's snapshots (co-op, shoot-outs, fouls) and the protocol check
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
 ```
