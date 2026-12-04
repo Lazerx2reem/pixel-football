@@ -16,6 +16,8 @@
 //   humanProfile(profile) -> profile      (the human side's AI team-mates)
 //   difficultyProfile(profile, diff) -> profile   (CPU opponent in a played match; 0 easy, 1 normal, 2 hard)
 //   TACTICS = ['DEFENSIVE', 'BALANCED', 'ATTACKING'], TACTICS_ENABLED
+//   tacticOf(tactic) -> 0..2                  a stored tactic as teamSetup reads it (1 when missing)
+//   tacticProfiles(profile) -> [d, b, a]      in-match tactics for a non-club side (AI[...] profiles)
 //   PAR: [3] mean raw rating for slot types GK, DF, FW (measured by tools/career_calibrate.mjs)
 //   rawRating(row, slot, gf, ga) -> number   spec 5.4 `raw` (before the PAR shift)
 //   matchRating(row, slot, gf, ga) -> int tenths 30..100 (row = the 9 PSTAT values of that player)
@@ -237,6 +239,31 @@ function orderProfile(src) {
   const o = {};
   for (let i = 0; i < PROFILE_KEYS.length; i++) o[PROFILE_KEYS[i]] = src[PROFILE_KEYS[i]];
   return o;
+}
+
+// A stored tactic as teamSetup reads it: 0..2, BALANCED (1) when missing.
+export function tacticOf(tactic) { return clampi(tactic === undefined ? 1 : tactic | 0, 0, 2); }
+
+// In-match tactics (docs/specs/phase6-6a-fatigue-tactics.md) for a side whose profile is not a
+// club's (1 PLAYER / co-op without clubs: the AI[...] difficulty profiles, played as BALANCED):
+// [DEFENSIVE, BALANCED, ATTACKING], fresh objects in PROFILE_KEYS order (base is never written).
+// BALANCED is a copy of base; the other two move aggression, pressDist, slide, push and drop by
+// the steps career's tactics take from BALANCED (MAP.aggression, tPress, tSlide, push, drop), with
+// teamSetup's clamps. (Club sides build theirs with teamSetup(players5, t) for t = 0, 1, 2.)
+export function tacticProfiles(base) {
+  const M = MAP, out = [];
+  for (let t = 0; t < 3; t++) {
+    const o = orderProfile(base);
+    if (t !== 1) {
+      o.aggression = clampi(o.aggression + (M.aggression[t] - M.aggression[1]), 0, 1);
+      o.pressDist = o.pressDist * (M.tPress[t] / M.tPress[1]);
+      o.slide = clampi(o.slide + (M.tSlide[t] - M.tSlide[1]), 0, 1.2);
+      o.push = o.push + (M.push[t] - M.push[1]);
+      o.drop = o.drop + (M.drop[t] - M.drop[1]);
+    }
+    out.push(o);
+  }
+  return out;
 }
 
 export function humanProfile(profile) {

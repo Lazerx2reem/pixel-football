@@ -38,7 +38,11 @@
 //     have 2 - the engine's second slot is team 0's ctrl0b). spec.humans keeps them as given.
 //     spec = { seed, home, away, humans, difficulty, kits: [10 kitSpec], players: [[5 mods],
 //       [5 mods]], profiles: [p0, p1], info: [{ name: code, chip } x2], names: [10 'J. SURNAME'],
-//       strengths: [s0, s1], tactics: [t0, t1] }
+//       strengths: [s0, s1], tactics: [t0, t1], tacSets: [[d, b, a], [d, b, a]] }
+//     tacSets: each side's profile at each tactic (0 DEFENSIVE, 1 BALANCED, 2 ATTACKING), built as
+//       profiles is (teamSetup at that tactic, then mateProfile / levelProfile); the one at the
+//       club's tactic equals profiles[t]. For the opt-in createMatch `tactics` (main.js, a match
+//       against the CPU): matchOpts does not pass them.
 //     mods = { spd, aim, pow, pas, tak, sheet } (sheet = team * 5 + slot, as in career); a CPU
 //     side's tak is scaled by its level's tak.
 //     Human sides get mateProfile, CPU sides levelProfile(profile, difficulty) (2 PLAYERS: both
@@ -52,7 +56,7 @@
 
 import { PROFILE_KEYS } from '../config.js';
 import { LOOKS, kitSpec } from '../career/data.js';
-import { slotOverall, teamSetup } from '../career/model.js';
+import { slotOverall, teamSetup, tacticOf } from '../career/model.js';
 import { bestFive, validSurname, dispName } from '../career/flow.js';
 import { TEAM_CLUBS, ROSTERS, teamKits } from './data.js';
 
@@ -310,7 +314,7 @@ export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
   const kits = teamKits(homeId, awayId);
   const spec = {
     seed, home: homeId, away: awayId, humans: [humans[0], humans[1]], difficulty,
-    kits: [], players: [], profiles: [], info: [], names: [], strengths: [], tactics: [],
+    kits: [], players: [], profiles: [], info: [], names: [], strengths: [], tactics: [], tacSets: [],
   };
   const L = LEVELS[difficulty], mateLevel = n1 > 0 ? MATE_2P : difficulty;
   for (let t = 0; t < 2; t++) {
@@ -328,10 +332,16 @@ export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
       row.push({ spd: m.spd, aim: m.aim, pow: m.pow, pas: m.pas, tak: humans[t] ? m.tak : m.tak * L.tak, sheet: t * 5 + i });
     }
     spec.players.push(row);
-    spec.profiles.push(humans[t] ? mateProfile(su.profile, mateLevel) : levelProfile(su.profile, difficulty));
+    const side = (pr) => (humans[t] ? mateProfile(pr, mateLevel) : levelProfile(pr, difficulty));
+    spec.profiles.push(side(su.profile));
     spec.info.push({ name: ec.code, chip: kit.chip });
     spec.strengths.push(strength(e, id));
     spec.tactics.push(ec.tactic);
+    // in-match tactics (createMatch `tactics`): the side's profile at each tactic, built the same
+    // way; the one at the club's own tactic equals spec.profiles[t] field for field
+    const set = [];
+    for (let k = 0; k < 3; k++) set.push(k === tacticOf(ec.tactic) ? side(su.profile) : side(teamSetup(ps, k).profile));
+    spec.tacSets.push(set);
   }
   return spec;
 }
