@@ -9,10 +9,10 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
 ## Where we are (4 Dec 2026)
-**Status: Phases 1-5 are DONE and verified (3-5 not play-tested yet). PHASE 6 IS IN PROGRESS** (the user's picks, 4 Dec; see "Phase 6" below). It is built as a chain, each step verified before the next; it stops only to confirm the GitHub push and at the end for a play-test.
+**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet).** Phase 6 (the user's picks, 4 Dec; see "Phase 6" below) was built in parallel lanes, each step verified, merged into main and verified again as a whole. Next: the user confirms the GitHub push, then the play-test.
 
 - **Git:** everything through Phase 5 is committed and pushed (`main` = `origin/main` at bb424f3; the user committed it). From Phase 6 on: a local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 64 cases on main (67 on the engine branch with 6a); sw.js VERSION v20 on main (v14 is live on Pages); 21 achievements; 23 test suites (table below).
+- **Current numbers:** fingerprint 73 cases; sw.js VERSION v22 on main (v14 is live on Pages until the push); 22 achievements; 26 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ### Phase 1 and the first play-test fixes
@@ -75,7 +75,7 @@ Order changed: 3.2 co-op first (the tournament offers co-op), then 3.1, then 3.3
 - **Stray file outside the project:** an empty `smoke.mjs` in the system temp folder, left by a Phase 4 agent (path in local memory). The user was told; delete only if they say so.
 - **Flaky checks:** "title: 60 fps" and the per-frame allocation checks (1P, co-op, shoot-out, drill, online host). Re-run once before investigating. The drill one once read 205 B/frame, then 13. The online host check has the thinnest margin: about 20 B/frame always sits at `runFrame`'s entry line on the host (since at least sw v19), so a busy machine can push its best window past 32 (36.4 once at v20, then 23.0 on the re-run). Worth a look if it starts failing twice in a row. **The allocation checks are load-sensitive:** with several builds running, V8's background compiler is starved, so a sim function deoptimized by a rare branch (collideWorld, updateBall) stays unoptimized for seconds and a window reads 100-400 B/frame from that function's entry line. The same code passes on a quieter machine (traced: only ordinary warm-up deopts, never disabled). Re-run on a calmer machine before investigating.
 
-## Phase 6: the user's picks (4 Dec 2026, IN PROGRESS)
+## Phase 6: the user's picks (4 Dec 2026, DONE and verified; not play-tested)
 The user asked "what new things can we add/improve?" and picked these from a menu, answering follow-up questions. Each step gets a spec `docs/specs/phase6-N-<name>.md` (the spec wins over this list), one Opus agent, my verification, then a local commit. **Push only with the user's OK, at the end.**
 
 **Steps in order:**
@@ -116,25 +116,30 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - every match vs the CPU (1P, co-op, career, cup); the CPU uses them too;
    - opt-in `stamina` / `bench`; up to 3 subs;
    - pause menu RESUME / TACTIC / SUBS.
+   - **6a fatigue and tactics: DONE and verified.** Opt-in `stamina` (floor 0.85; a sprinter reaches it about the hour, a mixed player ends near 0.95) and `tactics` (team.skill repointed; the CPU attacks when losing late). One pause menu for every match (RESUME / TACTIC / SUBS / SIM TO FULL TIME where they apply; challenges keep their own). calibrate:difficulty with both on: all bands pass. Merged in 8b48e12, sw v21. Spec docs/specs/phase6-6a-fatigue-tactics.md.
+   - **6b substitutions: DONE and verified.** Opt-in `bench`: up to 3 subs a side, made only as play restarts after a stoppage (the kick-off after a goal or half time, a throw, corner, goal kick, free kick or penalty). The human picks in the pause menu's SUBS panel (off, on, CONFIRM; ON AT THE NEXT STOPPAGE); the CPU subs its most tired outfielder below 0.985 stamina from 60% of the match (about 0.8 subs a match, median minute 66; `npm run measure:subs`). A sub copies the newcomer into the same player object (no new fields); a pstat snapshot per sub plus an occupancy log keep stats, POTM, records and career per person (`benchStats`). Career: the bench is the best available keeper / defender / forward plus the best of the rest; fitness loss follows minutes played; the pro's manager makes the subs (THE MANAGER MAKES THE SUBS); a page closed normally plays the live match on with its subs, a killed page re-simulates with the original line-ups as before. Not done: the career report's YOUR RATINGS still lists only the five starters. Fingerprint 73 (69 + 4 bench). Merged in 7c790a8, sw v22. Spec docs/specs/phase6-6b-subs.md.
 7. Music and celebrations:
    - procedural chiptune, title + menus only (MUSIC volume);
    - goal celebrations from existing frames (opt-in `celebrate`).
-   - **7a music: DONE and verified.** src/music.js (two original tracker scores rendered by direct synthesis, 3 ms a frame) + `sfx.setMusic(track)` in src/audio.js. Title piece on the title, menu piece on every menu, silence in matches and drills. test:music (8165) 37. Merged in 53db5c0, sw v19. Decisions in docs/specs/phase6-7a-music.md. 7b celebrations is still to do (engine lane).
+   - **7a music: DONE and verified.** src/music.js (two original tracker scores rendered by direct synthesis, 3 ms a frame) + `sfx.setMusic(track)` in src/audio.js. Title piece on the title, menu piece on every menu, silence in matches and drills. test:music (8165) 37. Merged in 53db5c0, sw v19. Decisions in docs/specs/phase6-7a-music.md.
+   - **7b celebrations: DONE and verified.** Opt-in `celebrate` (on in 1P, 2P, co-op, club, career and cup played matches; off online, in training, the demo, challenges and every simulation): the scorer runs to the corner and knee-slides (odd goals) or hops with arms up (even goals), his mates join him one by one, the conceding side walks back; the camera follows the scorer; the goal state lasts 4.6 s (was 3.4). No rng and the kick-off puts everyone back, so results are identical with it on (`sim_fingerprint.mjs --celebrate`: 73/73). The replay (0.6 s after the goal) freezes the match, so most of the celebration plays live after it. Merged in de68f32, sw v22. Spec docs/specs/phase6-7b-celebrations.md.
 8. Challenge mode:
    - about 12 scenarios with 1-3 stars, plus a daily challenge seeded by the date;
    - opt-in `start` (score / half / time);
    - records field `challenges`.
-   - **DONE (merged into main, the full check comes with the batch).** src/challenge/{logic,ui,screens}.js; createMatch `start` (score, half, clock; off identical); 12 scenarios (minutes moved earlier than the spec's: a match minute is 2 s) and a daily from 5 templates seeded by the UTC day; records `challenges` + CHALLENGER (22 achievements); a challenge is not a match in the records. Fingerprint 64 (62 + 2 start). test:challenge 19, test:challenge-ui (8163) 28. Merge follow-ups by me: the challenge panels use 1b's OK guard; the FOULS setting reaches challenges (`challengeOpts(..., fouls)`), and the bot plays with fouls on: GIANT KILLERS reaches 1 star in exactly 30% of bot games, the test's floor (deterministic, but no headroom; look at it in the play-test).
+   - **DONE and verified.** src/challenge/{logic,ui,screens}.js; createMatch `start` (score, half, clock; off identical); 12 scenarios (minutes moved earlier than the spec's: a match minute is 2 s) and a daily from 5 templates seeded by the UTC day; records `challenges` + CHALLENGER (22 achievements); a challenge is not a match in the records. Fingerprint 64 (62 + 2 start). test:challenge 19, test:challenge-ui (8163) 28. Merge follow-ups by me: the challenge panels use 1b's OK guard; the FOULS setting reaches challenges (`challengeOpts(..., fouls)`), and the bot plays with fouls on: GIANT KILLERS reaches 1 star in exactly 30% of bot games, the test's floor (deterministic, but no headroom; look at it in the play-test).
 9. Online:
    - co-op vs the CPU over Wi-Fi;
    - shoot-outs and in-match penalties online;
    - a protocol version check between builds.
    - NOT the stats page, NOT records.
-- **Added by the user: quicker goal replays, hold to skip.** DONE (merged into main, the full check comes with the batch). Replays start 0.6 s after the goal (was 1.2) and last 5.8 s (was 9.3). A fresh 0.5 s hold of ENTER / SPACE / J / a PASS key / pad A / a touch skips, with a HOLD ... - SKIP hint and bar; a tap does nothing; ESC, P and START still skip at once; M, T, F and ` now work during a replay. `input.presses` is gone. Spec docs/specs/phase6-replay-quicker.md.
-- **6a: DONE (on the engine branch, not merged yet).** Opt-in `stamina` (floor 0.85; a sprinter reaches it about the hour, a mixed player ends near 0.95) and `tactics` (team.skill repointed; the CPU attacks when losing late). One pause menu for every match. Fingerprint 67 on that branch. calibrate:difficulty with both on: all bands pass (step 0.563). 6b subs is being built on top of it.
+   - **DONE and verified.** Protocol 2 (net.js `PROTOCOL`): each side's first message is `{ t: 'hi', v }`; a mismatch or an older build shows UPDATE THE GAME / ON BOTH COMPUTERS on both new screens. The lobby offers VERSUS / TOGETHER VS CPU; TOGETHER is the engine's co-op with the guest as P2 (yellow). Shoot-outs (SHOOT-OUTS setting) and fouls with match penalties (FOULS setting) work online; the guest takes and saves its own kicks. No sim change. Celebrations, stamina, tactics and subs stay off online. test:online 60. Merged in 031a463, sw v21. Spec docs/specs/phase6-9-online.md.
+- **Added by the user: quicker goal replays, hold to skip.** DONE and verified (sw v21). Replays start 0.6 s after the goal (was 1.2) and last 5.8 s (was 9.3). A fresh 0.5 s hold of ENTER / SPACE / J / a PASS key / pad A / a touch skips, with a HOLD ... - SKIP hint and bar; a tap does nothing; ESC, P and START still skip at once; M, T, F and ` now work during a replay. `input.presses` is gone. Spec docs/specs/phase6-replay-quicker.md.
 10. Final verification and ROADMAP/memory update. **Ask the user before pushing**, then rebuild Pages and smoke-test the live site.
+   - **Final verification DONE** on main at v22 (every suite below, fingerprint 73/73, `sim_matches` equal to the reference but for us/tick). Found and fixed on the way: the extras check "career: ENTER on the stats page goes on to the report" pressed ENTER before the result panel takes OK (2.0 s after full time, 1b's guard) on a loaded machine; the test now waits (4d634ea).
+   - **For the play-test:** penalties are rare (step 5); GIANT KILLERS reaches 1 star in exactly 30% of bot games (step 8); challenges have no stamina, tactics or subs; a tap no longer skips a replay (hold 0.5 s, or ESC); celebrations make every goal 1.2 s longer; the online host's allocation check has a thin margin (it read 36 and 23 B/frame on a loaded machine and passes when quiet).
 
-**Parallel lanes (the user chose 3, 4 Dec):** every lane is a worktree; `main` only receives merges.
+**Parallel lanes (the user chose 3, 4 Dec):** every lane is a worktree; `main` only receives merges. **All lanes are merged** (4 Dec); the worktrees in `.worktrees/` can be removed once the push is done.
 - **UI lane,** `.worktrees/ui` on `phase6-ui`: 2 → 8.
 - **Keys lane,** `.worktrees/keys` on `phase6-keys`: 1b (the user's request mid-run; merged first).
 - **Audio lane** (the career worktree after step 3), `.worktrees/career` on `phase6-music`: 7a music.
@@ -142,7 +147,7 @@ The user asked "what new things can we add/improve?" and picked these from a men
 - `.worktrees/verify` is a detached checkout of main where I run the full verification.
 - **Added when the user asked to run the other agents too:** 7b celebrations in `.worktrees/career` on `phase6-celebrate`, and 9 online in `.worktrees/keys` on `phase6-online` (both from main at 2c14826). The engine lane now does 6a, then 6b (subs) after 6a merges.
 
-**Stopped 4 Dec by the weekly usage limit (resets 6 Dec, 3am New York time).** The lane agents' work is saved, uncommitted, in their worktrees:
+**Stopped 4 Dec by the weekly usage limit, resumed the same day** (all of it since finished and merged). At the stop:
 - 5 fouls: resumed, finished, verified and merged by me (sw v20). The engine lane then started 6a.
 - 8 challenges (`.worktrees/ui`): started (src/challenge/, `start` in match.js); resume that agent.
 - 7a music and 1b keys: finished, verified and merged by me after the stop (sw v19).
@@ -193,35 +198,40 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 97 |
-| `npm run test:engine` | engine checks (a)–(t) | all pass |
-| `npm run test:replay` | replay ring and frame layout | 15 |
+| `npm test` (port 8137) | main browser playtest | 119 |
+| `npm run test:engine` | engine checks (a)–(w) | all pass |
+| `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
-| `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 44 |
+| `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 45 |
 | `npm run calibrate` | career balance bands | PASS |
 | `npm run calibrate:difficulty` | 5 club levels evenly spaced | PASS |
-| `npm run test:records` | records/achievements | 51 |
+| `npm run test:records` | records/achievements | 52 |
 | `npm run test:tournament` | cup logic | 15 |
 | `npm run test:training` | drill and tutorial logic | 11 |
 | `npm run test:ws` | WebSocket framing | 39 |
-| `npm run test:career-ui` (8139) | career screens | 158 |
+| `npm run test:career-ui` (8139) | career screens | 162 |
 | `npm run test:teams-ui` (8145) | club screens, co-op menus, PITCH | 110 |
 | `npm run test:extras` (8149) | extras, stats, commentary, settings | 110 |
 | `npm run test:pwa` (8147) | installable app, offline | 12 |
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
-| `npm run test:touch` (8155) | touch controls (phone contexts) | 37 |
-| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only | 42 |
-| `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards | 46 |
+| `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only | 60 |
+| `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |
+| `npm run test:challenge` | challenge rules, stars, daily seed | 19 |
+| `npm run test:challenge-ui` (8163) | challenge screens and matches | 28 |
+| `npm run test:snap` | online snapshot format | 21 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |
 | `npm run measure:fouls` | fouls and penalties per match by level (not a pass/fail) | – |
+| `npm run measure:stamina` | fatigue per role (not a pass/fail) | – |
+| `npm run measure:subs` | CPU subs per match (not a pass/fail) | – |
 
-- **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161 and 8165. Reserved for Phase 6: 8163 test:challenge-ui.
+- **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161, 8163 and 8165.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).
 - **Full verification:** run every suite one at a time, plus `node tools/sim_fingerprint.mjs` and the `sim_matches` diff. A script for this lives in the session scratchpad (`verify.sh`); the scratchpad may be cleared.
 
