@@ -4,7 +4,7 @@
 
 import {
   DT, FIELD, WALL_PAD, BOARD_H, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, AI, FORMATION,
-  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R, STAMINA, TACTIC,
+  WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R, STAMINA, TACTIC, CELEBRATE,
 } from '../config.js';
 import { Rng } from './rng.js';
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
@@ -62,6 +62,10 @@ function makePlayer(team, idx) {
     // skipped by the AI, collisions, possession and every selection path (setOff). Never set
     // outside a drill.
     off: false,
+    // goal celebrations (m.cele, createMatch celebrate): CEL_SLIDE while the scorer is in his
+    // knee-slide and the pose after it (PS.CELEBRATE; the glide uses sdx / sdy / slideV0 and
+    // stateT), else 0 (PS.CELEBRATE is the hop, as without the option). Never set without it.
+    cel: 0,
     dir: 2, flip: team.side < 0, frame: 0, animT: D, jump: 0,
     // chip / through / giveGo: the skill moves, set only by humanCmd (never by the AI)
     cmd: {
@@ -244,6 +248,14 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        human, cpuTactics for the CPU's side late in the match) only points
 //                        team.skill at another of them. m.tactics (see makeTactics); absent: null,
 //                        and every path is exactly as without it.
+//   celebrate  bool      goal celebrations (docs/specs/phase6-7b-celebrations.md, config
+//                        CELEBRATE): in ST.GOAL the scorer runs to a corner and knee-slides (or
+//                        stops and hops), his team-mates run to him and hop, the conceding side
+//                        walks back (celebrate() below); the goal state lasts
+//                        MATCH.celebrateDelay instead of goalDelay. No rng draws, and the kick-off
+//                        puts every player and the ball back as without it, so whole matches end
+//                        with the same results (only the goal states are longer). m.cele (on
+//                        false: nothing reads the rest). Ignored in a drill.
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
@@ -303,6 +315,13 @@ export function createMatch(opts) {
     drill: opts.drill ? makeDrill(opts.drill) : null,     // opt-in `drill` (see above)
     stamina: !!opts.stamina,        // opt-in `stamina` (see above)
     tactics: tac,                   // opt-in `tactics` (see above, makeTactics)
+    // opt-in `celebrate` (see above): on, and this goal's celebration: who = the scorer running
+    // to the corner (or a keeper hopping where he is), null when nobody leads it (an own goal,
+    // off, outside ST.GOAL); kind 0 knee-slide / 1 arms up; (cx, cy) the corner spot; (ix, iy)
+    // the unit direction from it into the pitch (from a keeper: toward the centre spot), which
+    // the mates' ring is laid round; slot[gi] = a running mate's order of setting off and place
+    // in the ring (0 nearest), -1 for everyone else.
+    cele: { on: !!opts.celebrate && !opts.drill, who: null, kind: 0, cx: D, cy: D, ix: D, iy: D, slot: new Int8Array(10) },
   };
   m.grip = 1; m.speed = 1; m.windX = 0; m.windY = 0;
   if (opts.weather) {
@@ -311,6 +330,7 @@ export function createMatch(opts) {
     m.windX = num(w.windX, 'weather.windX'); m.windY = num(w.windY, 'weather.windY');
   }
   m.stateT = 0; m.time = half; m.halfSeconds = half; m.passT = 0; m.restart.x = 0; m.restart.y = 0;
+  m.cele.cx = 0; m.cele.cy = 0; m.cele.ix = 0; m.cele.iy = 0; m.cele.slot.fill(-1);
   m.teams.push(makeTeam(0, 1, k0, c0));
   m.teams.push(makeTeam(1, -1, k1, c1));
   m.teams[0].h2.ctrl = c0b;
@@ -559,7 +579,7 @@ export function setPiece(m) {
 export function resetPlayer(p, x, y) {
   p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0;
   p.fx = p.team.side; p.fy = 0;
-  p.state = PS.NORMAL; p.stateT = 0;
+  p.state = PS.NORMAL; p.stateT = 0; p.cel = 0;
   p.kickCd = 0; p.stealCd = 0; p.kickAnim = 0; p.charge = 0; p.charging = false; p.holding = false;
   p.ai.act = ACT.NONE; p.ai.decT = 0; p.ai.supT = 0; p.ai.holdT = 0; p.ai.slideCd = 0;
   p.ai.supX = x; p.ai.supY = y; p.ai.dribX = p.team.side; p.ai.dribY = 0;
@@ -578,22 +598,32 @@ export function resetBall(b, x, y) {   // (used by pens.js)
   b.owner = null; b.inGoal = 0; b.out = false; b.chip = false;
 }
 
-function setupKickoff(m, teamIdx) {
+// Player i of `team`'s place at a kick-off (`kicks`: his side kicks off) -> SPOT[0], SPOT[1]
+// (a scratch array: two fractional numbers returned from a call would be boxed).
+const SPOT = new Float64Array(2);
+function kickoffSpot(team, i, kicks) {
   const { x0, x1, y0, cx, cy, w, h } = FIELD;
+  const nb = FORMATION.kickoff[i];
+  let x = team.side > 0 ? x0 + nb[0] * w : x1 - nb[0] * w;
+  let y = y0 + nb[1] * h;
+  if (kicks) {
+    if (i === 3) { x = cx - team.side * 5; y = cy; }
+    else if (i === 4) { x = cx - team.side * 16; y = cy + 30; }
+  }
+  SPOT[0] = x; SPOT[1] = y;
+}
+
+function setupKickoff(m, teamIdx) {
+  const { cx, cy } = FIELD;
   m.state = ST.KICKOFF; m.stateT = 0; m.kickoffTeam = teamIdx; m.passTarget = null;
+  m.cele.who = null;                        // celebrations: the goal's is over
   clearPlay(m);
   resetBall(m.ball, cx, cy);
   for (let t = 0; t < 2; t++) {
     const team = m.teams[t];
     for (let i = 0; i < 5; i++) {
-      const nb = FORMATION.kickoff[i];
-      let x = team.side > 0 ? x0 + nb[0] * w : x1 - nb[0] * w;
-      let y = y0 + nb[1] * h;
-      if (t === teamIdx) {
-        if (i === 3) { x = cx - team.side * 5; y = cy; }
-        else if (i === 4) { x = cx - team.side * 16; y = cy + 30; }
-      }
-      resetPlayer(team.players[i], x, y);
+      kickoffSpot(team, i, t === teamIdx);
+      resetPlayer(team.players[i], SPOT[0], SPOT[1]);
     }
     team.selected = team.lock >= 0 ? team.lock : 3;
     team.h2.selected = 4;                     // co-op: P2 starts on the other forward
@@ -915,6 +945,15 @@ export function updatePlayer(m, p, dt) {   // (used by pens.js)
   } else if (p.state === PS.RECOVER || p.state === PS.STUN) {
     p.stateT += dt;
     if (p.stateT >= p.stateDur) p.state = PS.NORMAL;
+  } else if (p.cel !== 0) {
+    // goal celebrations (PS.CELEBRATE, CEL_SLIDE): the knee-slide glides along (sdx, sdy) from
+    // slideV0, slowing evenly to a stop after CELEBRATE.slideTime; then still (the pose).
+    // (The target is the velocity itself, so the acceleration below leaves it as it is.)
+    p.stateT += dt;
+    const k = p.stateT / CELEBRATE.slideTime;
+    const sp = k < 1 ? p.slideV0 * (1 - k) : 0;
+    p.vx = p.sdx * sp; p.vy = p.sdy * sp;
+    tvx = p.vx; tvy = p.vy;
   }
 
   if (p.state !== PS.SLIDE && p.state !== PS.DIVE) {
@@ -958,9 +997,13 @@ function updateAnim(p, dt) {
   p.jump = 0;
   const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
   if (p.state === PS.CELEBRATE) {
-    p.animT += dt * 5;
-    const f = Math.floor(p.animT) & 1;
-    p.frame = FRAME.CELE + f; p.jump = f ? 3 : 0;
+    if (p.cel !== 0) {
+      p.frame = FRAME.TACKLE;        // goal celebrations: the knee-slide and its pose
+    } else {
+      p.animT += dt * 5;
+      const f = Math.floor(p.animT) & 1;
+      p.frame = FRAME.CELE + f; p.jump = f ? 3 : 0;
+    }
   } else if (p.state === PS.SLIDE || p.state === PS.DIVE) {
     if (p.state === PS.DIVE) p.dir = p.sdy > 0 ? 0 : 1;
     p.frame = FRAME.TACKLE;
@@ -1029,7 +1072,148 @@ function scoreGoal(m, end) {
     p.charging = false; p.charge = 0;
     if (p.team === scoring) { p.state = PS.CELEBRATE; p.animT = i * 0.37; }
   }
+  if (m.cele.on) startCelebration(m, scoring, s, end);
   emit(m, EV.GOAL, scoring.idx, b.x, b.y);
+}
+
+// ---- goal celebrations (opt-in createMatch celebrate; config CELEBRATE) ----------------------
+// Everything happens in ST.GOAL, with the existing frames and movement code: the runners are
+// PS.NORMAL players steered through their cmd (celebrate(), after simulate() has cleared every
+// cmd), like the AI steers them; the knee-slide is PS.CELEBRATE with p.cel = CEL_SLIDE
+// (updatePlayer glides it, updateAnim shows the slide frame); the hops are PS.CELEBRATE as
+// without the option. No rng draws. setupKickoff puts everyone back (resetPlayer clears p.cel),
+// and nothing else the sim reads later is written here, so the rest of the match is the same.
+const CEL_SLIDE = 1;
+// The mates' ring: cos and sin of place r's angle (r 0..3; config ringStep), worked out once here.
+// And steer()'s target (dx, dy, d): a scratch, as SPOT. celebrate() runs only in the goal state,
+// too few ticks for V8's top tier, and its mid tier boxes every fractional number passed to a
+// call or mixed with an integer (the -0 of place 0's angle): measured ~20 B/frame without these.
+const RING_CS = new Float64Array(8);
+for (let r = 0; r < 4; r++) {
+  const a = ((r & 1) === 1 ? (r + 1) >> 1 : -(r >> 1)) * CELEBRATE.ringStep * (Math.PI / 180);
+  RING_CS[r * 2] = Math.cos(a); RING_CS[r * 2 + 1] = Math.sin(a);
+}
+const AIM = new Float64Array(3);
+
+// At the goal (scoreGoal, after the scoring side was set to PS.CELEBRATE): who leads it (s, the
+// goal log's scorer; null for an own goal: then the scoring side hops where it stands), the
+// variant (from the goal count: no rng), the corner spot at the end he scored at (`end`) on the
+// touchline nearer to him, and the mates' order (nearest first).
+function startCelebration(m, scoring, s, end) {
+  const c = m.cele, C = CELEBRATE;
+  c.who = null;
+  c.slot.fill(-1);
+  if (s === null || s.off) return;
+  c.who = s;
+  c.kind = (m.score[0] + m.score[1] - 1) & 1;
+  const top = s.y < FIELD.cy;
+  c.cx = end > 0 ? FIELD.x1 - C.inset : FIELD.x0 + C.inset;
+  c.cy = top ? FIELD.y0 + C.inset : FIELD.y1 - C.inset;
+  if (s.keeper) {
+    // a keeper who scored hops where he is (no run upfield); his mates come to him
+    let ix = FIELD.cx - s.x, iy = FIELD.cy - s.y;
+    const il = Math.sqrt(ix * ix + iy * iy);
+    if (il > 1) { ix /= il; iy /= il; } else { ix = scoring.side; iy = 0; }
+    c.ix = ix; c.iy = iy;
+  } else {
+    c.ix = -end * Math.SQRT1_2; c.iy = (top ? 1 : -1) * Math.SQRT1_2;
+    s.state = PS.NORMAL; s.stateT = 0;
+    const dx = c.cx - s.x, dy = c.cy - s.y, d = Math.sqrt(dx * dx + dy * dy);
+    if (c.kind === 0 && d <= C.slideAt) kneeSlide(s, dx, dy, d);
+  }
+  const ps = scoring.players;
+  for (let i = 1; i < 5; i++) {
+    const p = ps[i];
+    if (p === s || p.off) continue;
+    const di = (p.x - s.x) * (p.x - s.x) + (p.y - s.y) * (p.y - s.y);
+    let r = 0;
+    for (let j = 1; j < 5; j++) {
+      const q = ps[j];
+      if (q === s || q === p || q.off) continue;
+      const dj = (q.x - s.x) * (q.x - s.x) + (q.y - s.y) * (q.y - s.y);
+      if (dj < di || (dj === di && j < i)) r++;
+    }
+    c.slot[p.gi] = r;
+    p.state = PS.NORMAL; p.stateT = 0;
+  }
+}
+
+// The knee-slide from (dx, dy) short of the corner spot (d away): toward it, gliding d px (kept
+// within slideMin..slideMax), then the pose; celebrate() starts the hops.
+function kneeSlide(p, dx, dy, d) {
+  const C = CELEBRATE;
+  let ux = p.fx, uy = p.fy;
+  if (d > 1) { ux = dx / d; uy = dy / d; }
+  else { const l = Math.sqrt(ux * ux + uy * uy) || 1; ux /= l; uy /= l; }
+  p.state = PS.CELEBRATE; p.cel = CEL_SLIDE; p.stateT = 0;
+  p.sdx = ux; p.sdy = uy; p.fx = ux; p.fy = uy;
+  p.slideV0 = 2 * Math.min(Math.max(d, C.slideMin), C.slideMax) / C.slideTime;
+}
+
+// Hops from now on (PS.CELEBRATE, the CELE frames), phase `ph` into the hop cycle.
+function hop(p, ph) {
+  p.state = PS.CELEBRATE; p.cel = 0; p.stateT = 0; p.animT = ph;
+}
+
+// p (PS.NORMAL) runs toward (dx, dy) away (d px; AIM[0..2]): at full speed (sprinting when
+// `sprint`), easing off inside `ease` px. Through his cmd, which updatePlayer reads as it reads a
+// human's or the AI's.
+function steer(p, ease, sprint) {
+  const c = p.cmd, dx = AIM[0], dy = AIM[1], d = AIM[2];
+  if (d < 0.5) { c.mx = 0; c.my = 0; c.sprint = false; return; }
+  const k = d < ease ? d / ease : 1;
+  c.mx = dx / d * k; c.my = dy / d * k; c.sprint = sprint;
+}
+
+// One tick of the celebration (simulate, ST.GOAL, after every cmd was cleared).
+function celebrate(m) {
+  const c = m.cele, C = CELEBRATE, t = m.stateT, w = c.who;
+  if (w !== null) {
+    // the scorer: the run (PS.NORMAL), the knee-slide and pose (CEL_SLIDE), then the hops
+    if (w.state === PS.NORMAL && !w.keeper) {
+      if (c.kind === 0) {
+        // to the touchline `lead` px short of the spot, then slide along it into the corner
+        const ax = c.cx + (c.cx > FIELD.cx ? -C.lead : C.lead);
+        const lx = ax - w.x, ly = c.cy - w.y, ld = Math.sqrt(lx * lx + ly * ly);
+        if (ld <= C.near || t >= C.runMax) {
+          const dx = c.cx - w.x, dy = c.cy - w.y;
+          kneeSlide(w, dx, dy, Math.sqrt(dx * dx + dy * dy));
+        } else { AIM[0] = lx; AIM[1] = ly; AIM[2] = ld; steer(w, 0, true); }
+      } else {
+        // arms up: to the spot itself, then the hops
+        const dx = c.cx - w.x, dy = c.cy - w.y, d = Math.sqrt(dx * dx + dy * dy);
+        if (d <= C.arrive || t >= C.runMax + 0.4) hop(w, 0);
+        else { AIM[0] = dx; AIM[1] = dy; AIM[2] = d; steer(w, 12, true); }
+      }
+    } else if (w.cel === CEL_SLIDE && w.stateT >= C.slideTime + C.pose) hop(w, 0);
+    // his outfield team-mates: set off in order, run to their places round him, then hop (once
+    // he has stopped: hopping, or at the end of his glide)
+    const still = w.keeper || (w.state === PS.CELEBRATE && (w.cel === 0 || w.stateT >= C.slideTime));
+    const ps = w.team.players;
+    for (let i = 1; i < 5; i++) {
+      const p = ps[i], r = c.slot[p.gi];
+      if (r < 0 || p.state !== PS.NORMAL) continue;
+      if (t < C.mateDelay + C.mateGap * r) continue;
+      // place r: the first on the line from the corner into the pitch, then either side of it
+      const ca = RING_CS[r * 2], sa = RING_CS[r * 2 + 1], rad = C.ring + (r & 1) * 2;
+      const tx = w.x + (c.ix * ca - c.iy * sa) * rad, ty = w.y + (c.ix * sa + c.iy * ca) * rad;
+      const dx = tx - p.x, dy = ty - p.y, d = Math.sqrt(dx * dx + dy * dy);
+      if (still && (d <= C.mateArrive || (t >= C.late && d <= C.lateNear))) hop(p, r * 0.37);
+      else { AIM[0] = dx; AIM[1] = dy; AIM[2] = d; steer(p, 16, d > 30); }
+    }
+  }
+  // the conceding side walks back to its kick-off places (it kicks off next); its keeper stays
+  if (t < C.walkDelay || m.lastGoalTeam < 0) return;
+  const con = m.teams[1 - m.lastGoalTeam];
+  for (let i = 1; i < 5; i++) {
+    const p = con.players[i];
+    if (p.state !== PS.NORMAL || p.off) continue;
+    kickoffSpot(con, i, true);
+    const dx = SPOT[0] - p.x, dy = SPOT[1] - p.y, d = Math.sqrt(dx * dx + dy * dy);
+    const max = PLAYER.run * con.skill.speed * p.spd * m.speed;
+    const k = max > C.walk ? C.walk / max : 1;
+    AIM[0] = dx * k; AIM[1] = dy * k; AIM[2] = d; steer(p, 8, false);
+  }
 }
 
 function ballOut(m, end) {
@@ -1681,6 +1865,7 @@ function simulate(m, dt, live) {
     if (fl) flightKeeper(m);
   } else {
     for (let i = 0; i < 10; i++) clearCmd(m.players[i].cmd);
+    if (m.cele.on && m.state === ST.GOAL) celebrate(m);     // opt-in celebrate
   }
   for (let i = 0; i < 10; i++) {
     const p = m.players[i];
@@ -1804,7 +1989,8 @@ export function stepMatch(m) {
       break;
     case ST.GOAL:
       simulate(m, dt, false);
-      if (m.stateT >= MATCH.goalDelay && m.drill === null) setupKickoff(m, 1 - m.lastGoalTeam);
+      // (celebrate: a longer goal state, for the celebration)
+      if (m.stateT >= (m.cele.on ? MATCH.celebrateDelay : MATCH.goalDelay) && m.drill === null) setupKickoff(m, 1 - m.lastGoalTeam);
       break;
     case ST.DEAD:
       simulate(m, dt, false);

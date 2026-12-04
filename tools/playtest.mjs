@@ -710,6 +710,195 @@ try {
       JSON.stringify(qrow));
   }
 
+  // ---- goal celebrations (6.7b, createMatch celebrate) ----------------------------------------
+  // On in every match a human plays here (1P, 2P, co-op club matches; career and cup matches go
+  // through the same builders), off in the attract match and in training. A goal forced in a 1P
+  // club match (the ball struck at the empty goal from the scorer's feet, nobody able to touch it)
+  // and the match stepped through the celebration: the run, the knee-slide and the group, each
+  // palette-exact with the HUD clear and the camera on the scorer (screenshots 09b-09d); the
+  // kick-off at MATCH.celebrateDelay; with replays on the celebration carries on after the replay;
+  // no per-frame allocation while celebrations play (the method and threshold of the live-play check).
+  {
+    const club = { home: 0, away: 1, humans: [true, false], diff: 2 };
+    const MS = 1000 / 60;
+    await page.evaluate(async () => {
+      const { PAL_U8 } = await import('./src/palette.js');
+      const set = new Set();
+      for (let i = 0; i < 32; i++) set.add((PAL_U8[i * 3] << 16) | (PAL_U8[i * 3 + 1] << 8) | PAL_U8[i * 3 + 2]);
+      window.__palSet = set;
+      // to live play, then team 0's no. 5 strikes the ball at the goal it attacks from 70 px out
+      // (his side's claim on it, so he is the scorer), nobody able to touch it; up to the goal
+      window.__celGoal = () => {
+        const { ST } = __pf, m = __pf.match, b = m.ball;
+        let g = 0;
+        while (m.state !== ST.PLAY && g++ < 4000) { m.skip = true; __pf.step(1); }
+        const t0 = m.teams[0], dir = t0.side, gx = dir > 0 ? 512 : 64, p = t0.players[4];
+        p.x = p.px = gx - dir * 70; p.y = p.py = 210; p.vx = p.vy = 0; p.state = 0;
+        b.owner = null; b.x = b.px = p.x + 5 * dir; b.y = b.py = 210; b.z = b.pz = 0; b.vz = 0; b.spin = 0;
+        const dx = gx + 6 * dir - b.x, dy = 192 - b.y, d = Math.hypot(dx, dy);
+        b.vx = dx / d * 330; b.vy = dy / d * 330; b.out = false; b.inGoal = 0; b.shotId++;
+        b.lastTouch = p; t0.lastTouch = p; t0.prevTouch = null; m.teams[1].lastTouch = null; m.teams[1].prevTouch = null;
+        for (const q of m.players) q.kickCd = 3;
+        g = 0; while (m.state !== ST.GOAL && g++ < 240) __pf.step(1);
+        return { goal: m.state === ST.GOAL, who: m.cele.who === p, kind: m.cele.kind, tick: m.tick };
+      };
+      // steps until cond(m, scorer) (at most n ticks), then one render with the layout log and the
+      // frame read back, in this same task: the scorer, his mates, the camera and the palette
+      window.__celAt = (cond, n) => {
+        const m = __pf.match, w = m.cele.who, S = __pf.scene;
+        let g = 0;
+        while (!cond(m, w) && g++ < n) __pf.step(1);
+        S.alpha = 1;
+        const L = __pf.layout();
+        const f = __pf.renderer.readFrame();
+        let off = 0;
+        for (let i = 0, k = f.w * f.h * 4; i < k; i += 4) if (!window.__palSet.has((f.data[i] << 16) | (f.data[i + 1] << 8) | f.data[i + 2])) off++;
+        const t0 = m.teams[0], cx = Math.min(Math.max(w.x - 160, 0), 256);
+        return {
+          ok: cond(m, w), t: m.stateT, state: m.state, cel: w.cel, ws: w.state, frame: w.frame, v: Math.hypot(w.vx, w.vy),
+          sx: w.x - S.camX, sy: w.y - S.camY, follow: S._cel && Math.abs(S._tx - cx) < 1e-6,
+          ring: t0.players.filter((q) => q !== w && q.idx > 0 && q.state === 5 && Math.hypot(q.x - w.x, q.y - w.y) < 18).length,
+          walking: m.teams[1].players.filter((q) => q.idx > 0 && q.state === 0 && Math.hypot(q.vx, q.vy) > 10).length,
+          off, items: L.items, w: L.w, h: L.h,
+        };
+      };
+    });
+
+    // on / off by mode
+    const modes = await page.evaluate((c) => {
+      const r = {};
+      __pf.startTeams(c); r.club = __pf.match.cele.on;
+      __pf.start('2p', 'normal'); r.two = __pf.match.cele.on;
+      __pf.start('coop', 'normal'); r.coop = __pf.match.cele.on;
+      __pf.startTraining(1); r.training = __pf.match.cele.on;
+      __pf.title(); r.demo = __pf.match.cele.on;
+      return r;
+    }, club);
+    check('celebrations: on in 1P / 2P / co-op club matches, off in the attract match and in training',
+      modes.club && modes.two && modes.coop && !modes.training && !modes.demo, JSON.stringify(modes));
+
+    // the run, the knee-slide, the group: screenshots, each from a goal of its own (the real frame
+    // loop goes on stepping the match between the check and the screenshot: a few ticks, well
+    // inside each moment)
+    await page.evaluate((c) => { if (!__pf.teams.edits) __pf.teams.open('1p', 2); __pf.startTeams(c); }, club);
+    await sleep(300);
+    let g = null;
+    const look = async (name, fn, n) => {
+      const r = await page.evaluate(([c, src, n]) => {
+        __pf.startTeams(c);
+        const g = __celGoal(), r = __celAt(new Function('m', 'w', src), n);
+        r.g = g;
+        return r;
+      }, [club, fn, n]);
+      await page.screenshot({ path: resolve(OUT, name) });
+      r.issues = layoutIssues(r.items, r.w, r.h); delete r.items;
+      g = r.g;
+      return r;
+    };
+    const onScreen = (r) => r.sx >= 12 && r.sx <= 308 && r.sy >= 20 && r.sy <= 178 && r.follow;
+    const run = await look('09b-cele-run.png', 'return m.stateT >= 0.7;', 120);
+    const slide = await look('09c-cele-slide.png', 'return w.cel === 1 && w.stateT >= 0.15;', 200);
+    const group = await look('09d-cele-group.png', 'return m.stateT >= 4.0;', 300);
+    const f1r = (r) => `t ${r.t.toFixed(2)} s, scorer state ${r.ws} cel ${r.cel} frame ${r.frame} v ${r.v.toFixed(0)}, on screen at ${r.sx.toFixed(0)},${r.sy.toFixed(0)}, ${r.off} off-palette px, ${r.issues.length} layout issues`;
+    check('celebrations: a goal in a 1P club match: the scorer runs toward the corner at sprint speed, the camera on him (screenshot 09b)',
+      run.g.goal && run.g.who && run.g.kind === 0 && slide.g.goal && group.g.goal && run.ok && run.ws === 0 && run.v > 80 && onScreen(run) && run.off === 0 && run.issues.length === 0, f1r(run));
+    check('celebrations: the knee-slide (the slide frame), the camera on him (screenshot 09c)',
+      slide.ok && slide.ws === 5 && slide.cel === 1 && slide.frame === 8 && onScreen(slide) && slide.off === 0 && slide.issues.length === 0, f1r(slide));
+    check('celebrations: the group: the scorer hopping (CELE frames), team-mates hopping round him, the conceding side walking back (screenshot 09d)',
+      group.ok && group.ws === 5 && group.cel === 0 && group.frame >= 10 && group.ring >= 1 && onScreen(group) && group.off === 0 && group.issues.length === 0,
+      `${f1r(group)}, ${group.ring} mates hopping within 18 px, ${group.walking} conceding players walking`);
+    const ko = await page.evaluate((t) => {
+      const { ST } = __pf, m = __pf.match;
+      let g = 0; while (m.state === ST.GOAL && g++ < 600) __pf.step(1);
+      return { ko: m.state === ST.KICKOFF, ticks: m.tick - t, who: m.cele.who === null, cel: m.players.every((p) => p.cel === 0 && p.state === 0) };
+    }, g.tick);
+    const want = await page.evaluate(async () => (await import('./src/config.js')).MATCH.celebrateDelay);
+    check('celebrations: the kick-off at MATCH.celebrateDelay, everyone back on his feet', ko.ko && Math.abs(ko.ticks - want * 60) <= 1 && ko.who && ko.cel,
+      `kick-off ${ko.ticks} ticks after the goal (celebrateDelay ${want} s)`);
+
+    // with replays on: the replay starts in the goal state (REPLAY.startDelay, as without
+    // celebrations), the match frozen; after it the celebration carries on to the slide and the hops
+    const rp = await page.evaluate(([c, ms]) => {
+      const { ST } = __pf, R = __pf.replay;
+      R.off = false;
+      __pf.startTeams(c);
+      const g = __celGoal(), m = __pf.match, w = m.cele.who;
+      let f = 0;
+      while (!R.active && f++ < 400) __pf.drive(1, ms);
+      const at = { active: R.active, state: m.state, t: m.stateT, x: w.x, y: w.y };
+      for (let i = 0; i < 30 && R.active; i++) __pf.drive(1, ms);
+      const frozen = w.x === at.x && w.y === at.y && m.stateT === at.t;
+      R.end();
+      let slid = false, hopped = false;
+      f = 0;
+      while (m.state === ST.GOAL && f++ < 600) { __pf.drive(1, ms); if (w.cel === 1) slid = true; if (w.state === 5 && w.cel === 0) hopped = true; }
+      R.off = true;
+      return { goal: g.goal, at, frozen, slid, hopped, ko: m.state === ST.KICKOFF, ticks: m.tick - g.tick };
+    }, [club, MS]);
+    check('celebrations with replays on: the replay starts in the goal state with the match frozen; after it the celebration carries on (the knee-slide, the hops) to the kick-off at celebrateDelay',
+      rp.goal && rp.at.active && rp.at.state === 2 && rp.at.t < want && rp.frozen && rp.slid && rp.hopped && rp.ko && Math.abs(rp.ticks - want * 60) <= 1,
+      `replay from stateT ${rp.at.t.toFixed(2)} s, frozen ${rp.frozen}, then slide ${rp.slid}, hops ${rp.hopped}, kick-off ${rp.ticks} ticks after the goal`);
+
+    // no per-frame allocation while celebrations play
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+    await page.evaluate(([c]) => {
+      // warm the JIT off the clock: whole celebrations stepped and drawn, between stretches of play
+      __pf.startTeams(c);
+      for (let k = 0; k < 10; k++) {
+        __celGoal();
+        let g = 0;
+        while (__pf.match.state === __pf.ST.GOAL && g++ < 600) { __pf.step(1); __pf.scene.alpha = (g & 63) / 64; __pf.render(); }
+        for (let i = 0; i < 300; i++) { __pf.match.skip = true; __pf.step(1); if ((i & 7) === 0) __pf.render(); }
+        if (__pf.match.half === 2 && __pf.match.time < 30) __pf.startTeams(c);
+      }
+    }, [club]);
+    // ...then three whole celebrations in the real loop: the warm-up above never runs main.js's
+    // runFrame, which (with the scene and HUD code inlined in it) otherwise meets the goal state's
+    // branches first inside a window, deoptimises and boxes its numbers (~500 B/frame, measured).
+    for (let k = 0; k < 3; k++) {
+      await page.evaluate((c) => { if (__pf.match.half === 2 && __pf.match.time < 30) __pf.startTeams(c); __celGoal(); }, club);
+      await sleep(5200);
+    }
+    const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)');
+    const wins = [];
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate((c) => { if (__pf.match.half === 2 && __pf.match.time < 30) __pf.startTeams(c); __celGoal(); }, club);
+      await cdp.send('HeapProfiler.collectGarbage');
+      await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+      const fr0 = await page.evaluate(() => __pf.app.frames);
+      // (one counter per window: an earlier window's loop stops at its next frame, as its generation is past)
+      await page.evaluate(() => { const gen = window.__celGen = (window.__celGen || 0) + 1; window.__celF = 0; const t = () => { if (window.__celGen !== gen) return; if (__pf.match.state === __pf.ST.GOAL) window.__celF++; requestAnimationFrame(t); }; requestAnimationFrame(t); });
+      await sleep(4000);
+      const prof = await cdp.send('HeapProfiler.stopSampling');
+      const fr1 = await page.evaluate(() => __pf.app.frames);
+      const cf = await page.evaluate(() => { window.__celGen++; return window.__celF; });
+      const mine = new Map();
+      (function walk(n) {
+        const c = n.callFrame;
+        if (c.url.includes('/src/') && n.selfSize > 0) {
+          const key = `${c.url.split('/src/')[1]}:${c.functionName || '(anon)'}:${c.lineNumber + 1}`;
+          mine.set(key, (mine.get(key) || 0) + n.selfSize);
+        }
+        for (const ch of n.children || []) walk(ch);
+      })(prof.profile.head);
+      const all = [...mine.entries()].sort((x, y) => y[1] - x[1]);
+      const hot = all.filter(([k]) => !isEvent(k)).reduce((t, e) => t + e[1], 0);
+      const frames = Math.max(1, fr1 - fr0);
+      wins.push({ frames, cf, perFrame: hot / frames, top: all.slice(0, 3) });
+    }
+    await cdp.detach();
+    for (const [i, w] of wins.entries()) {
+      console.log(`      celebration window ${i + 1}: ${w.frames} frames (${w.cf} in the goal state), ${f1(w.perFrame)} B/frame`);
+      for (const [k, v] of w.top) console.log(`        ${String(v).padStart(7)} B  ${k}`);
+    }
+    const cr = wins.map((x) => x.perFrame).sort((x, y) => x - y);
+    const cfs = wins.reduce((s, w) => s + w.cf, 0), cfAll = wins.reduce((s, w) => s + w.frames, 0);
+    check('celebrations: no per-frame allocations while they play (optimised steady state, 1P club match)', cr[0] < 32 && cfs > cfAll * 0.8,
+      `B/frame over three 4 s windows: best ${f1(cr[0])}, median ${f1(cr[1])}, worst ${f1(cr[2])}; pass = best under 32; ${cfs}/${cfAll} frames in the goal state`);
+    await page.evaluate(() => __pf.title());
+  }
+
   // ---- 2 players --------------------------------------------------------------
   {
     await sleep(200);
