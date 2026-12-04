@@ -257,7 +257,7 @@ export function menuRow(r, s, cx, y, sel) {
   }
 }
 
-function scoreLine(r, m, y, scale) {
+export function scoreLine(r, m, y, scale) {
   // "BLUES 1 - 0 REDS", centred on the dash
   const info = m.info || TEAM_INFO;
   const cx = VIEW_W / 2, w = 6 * scale;
@@ -282,13 +282,14 @@ function clock(r, m, cx, y, tint) {
 }
 
 // "J. SURNAME 34'" (or "OWN GOAL 34'") under GOAL!, from the newest m.glog entry.
-// Only when m.pname is set and the log holds every goal of the match, so a goal
-// past the 64-entry log never shows an older scorer.
+// Only when m.pname is set and the log holds every goal since the kick-off (it is not full, or
+// it holds the whole score), so a goal past the 64-entry log never shows an older scorer. (A
+// challenge's starting score - createMatch start - has no log entries: the log is not full.)
 function scorerLine(r, m, y) {
   const g = m.glog, pn = m.pname;
   if (!pn || !g || !g.team) return;
   const n = g.n;
-  if (!(n > 0) || n > g.team.length || n !== m.score[0] + m.score[1]) return;
+  if (!(n > 0) || n > g.team.length || (n === g.team.length && n !== m.score[0] + m.score[1])) return;
   const i = n - 1;
   if (g.team[i] !== m.lastGoalTeam) return;
   let s = 'OWN GOAL', tint = C.SALMON;
@@ -467,8 +468,15 @@ function subNote(r, m, info, y) {
 // score and clock as they are now, and top left a plate with the REPLAY tag (its red dot blinks;
 // SLOW beside it in the slow-motion part) over a slim progress bar. No markers, no ticker, no
 // centre calls. rp: the replay (progress 0..1, part 0 real speed / 1 slow motion).
+// Bottom centre, the skip hint over a bar that fills while it is held (skip: main.js skipHud
+// { hint: one of the SKIP_ strings, fill 0..1 }; null on the online guest, who cannot skip).
 const RP_X = 4, RP_Y = 3, RP_W = 84, RP_H = 22, RP_BAR = RP_W - 10;
-export function drawReplayHud(r, m, scene, rp) {
+export const SKIP_KB = 'HOLD ENTER - SKIP';            // the keyboard, 1 player
+export const SKIP_KB2 = 'HOLD SPACE OR ENTER - SKIP';  // the keyboard, 2 players (VERSUS, co-op)
+export const SKIP_PAD = 'HOLD A - SKIP';               // a pad was used last
+export const SKIP_TOUCH = 'HOLD TO SKIP';              // touch was used last
+const SK_H = 20, SK_Y = VIEW_H - 3 - SK_H;
+export function drawReplayHud(r, m, scene, rp, skip) {
   panel(r, 103, 1, 114, 24);
   scoreLine(r, m, 4, 1);
   clock(r, m, VIEW_W / 2, 14, C.CHALK);
@@ -485,6 +493,15 @@ export function drawReplayHud(r, m, scene, rp) {
   rect(r, bx, by, RP_BAR, 3, C.SLATE, 1);
   const w = Math.round(RP_BAR * rp.progress);
   if (w > 0) rect(r, bx, by, w < RP_BAR ? w : RP_BAR, 3, rp.part === 1 ? C.SKY : C.YELLOW, 1);
+  if (skip === null) return;
+  const s = skip.hint, tw = s.length * 6, pw = tw + 10, px = (VIEW_W - pw) >> 1;
+  panel(r, px, SK_Y, pw, SK_H);
+  label(r, s, px + 5, SK_Y + 4, C.CHALK, 1);
+  const hx = px + 5, hy = SK_Y + 14;
+  logGfx(hx, hy, tw, 3, 'bar');
+  rect(r, hx, hy, tw, 3, C.SLATE, 1);
+  const hw = Math.round(tw * skip.fill);
+  if (hw > 0) rect(r, hx, hy, hw < tw ? hw : tw, 3, C.WHITE, 1);
 }
 
 // One shoot-out dot, 5 x 5: v 1 scored (G5), 0 missed (RED), -1 still to take (hollow).
@@ -580,7 +597,9 @@ function penAt(pk, t, k) { return k < PK_HIST ? pk.hist[t * PK_HIST + k] : -1; }
 // the winner's side, at scale 1 when scale 2 would not fit the panel. Career: one prompt.
 // page 0 is the result, page 1 the match stats (st: src/stats.js after finish(), or null
 // when the STATS PAGE setting is OFF: no page 1 and no hint). cont (a SUMMER CUP match): the
-// verdict as its mode, the one career prompt ENTER - CONTINUE (no rematch).
+// verdict as its mode, the one career prompt ENTER - CONTINUE (no rematch). Online (mode 'online'
+// on the host, 'guest' on the guest): versus reads as 2P (<NAME> WIN!), co-op (team 0 has a second
+// human, m.teams[0].h2) as 1P (YOU WIN! / YOU LOSE), with the online prompts.
 export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont) {
   const time = scene.clock;
   const info = m.info || TEAM_INFO;
@@ -595,9 +614,11 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont
   scoreLine(r, m, 60, 1);
   const a = m.score[0], b = m.score[1];
   const shot = a === b && pens0 >= 0 && pens1 >= 0 && pens0 !== pens1;
+  const coop = m.teams[0].h2.ctrl !== null;
+  const versus = mode === '2p' || ((mode === 'online' || mode === 'guest') && !coop);
   if (shot) {
     labelC(r, 'PENALTIES', cx, 71, C.CHALK, 1);
-    if (mode === '2p') {
+    if (versus) {
       const w = pens0 > pens1 ? 0 : 1, tint = info[w].chip;
       const mirror = info[0].name === info[1].name;
       pensVerdict(r, mirror ? (w ? 'P2' : 'P1') : info[w].name, mirror ? 'WINS' : 'WIN',
@@ -615,7 +636,7 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont
     else if (mine > theirs) labelC(r, 'YOU WIN!', cx, 76, C.YELLOW, 2);
     else labelC(r, 'YOU LOSE', cx, 76, C.SALMON, 2);
   } else if (a === b) labelC(r, 'DRAW', cx, 76, C.CHALK, 2);
-  else if (mode === '1p' || mode === 'coop') labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
+  else if (mode === '1p' || mode === 'coop' || coop) labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
   else {
     // "<NAME> WIN!" drawn in two parts, laid out exactly as labelC would the joined string.
     // Mirror match (same club both sides): the code can't tell them apart, so say P1 / P2.

@@ -15,12 +15,18 @@
 //     ach: [id],                                     unlocked achievements, in unlock order
 //     shootouts: { p, w },                           played shoot-outs of a human side against
 //                                                    the CPU (1 PLAYER and CAREER), and won
-//     drills: { gallery, gates, slalom, pens } }     TRAINING bests: goals, gates passed, the
+//     drills: { gallery, gates, slalom, pens },      TRAINING bests: goals, gates passed, the
 //                                                    slalom's time in tenths (lower is better;
 //                                                    0 = none yet), goals + saves
+//     challenges: { stars: { <id>: 1..3 },           CHALLENGES (src/challenge/logic.js): the best
+//                   daily: { date, best } } }        stars of each challenge played (ids from
+//                                                    CHALLENGE_IDS; absent = none yet), and the
+//                                                    daily challenge's: its UTC date 'YYYY-MM-DD'
+//                                                    and best 0..3 ('' and 0 = none yet)
 // A save from before `shootouts` existed loads with { p: 0, w: 0 } (filled in before the
 // strict check); otherwise 0 <= w <= p. Likewise a save from before co-op loads with `coop` all
-// zeros (still v 1), and one from before training with `drills` all zeros.
+// zeros (still v 1), one from before training with `drills` all zeros, and one from before
+// challenges with `challenges` empty ({ stars: {}, daily: { date: '', best: 0 } }).
 //
 // API:
 //   RECORDS_KEY = 'floodlight-fives.records.v1'
@@ -39,6 +45,12 @@
 //   recordTutorial(rec, { complete }) -> { newAchievements: [id] }   (GRADUATE: every step
 //                  of the tutorial completed, none skipped)
 //   drillBest(rec, id) -> the stored best (0 = none)
+//   recordChallenge(rec, id, stars, date?) -> { best: bool (a new best), newAchievements: [id] }
+//                  (CHALLENGES: id a CHALLENGE_IDS entry, or 'daily' with its UTC date: a new
+//                  date replaces the old day's best, an older one is ignored; CHALLENGER: 3
+//                  stars in any challenge)
+//   challengeStars(rec, id) -> the best stars of a challenge (0..3)
+//   dailyBest(rec, date) -> the best stars of that day's daily challenge (0: none, or another day)
 //   achievement(id) -> the ACHIEVEMENTS entry or null
 //   topScorers(rec, n) -> the first n scorers
 //
@@ -65,7 +77,10 @@
 // SCORE A CHIP: a chip-shot goal (not an own goal) by any human side, in any mode (like HAT-TRICK).
 // TEAM PLAYERS: a co-op win. TOURNAMENT WINNERS: a human club wins the SUMMER CUP (its played
 // matches count in the usual modes as played: 1p / 2p / coop). Training never counts in the
-// match records: only its bests (drills) and GRADUATE.
+// match records: only its bests (drills) and GRADUATE. Nor does a challenge: only its best stars
+// (challenges) and CHALLENGER.
+
+import { CHALLENGE_IDS, DAILY_ID, validDate } from './challenge/logic.js';
 
 export const RECORDS_KEY = 'floodlight-fives.records.v1';
 export const MODES = ['1p', '2p', 'career', 'coop'];
@@ -93,10 +108,12 @@ export const ACHIEVEMENTS = [
   { id: 'team-players', name: 'TEAM PLAYERS', desc: 'WIN A CO-OP MATCH' },
   { id: 'tournament-winners', name: 'TOURNAMENT WINNERS', desc: 'WIN THE SUMMER CUP' },
   { id: 'graduate', name: 'GRADUATE', desc: 'FINISH THE TUTORIAL' },
+  { id: 'challenger', name: 'CHALLENGER', desc: '3 STARS IN ANY CHALLENGE' },
 ];
 
 export const DRILL_KEYS = ['gallery', 'gates', 'slalom', 'pens'];
 function defaultDrills() { return { gallery: 0, gates: 0, slalom: 0, pens: 0 }; }
+function defaultChallenges() { return { stars: {}, daily: { date: '', best: 0 } }; }
 
 const NUM_MAX = 1e9;
 const NAME_RE = /^[A-Z0-9 .'&-]{1,24}$/;
@@ -124,6 +141,7 @@ export function defaultRecords() {
     ach: [],
     shootouts: { p: 0, w: 0 },
     drills: defaultDrills(),
+    challenges: defaultChallenges(),
   };
 }
 
@@ -145,7 +163,7 @@ const WDL = ['p', 'w', 'd', 'l', 'gf', 'ga'];
 const TWO = ['p', 'p1', 'p2', 'd', 'g'];
 
 function check(r) {
-  keys(r, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach', 'shootouts', 'drills']);
+  keys(r, ['v', 'modes', 'run', 'cleanSheets', 'biggest', 'most', 'scorers', 'ach', 'shootouts', 'drills', 'challenges']);
   need(r.v === 1);
   keys(r.modes, MODES);
   for (const m of ['1p', 'career', 'coop']) {
@@ -194,6 +212,14 @@ function check(r) {
   keys(r.drills, DRILL_KEYS);
   int(r.drills.gallery, 0, 9999); int(r.drills.gates, 0, 9999);
   int(r.drills.slalom, 0, 99999); int(r.drills.pens, 0, 999);
+  keys(r.challenges, ['stars', 'daily']);
+  const cs = r.challenges.stars;
+  need(isObj(cs));
+  for (const id of Object.keys(cs)) { need(CHALLENGE_IDS.indexOf(id) >= 0); int(cs[id], 1, 3); }
+  const dy = r.challenges.daily;
+  keys(dy, ['date', 'best']);
+  int(dy.best, 0, 3);
+  need(dy.date === '' ? dy.best === 0 : validDate(dy.date));
   need(Array.isArray(r.ach));
   const got = new Set();
   for (const id of r.ach) {
@@ -212,6 +238,8 @@ export function decodeRecords(text) {
     if (isObj(r) && isObj(r.modes) && !Object.prototype.hasOwnProperty.call(r.modes, 'coop')) r.modes.coop = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
     // a save from before training
     if (isObj(r) && !Object.prototype.hasOwnProperty.call(r, 'drills')) r.drills = defaultDrills();
+    // a save from before challenges
+    if (isObj(r) && !Object.prototype.hasOwnProperty.call(r, 'challenges')) r.challenges = defaultChallenges();
     check(r);
     return r;
   } catch (err) {
@@ -416,4 +444,36 @@ export function recordTutorial(rec, t) {
 
 export function drillBest(rec, id) {
   return rec && isObj(rec.drills) && DRILL_KEYS.indexOf(id) >= 0 ? rec.drills[id] : 0;
+}
+
+// CHALLENGES: a finished challenge's stars against its best (the daily: against today's best; a
+// new date replaces the old day's). 3 stars anywhere unlocks CHALLENGER.
+export function recordChallenge(rec, id, stars, date) {
+  let best = false;
+  const out = [];
+  try {
+    if (!goodInt(stars, 3)) return { best, newAchievements: out };
+    const c = rec.challenges;
+    if (id === DAILY_ID) {
+      if (!validDate(date)) return { best, newAchievements: out };
+      if (c.daily.date !== '' && date < c.daily.date) return { best, newAchievements: out };   // an older day's
+      if (c.daily.date !== date) { c.daily = { date, best: 0 }; }
+      if (stars > c.daily.best) { c.daily.best = stars; best = true; }
+    } else if (CHALLENGE_IDS.indexOf(id) >= 0) {
+      const old = goodInt(c.stars[id], 3) ? c.stars[id] : 0;
+      if (stars > old) { c.stars[id] = stars; best = true; }
+    } else return { best, newAchievements: out };
+    if (stars === 3) unlock(rec, 'challenger', out);
+  } catch (e) { best = false; }
+  return { best, newAchievements: out };
+}
+
+export function challengeStars(rec, id) {
+  const s = rec && isObj(rec.challenges) && isObj(rec.challenges.stars) ? rec.challenges.stars[id] : 0;
+  return goodInt(s, 3) && Object.prototype.hasOwnProperty.call(rec.challenges.stars, id) ? s : 0;
+}
+
+export function dailyBest(rec, date) {
+  const d = rec && isObj(rec.challenges) ? rec.challenges.daily : null;
+  return d && d.date === date && goodInt(d.best, 3) ? d.best : 0;
 }

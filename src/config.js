@@ -16,13 +16,14 @@ export const MAX_STEPS_PER_FRAME = 5;
 // Tick counts are sim ticks (60 per second).
 export const REPLAY = {
   ticks: 360,          // the ring: the last 6 s of play, one frame per tick
-  startDelay: 1.2,     // seconds of the live GOAL celebration before the replay starts
-  before: 240,         // real-speed part: from 4 s before the goal ...
-  after: 24,           // ... to 0.4 s after it
-  slowBefore: 90,      // slow-motion part: the last 1.5 s before the goal ...
-  slowAfter: 12,       // ... to 0.2 s after it
-  slow: 0.35,          // slow-motion speed
+  startDelay: 0.6,     // seconds of the live GOAL celebration before the replay starts
+  before: 150,         // real-speed part: from 2.5 s before the goal ...
+  after: 18,           // ... to 0.3 s after it (2.8 s)
+  slowBefore: 60,      // slow-motion part: the last 1 s before the goal ...
+  slowAfter: 12,       // ... to 0.2 s after it (3 s at 0.4x; 5.8 s in all)
+  slow: 0.4,           // slow-motion speed
   minTicks: 30,        // a goal with less than this much play recorded before it: no replay
+  skipHold: 0.5,       // seconds OK (ENTER, SPACE, a pad's A, a touch) is held to skip one (src/main.js)
 };
 
 // ---- World / pitch geometry -------------------------------------------------
@@ -45,6 +46,7 @@ export const MATCH = {
   halfSeconds: 90,
   kickoffDelay: 1.3,
   goalDelay: 3.4,
+  celebrateDelay: 4.6,   // the goal state with celebrations on (createMatch celebrate; CELEBRATE below)
   deadDelay: 0.85,
   halftimeDelay: 4.5,
   keeperHold: 0.8,
@@ -300,6 +302,36 @@ export const SUBS = {
   tired: 0.985,
   chance: 0.75,
   noteTicks: 180,        // 3 s
+};
+
+// ---- Goal celebrations (match.js; opt-in createMatch option `celebrate`) ---------------------
+// docs/specs/phase6-7b-celebrations.md. Only in the goal state (MATCH.celebrateDelay long), from
+// the existing frames (run, the slide frame FRAME.TACKLE, the CELE hops); no rng, and the kick-off
+// puts everyone back as without it. The scorer runs to the corner of the end he scored at (on the
+// touchline nearer to him): odd goals of the match he knee-slides into it, even goals he stops
+// there and hops with his arms up. His outfield team-mates run to him one after another and hop
+// in a ring; the scoring keeper hops where he is; the conceding side walks back to its kick-off
+// places, its keeper staying in goal. An own goal: the scoring side hops where it stands.
+export const CELEBRATE = {
+  inset: 5,              // the corner spot: this far inside the touchline and the goal line
+  lead: 26,              // the knee-slide: he runs to the touchline this far short of the spot...
+  near: 8,               // ...and slides from within this of that point, toward the spot
+  runMax: 1.4,           // ...or after this long running, wherever he is
+  slideAt: 40,           // ...or at once if he is this close to the spot when he scores
+  slideMin: 20,          // the glide (px): the distance to the spot, kept within these
+  slideMax: 28,
+  slideTime: 0.6,        // the glide's length (s), slowing evenly to a stop
+  pose: 0.35,            // then this long still on his knees (the slide frame) before the hops
+  arrive: 3,             // arms up: he stops this close to the spot (or after runMax + 0.4 s)
+  ring: 11,              // team-mates stop this far from him (+ 2 px for every other one)...
+  ringStep: 60,          // ...this many degrees apart, the first on the line from the corner into the pitch
+  mateDelay: 0.1,        // they set off one after another, the nearest first: this long after the
+  mateGap: 0.25,         // ...goal, then this long apart
+  mateArrive: 2.5,       // a mate hops once this close to his place (and the scorer has stopped)...
+  late: 3.6,             // ...or from this long after the goal within lateNear px of it (crowded out)
+  lateNear: 6,
+  walk: 24,              // the conceding side walks back at this speed (px/s)...
+  walkDelay: 0.5,        // ...after standing this long
 };
 
 // ---- AI skill profiles ------------------------------------------------------

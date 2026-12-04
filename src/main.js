@@ -11,7 +11,8 @@ import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, matchOver, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
-import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG } from './ui.js';
+import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi,
+  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG } from './ui.js';
 import { Touch, TOUCH } from './touch.js';
 import { createCareerUi } from './career/ui.js';
 import { matchOpts } from './career/flow.js';
@@ -25,6 +26,8 @@ import { createFiles } from './extras/files.js';
 import { createTournamentUi } from './tournament/ui.js';
 import { createTrainingUi } from './training/ui.js';
 import { drillOpts } from './training/logic.js';
+import { createChallengeUi } from './challenge/ui.js';
+import { challengeSpec, challengeOpts, prepareMatch, keepOff } from './challenge/logic.js';
 import { createStats } from './stats.js';
 import { createCommentary } from './commentary.js';
 import { loadSettings, storeSettings } from './settings.js';
@@ -36,7 +39,7 @@ import { createOnlineUi } from './online/ui.js';
 import { drawHostPaused, drawGuestMenu } from './online/screens.js';
 import { createHostSnap, createGuestInput, SNAP_HZ, X_FLAGS, X_RPROG, X_EVN, X_EV, EV_F, F_PAUSED, F_REPLAY, F_SLOW } from './online/snap.js';
 
-const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7 };
+const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7, CHALLENGE: 8 };
 const MENU_ROWS = 7;            // 1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TOURNAMENT, TEAMS, EXTRAS
 const RESULT_DELAY = 1.6;       // seconds of celebration before the result panel
 const RESULT_OK = RESULT_DELAY + OK_GUARD;   // ... and before it takes OK (ENTER shoots in 1P)
@@ -116,6 +119,7 @@ async function boot() {
   const teamsUi = createTeamsUi({ input, sfx, storage, target: window });   // same
   const cupUi = createTournamentUi({ input, sfx, storage });                // same (SUMMER CUP)
   const trainingUi = createTrainingUi({ input, sfx, storage });             // same (EXTRAS -> TRAINING)
+  const challengeUi = createChallengeUi({ input, sfx, storage });           // same (EXTRAS -> CHALLENGES)
   // Settings are read once here (never written at boot); EXTRAS -> SETTINGS hands back changes.
   // The title's DIFFICULTY row is a stored setting too (app.diff is the live copy): a change
   // there is saved at once, and the SETTINGS screen hands back its object with it kept.
@@ -151,6 +155,10 @@ async function boot() {
   const stats = createStats();               // match stats, reset at every kick-off
   const commentary = createCommentary();     // the ticker's lines, built at every kick-off
   const replay = createReplay();             // the last 6 s of ticks, for goal replays
+  // the replay's skip hint (src/ui.js drawReplayHud): its words (SKIP_KB, SKIP_KB2, SKIP_PAD,
+  // SKIP_TOUCH) and how far the hold has got, 0..1 (born fractional, see match.js)
+  const skipHud = { hint: SKIP_KB, fill: 0.5 };
+  skipHud.fill = 0;
   let kitsPainted = false;
   // Weather pitches (built once per look, at kick-off) and the one on the pitch texture now.
   const pitchLooks = new Map();
@@ -219,7 +227,8 @@ async function boot() {
     // REPLAY.startDelay into the celebration, and while it plays the match is not stepped.
     replay: false,        // a replay is playing
     replayDue: false,     // a goal was scored this celebration; the replay starts after the delay
-    replayPress: 0,       // input.presses when it started: any press after that ends it
+    skipT: 0.5,           // seconds the replay's skip has been held (REPLAY.skipHold skips; born
+                          // fractional, zeroed below)
     replays: 0,           // replays started (tests)
     noReplays: false,     // test hook: no replays whatever the setting (__pf.replay.off)
     noVsCpu: false,       // test hook: club / career / cup matches without fatigue and tactics
@@ -236,6 +245,10 @@ async function boot() {
     // TRAINING (src/training/): a drill or the tutorial on the pitch (app.mode 'training'): no
     // records, replays, stats or commentary; trainingUi runs its logic, pause and result.
     training: false,
+    // CHALLENGES (src/challenge/): a challenge's match is a 1 PLAYER club match (app.mode '1p')
+    // with app.challenge its challenge (else null): the target line, its own pause and result
+    // panels (challengeUi), and its stars instead of a match in the records.
+    challenge: null,
     // ONLINE (src/online/): app.online ROLE.HOST runs the match (mode 'online', the guest's input
     // on team 1's slot) and sends snapshots; ROLE.GUEST (mode 'guest') never steps its match: it
     // is a shadow filled from the snapshots. ROLE.NONE in every other match. Never recorded.
@@ -253,6 +266,7 @@ async function boot() {
   let ftI = 0;
   const stat = { fps: 60, msAvg: 16.7, msMax: 16.7 };
   app.time = 0;
+  app.skipT = 0;
 
   function nextSeed() {
     app.seed = (Math.imul(app.seed, 1103515245) + 12345) & 0x7fffffff;
@@ -317,7 +331,8 @@ async function boot() {
 
   function focusOf(m) {
     if (app.mode === '1p' || app.training) return m.teams[0].players[m.teams[0].selected];
-    if (app.mode === 'coop') {
+    // co-op, here or online (both computers: team 0 has a second human, the guest)
+    if (app.mode === 'coop' || (app.online !== ROLE.NONE && m.teams[0].h2.ctrl !== null)) {
       // the human carrier, or the midpoint of the two humans' players
       const t = m.teams[0], a = t.players[t.selected], b = t.players[t.h2.selected], o = m.ball.owner;
       if (o === a || o === b) return o;
@@ -354,7 +369,7 @@ async function boot() {
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
     app.teams = null; app.teamSpec = null; app.careerSpec = null;
     app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
-    app.training = false; scene.marks = null;
+    app.training = false; scene.marks = null; app.challenge = null;
     // an online match ends here (the title, the backdrop of a menu): leave the room
     if (app.online !== ROLE.NONE) { net.leave(); app.online = ROLE.NONE; }
     app.guestMenu = false; app.hostPaused = false; guestRp.active = false;
@@ -377,6 +392,8 @@ async function boot() {
     if ((mode === '1p' || mode === '2p' || coop) && settings.drawPens === true) o.pens = true;
     // FOULS setting: free kicks and penalties (never the attract match, training or online).
     if ((mode === '1p' || mode === '2p' || coop) && settings.fouls === true) o.fouls = true;
+    // Goal celebrations (createMatch celebrate): every match a human plays here, never the attract match.
+    if (mode === '1p' || mode === '2p' || coop) o.celebrate = true;
     if (opts && opts.halfSeconds) o.halfSeconds = opts.halfSeconds;
     if (opts && opts.skills) o.skills = opts.skills;
     // Against the CPU (1 PLAYER, co-op): fatigue and in-match tactics (the difficulty profiles
@@ -430,6 +447,45 @@ async function boot() {
     app.screen = SCREEN.TRAINING;
   }
 
+  // CHALLENGES: a challenge's match (src/challenge/logic.js): a 1 PLAYER club match against the
+  // CPU, the human's club at home (engine team 0) at the challenge's level, from the user's club
+  // edits. Its createMatch options come from challengeOpts (the one place they are built), its
+  // weather and time of day from the challenge (the cage: CLEAR under the hall's lights). Players
+  // sitting out are parked after createMatch (prepareMatch) and after every tick (keepOff).
+  function startChallenge(ch) {
+    const spec = challengeSpec(ch, challengeUi.edits || Teams.loadEdits(storage), nextSeed());
+    if (!spec) { toTitle(); return; }
+    paintSpecKits(spec);                  // (a retry keeps them)
+    scene.keepFocus = false;
+    input.twoPlayer = false;
+    input.textMode = false;
+    app.mode = '1p';
+    app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
+    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
+    app.training = false; scene.marks = null;
+    app.teams = null; app.teamSpec = spec; app.careerSpec = null;
+    app.challenge = ch;
+    app.screen = SCREEN.MATCH;
+    app.paused = false;
+    app.pauseIdx = 0;
+    const o = challengeOpts(ch, spec, input.slots[0], settings.autoSwitch === true, settings.fouls === true);
+    o.weather = ch.cage ? cageConditions(spec.seed) : conditions(ch.weather, ch.time, spec.seed);
+    applyConditions(o.weather);
+    app.match = createMatch(o);
+    prepareMatch(app.match, ch);
+    kickoff(app.match);
+    challengeUi.begin(app.match, ch);
+    scene.snap(app.match, focusOf(app.match));
+    T[ACC] = 0;
+  }
+
+  // Back to the CHALLENGES list (a fresh attract match, default kits, as the frozen backdrop).
+  function toChallenges() {
+    startMatch('demo', 'normal');
+    challengeUi.open();
+    app.screen = SCREEN.CHALLENGE;
+  }
+
   // A club match (1P/2P/co-op) from the team pickers: setup = { home, away, humans, weather?, time?, cage? }
   // (humans [2, 0]: co-op, both humans on the home club)
   // (weather / time: the match-up screen's choices, RANDOM included; missing = CLEAR NIGHT; cage:
@@ -452,7 +508,7 @@ async function boot() {
     input.textMode = false;
     app.mode = coop ? 'coop' : two ? '2p' : '1p';
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
-    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
+    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS; app.challenge = null;
     app.teams = {
       home: spec.home, away: spec.away, humans: [spec.humans[0], spec.humans[1]], diff: spec.difficulty,
       weather: setup.weather || 'CLEAR', time: setup.time || 'NIGHT',      // the rematch keeps the choice
@@ -467,6 +523,7 @@ async function boot() {
     if (settings.drawPens === true) o.pens = true;      // SHOOT-OUTS setting
     if (settings.fouls === true) o.fouls = true;        // FOULS setting
     if (!two) vsCpu(o, spec);                           // fatigue and tactics (not 2 PLAYERS VERSUS)
+    o.celebrate = true;                                 // goal celebrations
     if (app.teams.cage) o.cage = true;                  // PITCH CAGE: the indoor cage
     o.weather = app.teams.cage ? cageConditions(spec.seed) : weatherFor(app.teams.weather, app.teams.time, spec.seed);
     applyConditions(o.weather);
@@ -485,7 +542,7 @@ async function boot() {
     input.twoPlayer = false;
     input.textMode = false;
     app.mode = 'career';
-    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS;
+    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS; app.challenge = null;
     app.side = spec.human;
     app.teams = null; app.teamSpec = null; app.careerSpec = spec;
     app.screen = SCREEN.MATCH;
@@ -502,6 +559,7 @@ async function boot() {
     o.pens = spec.kind !== 'L';
     if (settings.fouls === true) o.fouls = true;        // FOULS setting (the CPU fixtures never)
     vsCpu(o, spec);                                     // fatigue and tactics (the CPU fixtures never)
+    o.celebrate = true;                                 // goal celebrations (the CPU fixtures never)
     // The weather of a played fixture: seeded from it (the CPU fixtures stay CLEAR NIGHT).
     const pw = pickWeather(spec.seed);
     o.weather = weatherFor(pw.weather, pw.time, spec.seed);
@@ -541,7 +599,7 @@ async function boot() {
     input.twoPlayer = two || coop || x.p2 === true;
     input.textMode = false;
     app.mode = x.mode;
-    app.cup = true;
+    app.cup = true; app.challenge = null;
     app.hudSide = two && x.p1Side === 1 ? 1 : -1;
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
     app.teams = null; app.teamSpec = spec; app.careerSpec = null;
@@ -558,6 +616,7 @@ async function boot() {
     if (x.ko) o.pens = true;                            // a level knockout: a played shoot-out
     if (settings.fouls === true) o.fouls = true;        // FOULS setting (the simulated ties never)
     if (!two) vsCpu(o, spec);                           // fatigue and tactics (not a 2P tie)
+    o.celebrate = true;                                 // goal celebrations (the simulated ties never)
     if (app.cupHalf > 0) o.halfSeconds = app.cupHalf;   // tests
     o.weather = weatherFor('RANDOM', 'RANDOM', spec.seed);   // pickWeather(seed) (tests: CLEAR NIGHT)
     applyConditions(o.weather);
@@ -594,7 +653,8 @@ async function boot() {
     kitsPainted = true;
   }
 
-  // Both online roles: the app state of a club match between two humans (team 0 the host).
+  // Both online roles: the app state of a club match between two humans (team 0 the host;
+  // co-op, spec.humans [2, 0]: both on team 0, the guest its second human, v the CPU).
   function onlineCommon(spec, role) {
     scene.keepFocus = false;
     input.twoPlayer = false;            // each player is P1 on their own computer (keys, pad, touch)
@@ -602,26 +662,35 @@ async function boot() {
     app.mode = role === ROLE.HOST ? 'online' : 'guest';
     app.online = role;
     app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
-    app.cup = false; app.cupAch = NO_TOASTS; app.training = false; scene.marks = null;
-    app.hudSide = role === ROLE.GUEST ? 1 : -1;      // your own marker is WHITE
+    app.cup = false; app.cupAch = NO_TOASTS; app.training = false; scene.marks = null; app.challenge = null;
+    // versus: your own marker is WHITE (the guest plays team 1); co-op: P1's WHITE, P2's (the
+    // guest's) YELLOW, as on one computer
+    app.hudSide = role === ROLE.GUEST && spec.humans[0] !== 2 ? 1 : -1;
     app.teams = null; app.teamSpec = spec; app.careerSpec = null;
     app.screen = SCREEN.MATCH;
     app.paused = false; app.pauseIdx = 0;
     app.guestMenu = false; app.hostPaused = false; guestRp.active = false;
   }
 
-  // The host kicks off (setup: the match-up's { home, away, weather, time, diff, cage }). The guest
-  // is told everything it needs to build the same match to show: the clubs, the level, the seed,
-  // the weather and time of day as picked here (the cage: CLEAR, INDOOR), the half length, the cage.
+  // The host kicks off (setup: the match-up's { home, away, weather, time, diff, cage, coop }). The
+  // guest is told everything it needs to build the same match to show: the protocol, the clubs, the
+  // level, the seed, the weather and time of day as picked here (the cage: CLEAR, INDOOR), the half
+  // length, the cage, co-op, and the host's SHOOT-OUTS and FOULS settings. Co-op (TOGETHER VS
+  // CPU) is the engine's co-op as on one computer: mode 1p, the guest's slot (slots[1], filled
+  // from its messages) team 0's second human (ctrl0b).
   function startOnlineHost(setup) {
     const seed = nextSeed();
-    const spec = Teams.matchSpec(onlineUi.edits, setup.home, setup.away, [true, true], setup.diff, seed);
+    const coop = setup.coop === true;
+    const spec = Teams.matchSpec(onlineUi.edits, setup.home, setup.away, coop ? [2, 0] : [true, true], setup.diff, seed);
     if (!spec) { toTitle(); return; }
     paintSpecKits(spec);
     onlineCommon(spec, ROLE.HOST);
     app.onlineSetup = setup;
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], settings.autoSwitch === true);
     o.feel = true;                                      // space on the ball and passing (config FEEL)
+    const pens = settings.drawPens === true, fouls = settings.fouls === true;
+    if (pens) o.pens = true;                            // SHOOT-OUTS: a level match goes to penalties
+    if (fouls) o.fouls = true;                          // FOULS: free kicks and penalties
     if (app.onlineHalf > 0) o.halfSeconds = app.onlineHalf;
     const cage = setup.cage === true;
     if (cage) o.cage = true;
@@ -639,32 +708,43 @@ async function boot() {
     hostSnap.clear();
     T[OT] = 0; T[OS] = 1;                               // the first snapshot goes with the first frame
     net.send({
-      t: 'start', mid: app.onlineMid, home: spec.home, away: spec.away, diff: spec.difficulty, seed,
-      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0, cage,
+      t: 'start', v: net.protocol, mid: app.onlineMid, home: spec.home, away: spec.away, diff: spec.difficulty, seed,
+      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0, cage, coop, pens, fouls,
     });
     scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
   }
 
   // The guest's copy of the match the host started (s: the host's 'start' message). The match
-  // object is built like the host's (names, kits, HUD) but never stepped: every frame fills it
-  // from the snapshots. A malformed message leaves the room. cage (true, false or absent): the
-  // indoor cage, then always CLEAR / INDOOR (the guest only needs its look).
+  // object is built like the host's (names, kits, HUD; co-op: the guest's slot as team 0's second
+  // human; pens / fouls: m.pk and m.fouls for the snapshot's shoot-out, penalty and foul fields)
+  // but never stepped: every frame fills it from the snapshots. A malformed message leaves the
+  // room; another protocol (v) says UPDATE THE GAME ON BOTH COMPUTERS. cage: the indoor cage,
+  // then always CLEAR / INDOOR (the guest only needs its look).
   function startOnlineGuest(s) {
+    if (s && typeof s === 'object' && s.v !== net.protocol) {
+      startMatch('demo', 'normal');          // a fresh backdrop; leaves the room
+      onlineUi.version(Number.isInteger(s.v) ? s.v : 0);
+      app.screen = SCREEN.ONLINE;
+      return;
+    }
     const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-    const cage = !!s && s.cage === true;
+    const bool = (v) => v === true || v === false;
     const ok = s && int(s.home, 0, 15) && int(s.away, 0, 15) && int(s.diff, 0, Teams.LEVELS.length - 1) &&
       int(s.seed, 1, 0x7fffffff) && int(s.mid, 1, 1e9) &&
-      (s.cage === undefined || s.cage === false || cage) &&
-      (cage ? s.weather === 'CLEAR' && s.time === INDOOR : WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0) &&
+      bool(s.cage) && bool(s.coop) && bool(s.pens) && bool(s.fouls) &&
+      (s.cage ? s.weather === 'CLEAR' && s.time === INDOOR : WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0) &&
       typeof s.half === 'number' && s.half >= 0 && s.half <= 3600;
     const edits = onlineUi.edits || Teams.defaultEdits();
-    const spec = ok ? Teams.matchSpec(edits, s.home, s.away, [true, true], s.diff, s.seed) : null;
+    const spec = ok ? Teams.matchSpec(edits, s.home, s.away, s.coop ? [2, 0] : [true, true], s.diff, s.seed) : null;
     if (!spec) { toTitle(); return; }
+    const cage = s.cage;
     paintSpecKits(spec);
     onlineCommon(spec, ROLE.GUEST);
     const o = Teams.matchOpts(spec, input.slots[0], input.slots[1], false);
     o.feel = true;
+    if (s.pens) o.pens = true;
+    if (s.fouls) o.fouls = true;
     if (s.half > 0) o.halfSeconds = s.half;
     if (cage) o.cage = true;
     o.weather = cage ? cageConditions(s.seed) : conditions(s.weather, s.time, s.seed);
@@ -674,7 +754,7 @@ async function boot() {
     net.snaps.reset(s.mid);
     guestIn.reset();
     app.guestEvPending = false;
-    scene.snap(app.match, null);
+    scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
   }
 
@@ -710,7 +790,7 @@ async function boot() {
     const ob = gs.off(gs.b), f = R[ob + X_FLAGS] | 0;
     app.hostPaused = (f & F_PAUSED) !== 0;
     const rp = (f & F_REPLAY) !== 0, part = (f & F_SLOW) !== 0 ? 1 : 0;
-    if (rp !== guestRp.active || (rp && part !== guestRp.part)) scene.snap(m, null);   // a cut
+    if (rp !== guestRp.active || (rp && part !== guestRp.part)) scene.snap(m, rp ? null : focusOf(m));   // a cut
     guestRp.active = rp; guestRp.part = part; guestRp.progress = R[ob + X_RPROG];
     // the events of the snapshots passed since the last frame
     if (!app.guestEvPending) m.ev.n = 0;
@@ -748,7 +828,7 @@ async function boot() {
       if (v !== null) net.sendBin(v);
       if (!guestRp.active) commentary.tick(m);
       if (app.guestEvPending) { m.ev.n = 0; app.guestEvPending = false; }
-      scene.tick(m, null);
+      scene.tick(m, guestRp.active ? null : focusOf(m));     // co-op: the co-op camera, as the host's
       app.ticks++;
       T[ACC] -= DT; steps++;
     }
@@ -762,11 +842,13 @@ async function boot() {
     if (type > 0 && type < 16) guestEvCount[type]++;
     if (type === EV.GOAL || type === EV.POST || type === EV.PEN) scene.onEvent(type, a, x, y);
     if (lt === -2) return;
-    // rumble: the guest plays team 1 (its kicks and steals: the player it drives; its goals)
+    // rumble: the guest plays team 1, or in co-op team 0's second human (its kicks and steals,
+    // a foul on it: the player it drives; its side's goals)
     if (rumbleOn()) {
-      const m = app.match, t1 = m.teams[1];
-      if (type === EV.GOAL && a === 1) input.rumble(0, RUMBLE.GOAL);
-      else if ((type === EV.KICK || type === EV.STEAL) && lt >= 5 && lt < 10 && m.players[lt] === t1.players[t1.selected]) input.rumble(0, type === EV.KICK ? RUMBLE.KICK : RUMBLE.TACKLE);
+      const m = app.match, t0 = m.teams[0], t1 = m.teams[1], coop = t0.h2.ctrl !== null;
+      const mine = coop ? t0.players[t0.h2.selected] : t1.players[t1.selected];
+      if (type === EV.GOAL && a === (coop ? 0 : 1)) input.rumble(0, RUMBLE.GOAL);
+      else if ((type === EV.KICK || type === EV.STEAL || type === EV.FOUL) && lt >= 0 && lt < 10 && m.players[lt] === mine) input.rumble(0, type === EV.KICK ? RUMBLE.KICK : RUMBLE.TACKLE);
     }
     switch (type) {
       case EV.KICK: sfx.kick(a); break;
@@ -781,6 +863,8 @@ async function boot() {
       case EV.HALF: sfx.whistle(2, false); break;
       case EV.FULL: sfx.whistle(3, true); break;
       case EV.OUT: sfx.whistle(1, false); break;
+      case EV.PEN: if (a === 1) sfx.goal(); break;      // a shoot-out kick: a miss already sounded
+      case EV.FOUL: sfx.foul(); break;
       default: break;
     }
   }
@@ -842,6 +926,8 @@ async function boot() {
     if (app.recorded || app.mode === 'demo' || app.training || app.online !== ROLE.NONE || !matchOver(m)) return;
     app.recorded = true;
     app.resultPage = 0;
+    // CHALLENGES: never a match in the records; the challenge's stars instead (a better result only)
+    if (app.challenge !== null) { challengeUi.matchDone(m); return; }
     try {
       if (!stats.ready) stats.finish(m);
       const rec = Records.loadRecords(storage);
@@ -949,6 +1035,7 @@ async function boot() {
     if (app.online === ROLE.HOST) net.remote.apply(input.slots[1]);
     if (rumbleOn()) { selPre[0] = drivenBy(m, 0); selPre[1] = drivenBy(m, 1); }
     stepMatch(m);
+    if (app.challenge !== null) keepOff(m);     // a player sitting out stays off (a kick-off re-places him)
     if (app.training) {
       // the drill's logic reads this tick's events before they are dispatched
       trainingUi.tick(m);
@@ -997,8 +1084,16 @@ async function boot() {
     if (!replay.begin(replaySink)) return;
     app.replay = true;
     app.replays++;
-    app.replayPress = input.presses;
+    armSkip();
     T[ACC] = 0;
+  }
+
+  // The replay's skip hold starts afresh: a key, pad A or touch held now (a shot charging as the
+  // goal went in) does not count until it is pressed again.
+  function armSkip() {
+    input.armHold();
+    touch.letGo();
+    app.skipT = 0;
   }
 
   // Skipped, finished or the tab hidden: back to the live match, camera snapped to it, and no
@@ -1109,15 +1204,6 @@ async function boot() {
     // the key capture (CONTROLS) and the press-time hook (SAVES) never outlive the EXTRAS screens
     if (input.capture && app.screen !== SCREEN.EXTRAS) input.capture = false;
     if (input.onActivate !== null && app.screen !== SCREEN.EXTRAS) input.onActivate = null;
-    if (app.replay) {
-      // any key or pad button ends it; the UI edges that press made are dropped with it. Not in
-      // its first OK_GUARD s: a press then (a shot on its way as it starts) is let go.
-      if (input.presses !== app.replayPress) {
-        if (replay.elapsed >= OK_GUARD) endReplay();
-        else app.replayPress = input.presses;
-      }
-      return;
-    }
     if (input.take(UI.MUTE)) sfx.toggleMute();
     if (input.take(UI.FX)) renderer.fx = !renderer.fx;
     if (input.take(UI.DEBUG)) app.showDebug = !app.showDebug;
@@ -1125,6 +1211,22 @@ async function boot() {
       const d = document;
       if (d.fullscreenElement) d.exitFullscreen();
       else if (d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch(noop);
+    }
+    if (app.replay) {
+      // A goal replay: OK held for REPLAY.skipHold s skips it (ENTER, SPACE or J, a player's PASS
+      // keys, a pad's A: input.okHeld(); a touch anywhere). A tap does nothing, so mashing shoot
+      // as it starts cannot throw it away, and letting go early empties the bar. A hold begun in
+      // its first OK_GUARD s (a shot on its way), or held from before it, is let go: it counts
+      // once pressed again. ESC (and P, a pad's START: the pause keys) skips at once from
+      // OK_GUARD. endReplay drops whatever was pressed (no pause, latch or shot afterwards).
+      if (replay.elapsed >= OK_GUARD && input.take(UI.PAUSE)) { endReplay(); return; }
+      if (!input.okHeld() && touch.holds === 0) app.skipT = 0;
+      else if (replay.elapsed < OK_GUARD) armSkip();
+      else {
+        app.skipT += T[FDT];
+        if (app.skipT >= REPLAY.skipHold - 1e-6) endReplay();
+      }
+      return;
     }
 
     if (app.screen === SCREEN.CAREER) {
@@ -1140,6 +1242,7 @@ async function boot() {
       const res = extrasUi.update();
       if (res === 'title') toTitle();
       else if (res === 'training') { trainingUi.open(); app.screen = SCREEN.TRAINING; }
+      else if (res === 'challenges') { challengeUi.open(); app.screen = SCREEN.CHALLENGE; }
       else if (res === 'online') { onlineUi.open(app.diff, settings.weather); app.screen = SCREEN.ONLINE; }
       return;
     }
@@ -1157,6 +1260,13 @@ async function boot() {
       const res = trainingUi.update();
       if (res === 'extras') { extrasUi.open(); app.screen = SCREEN.EXTRAS; }
       else if (res !== null && typeof res === 'object') startTraining(res.drill);
+      return;
+    }
+    if (app.screen === SCREEN.CHALLENGE) {
+      input.textMode = false;
+      const res = challengeUi.update();
+      if (res === 'extras') { extrasUi.open(); app.screen = SCREEN.EXTRAS; }
+      else if (res !== null && typeof res === 'object') startChallenge(res.play);
       return;
     }
     if (app.screen === SCREEN.TOURNAMENT) {
@@ -1207,6 +1317,9 @@ async function boot() {
     }
 
     // In a match.
+    // online: a played shoot-out is the result panel's (both computers; the guest's from the
+    // snapshots)
+    if (app.online !== ROLE.NONE && matchOver(m) && m.pensDone && app.pens0 < 0) { app.pens0 = m.pensScore[0]; app.pens1 = m.pensScore[1]; }
     if (app.online === ROLE.GUEST) {
       // the guest: the host runs the match; ESC opens the guest's own menu (Q leaves)
       if (matchOver(m) && m.stateT > RESULT_DELAY) {
@@ -1237,6 +1350,15 @@ async function boot() {
       app.paused = trainingUi.paused;
       if (res === 'again') startTraining(trainingUi.kind);
       else if (res === 'menu') toTraining();
+      return;
+    }
+    if (app.challenge !== null) {
+      if (app.paused && !challengeUi.paused) challengeUi.pause();    // the tab was hidden
+      if (matchOver(m) && !app.recorded) recordFinished(m);          // its stars, once
+      const res = challengeUi.updateMatch(m);
+      app.paused = challengeUi.paused;
+      if (res === 'retry') startChallenge(app.challenge);
+      else if (res === 'list') toChallenges();
       return;
     }
     const career = app.mode === 'career', cup = app.cup;
@@ -1329,12 +1451,12 @@ async function boot() {
   // are boxed on the heap by the engine, once per store.
   const T = new Float64Array(6);      // [LAST] previous rAF timestamp (ms), [ACC] unsimulated seconds
   const LAST = 0, ACC = 1, T0 = 2;    // [T0] frame start, when profiling
-  const FDT = 3, OT = 4, OS = 5;      // online: [FDT] this frame's dt, [OT] host time since kick-off, [OS] since the last snapshot
+  const FDT = 3, OT = 4, OS = 5;      // [FDT] this frame's dt; online: [OT] host time since kick-off, [OS] since the last snapshot
   let started = false;
 
   // What a touch does this frame (src/touch.js): play (the stick and buttons on the pitch), a
-  // goal replay (any touch ends it), or menu taps and swipes (title, menus, the pause and
-  // result panels).
+  // goal replay (a touch held anywhere skips it), or menu taps and swipes (title, menus, the
+  // pause and result panels).
   function touchMode() {
     if (app.replay) return TOUCH.REPLAY;
     if (app.screen !== SCREEN.MATCH) return TOUCH.MENU;
@@ -1356,8 +1478,8 @@ async function boot() {
   function renderView() {
     const cur = app.match;
     app.ticker = false;
-    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE) {
-      // Career / team / extras / cup / training / online screens: the 400x225 menu view, opaque over the whole frame
+    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE || app.screen === SCREEN.CHALLENGE) {
+      // Career / team / extras / cup / training / online / challenge screens: the 400x225 menu view, opaque over the whole frame
       // (the frozen match underneath is not drawn; it would never show).
       sfx.want = 0.05;
       sfx.updateCrowd();
@@ -1368,6 +1490,7 @@ async function boot() {
       else if (app.screen === SCREEN.TOURNAMENT) cupUi.draw(renderer, app.time);
       else if (app.screen === SCREEN.TRAINING) trainingUi.draw(renderer, app.time);
       else if (app.screen === SCREEN.ONLINE) onlineUi.draw(renderer, app.time);
+      else if (app.screen === SCREEN.CHALLENGE) challengeUi.draw(renderer, app.time);
       else extrasUi.draw(renderer, app.time);
       if (app.showDebug) drawDebug(renderer, stat.fps, stat.msAvg, stat.msMax);
       renderer.flush(atlas);
@@ -1380,7 +1503,14 @@ async function boot() {
       sfx.updateCrowd();
       scene.clock = app.time;
       scene.draw(app.replay ? replay.view : cur, 0);
-      drawReplayHud(renderer, cur, scene, app.replay ? replay : guestRp);
+      // the skip hint names the device used last (touch hides on a key or a pad press); the
+      // online guest's view of the host's replay has none (only the host skips)
+      if (app.replay) {
+        skipHud.hint = touch.visible ? SKIP_TOUCH : input.lastPad ? SKIP_PAD : input.twoPlayer ? SKIP_KB2 : SKIP_KB;
+        const f = app.skipT / REPLAY.skipHold;
+        skipHud.fill = f < 1 ? f : 1;
+      }
+      drawReplayHud(renderer, cur, scene, app.replay ? replay : guestRp, app.replay ? skipHud : null);
       if (app.showDebug) drawDebug(renderer, stat.fps, stat.msAvg, stat.msMax);
       renderer.flush(atlas);
       renderer.present();
@@ -1416,8 +1546,12 @@ async function boot() {
       // (not in a penalty's set piece either: the taker line and hints sit there)
       app.ticker = !result && !pens && cur.state !== ST.PENALTY && !held && settings.commentary && commentary.active && !(touch.visible && !touch.bars);
       if (app.ticker) commentary.draw(renderer);
+      // a challenge: its target line under the scoreboard (under the markers too)
+      const chal = app.challenge !== null;
+      if (chal && !result) challengeUi.drawTarget(renderer, cur);
       drawHud(renderer, cur, scene, !held, career ? app.side : app.hudSide);
-      if (result) {
+      if (result && chal) challengeUi.drawResult(renderer, cur, app.time);
+      else if (result) {
         // (online: no stats page)
         drawResult(renderer, cur, app.mode, scene, app.side, app.pens0, app.pens1, app.resultPage,
           settings.statsPage !== 'off' && app.online === ROLE.NONE ? stats : null, app.cup);
@@ -1426,7 +1560,8 @@ async function boot() {
           const i = Math.floor((cur.stateT - RESULT_DELAY) / TOAST_TIME);
           if (i >= 0 && i < n) drawToast(renderer, app.toasts[i]);
         }
-      } else if (app.paused && app.subsOpen && subSide(cur) >= 0) {
+      } else if (app.paused && chal) challengeUi.drawPause(renderer);
+      else if (app.paused && app.subsOpen && subSide(cur) >= 0) {
         drawSubs(renderer, cur, subSide(cur), app.subStep, app.subIdx, app.subOff, app.subOn, app.time < app.subMsgT ? app.subMsg : 0);
       } else if (app.paused) drawPause(renderer, app.pRows, pauseMenu(cur), app.pauseIdx, app.tacPick, pens, app.time < app.subMsgT ? app.subMsg : 0);
       else if (guest && app.guestMenu) drawGuestMenu(renderer);
@@ -1473,8 +1608,8 @@ async function boot() {
     handleUi();
 
     const m = app.match;
-    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE) {
-      // Career / team / extras / cup / training / online screens: the match underneath is frozen (no ticks).
+    if (app.screen === SCREEN.CAREER || app.screen === SCREEN.TEAMS || app.screen === SCREEN.EXTRAS || app.screen === SCREEN.TOURNAMENT || app.screen === SCREEN.TRAINING || app.screen === SCREEN.ONLINE || app.screen === SCREEN.CHALLENGE) {
+      // Career / team / extras / cup / training / online / challenge screens: the match underneath is frozen (no ticks).
       T[ACC] = 0;
       scene.alpha = 1;
     } else if (app.online === ROLE.GUEST) {
@@ -1598,6 +1733,11 @@ async function boot() {
       training: trainingUi,
       startTraining,
       toTraining,
+      // CHALLENGES: the UI (ui.testDate: a date for the daily instead of today's), and a challenge
+      // started directly (a CHALLENGES entry or dailyChallenge(date))
+      challenge: challengeUi,
+      startChallenge,
+      toChallenges,
       stats,
       commentary,
       get settings() { return settings; },

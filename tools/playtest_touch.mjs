@@ -11,15 +11,16 @@
 // holding SHOOT; the pause button, the pause panel's prompts and the result panel's; the hidden
 // <input> for a club name (the phone keyboard's input events into the name); touch prompts in
 // the tutorial; every frame palette-exact (the view, and the canvas with the overlay); menu
-// layout with the BACK button; no per-frame allocation with the controls on.
-// Goal replays and weather are off (init scripts).
+// layout with the BACK button; no per-frame allocation with the controls on; a goal replay
+// skipped by a touch held 0.5 s (not by a tap, nor by a finger down from before it).
+// Goal replays and weather are off (init scripts) except in the replay checks.
 //
 //   node tools/playtest_touch.mjs [outDir]        (default .playtest/touch)
 
 import { chromium } from 'playwright';
-import { frameRecord, frameSummary } from './frame_check.mjs';
+import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -426,6 +427,100 @@ async function phone(browser) {
     const back = await page.evaluate(() => ({ vis: __pf.touch.visible, on: __pf.touch.pad.on }));
     check('a key hides the controls (bars black again); the next touch brings them back',
       !hid.vis && !hid.on && cvh.bars === 0 && back.vis && back.on, `after key ${JSON.stringify(hid)} (${cvh.bars} lit bar px), after touch ${JSON.stringify(back)}`);
+  }
+
+  // ---- a goal replay (phase 6, quicker replays): a touch held 0.5 s anywhere skips it ------------
+  // A tap does not; a finger already down as the goal goes in (on the stick) counts only once
+  // lifted and put down again. The hint says HOLD TO SKIP, over a bar that fills while it is held.
+  {
+    await page.evaluate(() => {
+      const { ST } = __pf, F = 1000 / 60;
+      __pf.replay.off = false;
+      // a fresh 1 PLAYER match and a goal for the human side (with `finger` the stick is held
+      // through it), then frames until its replay is `el` s in
+      window.__tGoal = (el) => {
+        __pf.start('1p', 'normal', { seed: 5 });
+        const m = __pf.match, b = m.ball;
+        let g = 0;
+        const toPlay = () => { while (m.state !== ST.PLAY && g++ < 4000) { m.skip = true; __pf.step(1); } };
+        toPlay();
+        for (let k = 0; k < 260 && g < 4000; k++) { __pf.step(1); toPlay(); }
+        const dir = m.teams[0].side, gx = dir > 0 ? 512 : 64;
+        for (let t = 0; t < 2; t++) for (let i = 1; i < 5; i++) { const o = m.teams[t].players[i]; o.x = o.px = 288 - dir * (t ? 90 : 10); o.y = o.py = 100 + i * 40; o.vx = o.vy = 0; }
+        const kp = m.teams[1].players[0]; kp.kickCd = 3; kp.y = kp.py = 150;
+        b.owner = null; b.x = b.px = gx - dir * 42; b.y = b.py = 192; b.z = b.pz = 0; b.vx = 300 * dir; b.vy = 0; b.vz = 0; b.spin = 0;
+        b.out = false; b.inGoal = 0; b.lastTouch = m.teams[0].players[4]; b.shotId++;
+        g = 0; while (m.state !== ST.GOAL && g++ < 240) __pf.step(1);
+        g = 0; while (!__pf.replay.active && g++ < 300) __pf.drive(1, F);
+        const r = __pf.replay.r;
+        while (__pf.replay.active && r.elapsed < el - 1e-9 && g++ < 1000) __pf.drive(1, F);
+        return __pf.replay.active;
+      };
+      // the frame drawn now as a PNG, 4x, base64
+      window.__grabPng = () => {
+        __pf.scene.alpha = 1; __pf.render();
+        const f = __pf.renderer.readFrame(), w = f.w, h = f.h, px = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) px.set(f.data.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+        const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+        const cv = document.createElement('canvas'); cv.width = w * 4; cv.height = h * 4;
+        const c2 = cv.getContext('2d'); c2.imageSmoothingEnabled = false; c2.drawImage(t, 0, 0, w * 4, h * 4);
+        return cv.toDataURL('image/png').split(',')[1];
+      };
+    });
+    // the hint, with nothing held; then a tap 0.5 s in
+    const on = await page.evaluate(() => __tGoal(0.5));
+    const st0 = await page.evaluate(() => ({ mode: __pf.touchMode(), vis: __pf.touch.visible }));
+    const tx = await R.texts();
+    const hp = await R.pal('replay-hint-touch');
+    const L0 = await page.evaluate(() => __pf.layout());
+    const iss = layoutIssues(L0.items, L0.w, L0.h);
+    const cvr = await canvasCheck(page);
+    await R.tap(await R.m(160, 90));
+    await R.frames(10);
+    const tap = await page.evaluate(() => ({ active: __pf.replay.active, skipT: __pf.app.skipT, holds: __pf.touch.holds }));
+    // a finger held: the frame is grabbed as the hold passes 0.2 s (its bar part filled), then the
+    // finger stays until the replay ends
+    await R.down(1, await R.m(160, 90));
+    const e0 = await page.evaluate(() => __pf.replay.r.elapsed);
+    const grab = await page.waitForFunction(() => {
+      if (!__pf.replay.active) return { ended: true };
+      if (__pf.app.skipT < 0.2) return false;
+      const L = __pf.layout();
+      const bar = L.items.filter((i) => i.k === 'g' && i.s === 'bar' && i.y > 150).map((i) => [i.x, i.y, i.w]);
+      return { st: __pf.app.skipT, holds: __pf.touch.holds, bar, png: __grabPng() };
+    }, null, { polling: 'raf', timeout: 5000 }).then((h) => h.jsonValue()).catch(() => ({ timeout: true }));
+    if (grab.png) writeFileSync(resolve(OUT, 'phone-replay-hold-touch.png'), Buffer.from(grab.png, 'base64'));
+    const ended = await page.waitForFunction(() => !__pf.replay.active, null, { timeout: 5000 }).then(() => true).catch(() => false);
+    const e1 = await page.evaluate(() => __pf.replay.r.elapsed);
+    await R.up();
+    await R.frames(3);
+    const after = await page.evaluate(() => ({ paused: __pf.app.paused, screen: __pf.app.screen, mode: __pf.touchMode(), holds: __pf.touch.holds }));
+    check('goal replay with touch: the hint says HOLD TO SKIP (palette-exact, clear of the HUD, no controls drawn); a tap does not skip it',
+      on && st0.mode === 2 && st0.vis && /HOLD TO SKIP/.test(tx) && hp.off === 0 && cvr.off === 0 && cvr.bars === 0 && iss.length === 0 &&
+      tap.active && tap.skipT === 0 && tap.holds === 0, `${JSON.stringify(st0)}; '${tx}'; ${hp.off} / ${cvr.off} off-palette px, ${cvr.bars} lit bar px; ${iss.join('; ')}; tap ${JSON.stringify(tap)}`);
+    check('goal replay with touch: a finger held anywhere fills the bar (grabbed at 0.2 s) and skips it after 0.5 s; play goes on, not paused',
+      grab.holds === 1 && grab.st >= 0.2 && grab.bar && grab.bar.length === 1 && grab.bar[0][2] === 12 * 6 && ended && e1 - e0 > 0.2 && e1 - e0 < 1.2 &&
+      !after.paused && after.screen === 1 && after.mode === 1 && after.holds === 0,
+      `grab ${JSON.stringify({ st: grab.st, holds: grab.holds, bar: grab.bar, ended: grab.ended, timeout: grab.timeout })}; held ${(e1 - e0).toFixed(2)} s of replay; ${JSON.stringify(after)}`);
+    // a thumb on the stick as the goal goes in, still down in the replay: not a hold; lifted and
+    // put down again: a hold
+    await page.evaluate(() => { __pf.start('1p', 'normal', { seed: 5 }); });
+    await toPlay(page);
+    const rest = await page.evaluate(() => Array.from(__pf.touch.rest));
+    await R.down(1, await R.m(rest[0], rest[1]));
+    await R.frames(3);
+    const stick = await page.evaluate(() => __pf.touch.stick);
+    const st1 = await page.evaluate(() => { const ok = __tGoal(0); __pf.drive(60, 1000 / 60); return { ok, active: __pf.replay.active, skipT: __pf.app.skipT, holds: __pf.touch.holds, el: __pf.replay.r.elapsed }; });
+    await R.up();
+    await R.frames(2);
+    const mid = await page.evaluate(() => __pf.replay.active);
+    await R.down(1, await R.m(160, 90));
+    const ended2 = await page.waitForFunction(() => !__pf.replay.active, null, { timeout: 5000 }).then(() => true).catch(() => false);
+    await R.up();
+    await R.frames(3);
+    await page.evaluate(() => { __pf.replay.off = true; });
+    check('goal replay with touch: a thumb on the stick from before the goal does not count (1 s into the replay); lifted and put down again it skips',
+      stick >= 0 && st1.ok && st1.active && st1.skipT === 0 && st1.holds === 0 && st1.el > 0.95 && mid && ended2, `stick ${stick}; ${JSON.stringify(st1)}; still on after the lift ${mid}; skipped ${ended2}`);
   }
 
   // ---- no per-frame allocation with the controls on (a thumb on the stick) -----------------------

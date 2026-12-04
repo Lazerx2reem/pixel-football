@@ -82,13 +82,14 @@ that confirms does not also shoot when play goes on.
   goal: `↑` `↓` move along the line, **pass** or **shoot** with `↑` or `↓` held dives that
   way (once the taker has started; once per kick). In a career Pro match you take only your
   own kick and never keep goal.
-- **Fouls** (**SETTINGS → FOULS**, ON by default; every match you play, never online): a late
+- **Fouls** (**SETTINGS → FOULS**, ON by default; every match you play, online the host's setting): a late
   tackle on the player with the ball can be a foul: a slide that misses the ball and takes the
   man, a slide that wins it through him from behind, or a challenge from behind. Referees are
   lenient: from behind is often a foul, from the front seldom. A foul gives the other side a
   **free kick** where it happened; in the fouling side's own D it is a **penalty**, taken at
   that goal with the shoot-out's controls (the clock stops until it is struck, and the ball is
   live after a save). The match stats count each side's fouls.
+- **Goal celebrations** (every match you play, never online): the scorer races to the corner and knee-slides into it (every other goal he stops there and jumps with his arms up), his team-mates join him and the other side walks back for the kick-off.
 
 | Key | |
 |---|---|
@@ -149,6 +150,8 @@ Touch is player 1 only: in a 2-player or co-op match, player 2 uses the keyboard
   out there, so it never sits under your thumbs).
 - **On the half-time, result and pause panels** tap the panel or a line on it
   (`ENTER - CONTINUE`, `ESC - TITLE`, `LEFT/RIGHT - STATS` ...): each line is a button.
+- **A goal replay:** keep a finger anywhere on the screen for half a second to skip it
+  (*HOLD TO SKIP*); a tap does nothing.
 - **In the menus:** tap a row to move the cursor to it, and tap it again to choose it. Swipe
   up or down to move through a list, left or right to change a value or a page. The tabs, the
   `<` `>` arrows beside a selected setting and the prompts along the bottom (`ENTER - KICK OFF`,
@@ -228,11 +231,19 @@ Shots on target are goals scored (own goals aside) plus the other keeper's saves
 
 ## Goal replays
 
-After a goal in a 1 PLAYER, 2 PLAYERS or career match, the celebration runs for a moment and
-then the goal is shown again: the last four seconds before it at real speed, then the final
-second and a half again in slow motion, with a blinking **REPLAY** tag and a progress bar in
-the top-left corner. Any key or pad button skips it (that press does nothing else), as does
-hiding the tab. The match then carries on exactly where it stopped. A replay is only a
+After a goal in a 1 PLAYER, 2 PLAYERS or career match, the celebration runs for a moment (0.6 s)
+and then the goal is shown again: the last two and a half seconds before it at real speed, then
+the final second again in slow motion (about 6 seconds in all), with a blinking **REPLAY** tag
+and a progress bar in the top-left corner.
+
+To skip it, **hold `Enter`** for half a second (or `Space`, your pass key, a pad's **A**, or a
+finger anywhere on a touch screen); the bar under the **HOLD ENTER - SKIP** hint at the bottom
+fills while you hold, and empties if you let go early. A tap does nothing, so pressing shoot as
+the replay starts cannot throw it away, and a key you were already holding when the goal went in
+(a shot charging) only counts once you press it again. In 2-player matches either player can
+hold: player 1 `Space`, player 2 `Enter` or his pass key. `Esc` (or `P`, a pad's START) skips at
+once, as does hiding the tab; the press that skips does nothing else (no pause, no shot). Online,
+only the host skips. The match then carries on exactly where it stopped. A replay is only a
 recording of the last six seconds: the match plays out the same with replays on or off.
 Shoot-out kicks are not replayed. **SETTINGS → REPLAYS: OFF** turns them off.
 
@@ -303,7 +314,7 @@ menu does. **EXTRAS → RECORDS** shows:
   draw into a win);
 - the top ten scorers of all time for the human sides (both sides in 2 players).
 
-**EXTRAS → ACHIEVEMENTS** lists 21 achievements, unlocked ones lit, locked ones dimmed with
+**EXTRAS → ACHIEVEMENTS** lists 22 achievements, unlocked ones lit, locked ones dimmed with
 what they ask: FIRST WIN, HAT-TRICK, CLEAN SHEET, THRASHING (win by 5), GIANT KILLER
 (beat a club with 2+ more stars), COMEBACK (win from 2 down), HARD WIN (on HARD or
 EXPERT, or a career on HARD), TEN WINS,
@@ -311,7 +322,8 @@ FIFTY GOALS, PLAYMAKER (3 assists), DERBY DAY (a 2-player match), MIRROR MATCH (
 against itself), TOP OF THE CLUB (win with a 5-star club), CAREER DEBUT, LEAGUE CHAMPIONS
 and CUP WINNERS (a career season won), SHOOT-OUT WIN (win a played shoot-out against
 the CPU), SCORE A CHIP (a goal from a chip shot), TEAM PLAYERS (win a co-op match), TOURNAMENT
-WINNERS (win the SUMMER CUP), GRADUATE (finish the tutorial, every step done). Wins count
+WINNERS (win the SUMMER CUP), GRADUATE (finish the tutorial, every step done), CHALLENGER
+(3 stars in any challenge). Wins count
 against the CPU only. A new one shows as
 **ACHIEVEMENT!** under the result panel.
 
@@ -330,14 +342,14 @@ applies until the page is closed, and the screen says COULD NOT SAVE (STORAGE BL
 | COMMENTARY | the match ticker | ON |
 | STATS PAGE | the result screen's second page (AUTO) or not (OFF) | AUTO |
 | AUTO-SWITCH | switch to the player nearest the ball (see Controls) | ON |
-| SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls) | OFF |
+| SHOOT-OUTS | a drawn 1 PLAYER / 2 PLAYERS match goes to penalties (see Controls); online, the host's | OFF |
 | REPLAYS | a replay after every goal (see Goal replays) | ON |
 | WEATHER | the weather a friendly's match-up screen starts on (see Weather) | RANDOM |
 | MUSIC | the title and menu music, OFF and 1-10 (OFF: none is played) | 6 |
 | EFFECTS | kicks, whistles, saves and the goal tune, OFF and 1-10 | 8 |
 | CROWD | the crowd in the stands, OFF and 1-10 | 8 |
 | VIBRATION | gamepad rumble on kicks, tackles and goals | ON |
-| FOULS | free kicks and penalties for late tackles (see Controls); never online | ON |
+| FOULS | free kicks and penalties for late tackles (see Controls); online, the host's | ON |
 | CONTROLS | opens the key bindings (see Changing the keys) | |
 
 The volumes go up about 3 dB a step (8 is the game's usual mix, 10 twice as loud, OFF
@@ -509,6 +521,47 @@ does not restart it), `Esc` goes back. Bests are kept with the records
 - **PENALTY PRACTICE.** Ten kicks to take and ten to save, in turn, against the CPU. Score:
   goals plus saves.
 
+## Challenges
+
+**EXTRAS → CHALLENGES** lists match scenarios to win for 1 to 3 stars, each with your best
+stars beside it, and the total (STARS n/36). All are open from the start. `Enter` shows a
+challenge's brief: the situation, the match-up (your club, the CPU's club and level, the
+score and minute it starts at, the pitch and weather) and the three targets. `Enter` again
+plays it as a 1 PLAYER match. A line under the scoreboard shows the stars you have if it
+ended now and the next target (WIN BY 2 FOR 3 STARS). `Esc` pauses (RESUME, RETRY, QUIT TO
+CHALLENGES). At the end a panel shows the stars won (NEW BEST! when you beat your best):
+`Enter` retries, `Esc` goes back to the list.
+
+Stars build on each other: 3 stars means the first two targets were met as well. Every
+target is read from the final score, the starting score, your chipped goals and a shoot-out,
+never from how the match went. A minute is 2 seconds of the clock (a half is 1:30 for 45
+minutes), so a challenge from the 65th minute has 0:50 to play.
+
+| Challenge | Start | 1 star | 2 stars | 3 stars |
+| --- | --- | --- | --- | --- |
+| LATE SHOW | HOL v MAR (ROOKIE), 0-1, 65th minute | draw | win | win by 2 |
+| HOLD THE LINE | FEN v CAS (EXPERT), 1-0, 60th | win | clean sheet too | and score again |
+| DOWN TO FOUR | CRG v TID (EASY), 0-0 at half time, four against five | draw | win | win by 2 |
+| GIANT KILLERS | BRN v PHV (HARD), a whole match | draw | win | win to nil |
+| GOAL RUSH | GUL v MRK (ROOKIE), 0-0, 70th | score 1 | score 2 | score 3 |
+| COMEBACK KINGS | STV v OAK (ROOKIE), 0-2 at half time | draw | win | win by 2 |
+| SNOW DERBY | BRK v CAS (EASY), snow at dusk, 1-1, 60th | win | win by 2 | win by 3 |
+| STORM WARNING | SEA v CVW (EASY), rain at night, 0-1, 70th | draw | win | win by 2 |
+| IN THE CAGE | MAR v BRK (EXPERT), the indoor cage, a whole match | draw | win | win by 3 |
+| CHIP SHOP | MRK v DUN (NORMAL), 0-0 at half time | win | with a chipped goal | with two |
+| SPOT KICKS | TID v CRG (NORMAL), 1-1, 85th; level at the end means penalties | reach the shoot-out (or win) | win | win the shoot-out without a miss |
+| CLEAN HANDS | CAS v PHV (EXPERT), a whole match | draw | clean sheet | win to nil |
+
+The **DAILY** challenge, first in the list, is new every day at midnight UTC and the same for
+everyone on that day (DAILY - 4 DEC): one of five situations (a goal down late on, a goal up
+against EXPERT, level and needing a win, two down at half time, goals against the clock),
+with its clubs, weather, score, minute and level drawn from the date. Play it as often as you
+like; the day's best stars are kept until the next day's challenge.
+
+Stars are kept with the records (`challenges`). A challenge never counts as a match: no
+played, won or lost, no runs, clean sheets, scorers or match achievements, only its stars
+and CHALLENGER. Your club edits (names, codes, line-ups) are used in the challenge matches.
+
 ## SUMMER CUP
 
 Pick **TOURNAMENT** on the title screen (between CAREER and TEAMS). The SUMMER CUP is the
@@ -561,19 +614,33 @@ Floodlight Fives server listening on 0.0.0.0:8090
    four-letter code.
 2. The friend opens the second address on their own device, picks **EXTRAS → ONLINE → JOIN A
    MATCH** and types the code.
-3. The host picks a club, then the friend picks one. Both see the match-up; the host chooses
-   the weather, the time of day and the pitch (grass or the cage) and kicks off.
+3. The host chooses the mode, and the friend's screen follows the choice:
+   - **VERSUS**: the host picks a club, then the friend picks one, and you play each other.
+   - **TOGETHER VS CPU**: you play on one club against the CPU. The host picks your club and
+     the CPU's (the friend sees each pick); the CPU plays at the host's DIFFICULTY.
+4. Both see the match-up; the host chooses the weather, the time of day and the pitch (grass
+   or the cage) and kicks off.
 
 - **Playing.** The host's computer runs the match. The friend's screen shows it about a tenth
   of a second behind and sends the friend's keys back, so each of you plays with player 1's
   controls on your own device: the keyboard (WASD or the arrows), a pad, or touch. The host's
-  goal replays play on both screens.
+  goal replays play on both screens. Together, the host is P1 (the WHITE marker with a 1) and
+  the friend P2 (YELLOW, with a 2), as when two play together on one computer.
+- **Shoot-outs and fouls** follow the host's settings (**SHOOT-OUTS**, **FOULS**). A level
+  match goes to penalties on both screens, and each of you takes your own kicks and keeps your
+  own goal with your keys (together, you share your side's kicks and saves as on one
+  computer). Fouls give free kicks and penalties as in any match; a penalty for or against
+  your side is yours to take or to save.
 - **Pause and leaving.** Only the host can pause; the friend sees HOST PAUSED. `Esc` on the
   friend's side opens a small menu with `Q` to leave. After full time the host chooses a
   rematch. If either of you leaves, or the connection drops, the other sees OPPONENT LEFT and
   goes back to the title.
 - **Online matches are friendlies.** They are not recorded and give no achievements, and
-  there is no stats page and no shoot-out (a draw is a draw).
+  there is no stats page.
+- **Both computers need the same version.** The two check this as soon as the friend joins.
+  If one has an older copy (a page or an installed app cached from before an update), both say
+  UPDATE THE GAME ON BOTH COMPUTERS and leave the room: reload the page on both (close and
+  reopen an installed app), then host and join again.
 - **The server is needed.** Served any other way (`python3 -m http.server`, GitHub Pages),
   ONLINE says START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE.
 - **macOS** may ask, the first time, whether Node may accept incoming network connections.
@@ -629,9 +696,10 @@ src/
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
-  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server,
-                 snap.js the host's snapshots (the replay frame layout + HUD + events, 30 a
-                 second, binary) and the guest's input, ui.js / screens.js the lobby
+  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server and
+                 the protocol check, snap.js the host's snapshots (the replay frame layout + HUD
+                 + co-op, shoot-out, penalty and foul fields + events, 30 a second, binary) and
+                 the guest's input, ui.js / screens.js the lobby (VERSUS / TOGETHER VS CPU)
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
     match.js     rules, players, ball physics
     pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting) and a
@@ -668,6 +736,10 @@ src/
     logic.js     the steps and drills, run on the match each tick (pure, runs under Node)
     ui.js        the menu, pause, result and records
     screens.js   drawing: the menu and the drill HUD
+  challenge/     EXTRAS -> CHALLENGES: the twelve scenarios and the daily challenge
+    logic.js     the scenarios as data, the daily from the UTC date, the match options, the stars (pure, runs under Node)
+    ui.js        the list, the brief, pause, result and records
+    screens.js   drawing: the list, the brief, the target line, the pause and result panels
 server/          online play's server (npm run server; not part of the cached app)
   server.mjs     serves the game's files and pairs two players in rooms of 2 (4-letter codes)
   ws.mjs         a minimal WebSocket (RFC 6455): handshake, frames, masking, ping, close
@@ -690,6 +762,7 @@ tools/
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
   career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
   ws_test.mjs          the online server's WebSocket framing (npm run test:ws)
+  snap_test.mjs        online play's snapshot layout and the protocol check, under Node (npm run test:snap)
   online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
@@ -706,6 +779,9 @@ tools/
   playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
   playtest_training.mjs headless browser run through TRAINING: the tutorial, every drill, results
+  challenge_test.mjs   challenge logic: the scenarios' options and stars, the daily's seed, records, the engine's start, the CPU bot's star rates
+  challenge_bot.mjs    the scripted human that play-tests the challenges headless
+  playtest_challenge.mjs headless browser run through CHALLENGES: list, briefs, a challenge played, result, daily, taps
   make_icons.mjs       renders icons/ from the code-drawn art (Playwright)
   build_atlas.py       raw images -> palette-snapped atlas
   atlas_manifest.json  which raw images make which sprites, and the kit recolours
@@ -741,7 +817,7 @@ npx playwright install chromium
 npm run sim     # node tools/sim_matches.mjs: 40 matches per difficulty against scripted players
 npm test        # node tools/playtest.mjs: full run in headless Chromium, about 5 minutes
 
-node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (71 cases)
+node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (73 cases)
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
@@ -763,21 +839,24 @@ npm run test:tournament          # SUMMER CUP logic, whole cups on the real engi
 npm run test:tournament-ui       # the SUMMER CUP screens and cup matches in headless Chromium
 npm run test:training            # training logic: tutorial steps, drill scoring, under a second
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
+npm run test:challenge           # challenge logic and the CPU bot's star rates, about 40 seconds
+npm run test:challenge-ui        # CHALLENGES in headless Chromium: list, brief, a challenge, result, daily
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
 npm run test:music               # the title and menu music; writes .playtest/music/title.wav and menus.wav
 npm run test:ws                  # the online server's WebSocket framing, under a second
+npm run test:snap                # online play's snapshots (co-op, shoot-outs, fouls) and the protocol check
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
 ```
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8165 `test:music`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`, 8165 `test:music`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/` and `.playtest/music/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/`, `.playtest/challenge/` and `.playtest/music/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

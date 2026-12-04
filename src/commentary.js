@@ -134,7 +134,9 @@ export function createCommentary() {
       say(pick(c.penGoal, c.penTaker, 2), 0, PRI.HIGH, m);
       return;
     }
-    if (n > 0 && n <= g.team.length && n === m.score[0] + m.score[1] && g.team[n - 1] === team) {
+    // the log holds every goal since the kick-off: not full (a challenge's starting score has
+    // no entries), or the whole score
+    if (n > 0 && n <= g.team.length && (n < g.team.length || n === m.score[0] + m.score[1]) && g.team[n - 1] === team) {
       const gi = g.scorer[n - 1];
       if (g.og[n - 1]) {
         if (gi >= 0 && gi < 10) say(pick(c.og, gi, 2), 0, PRI.HIGH, m);
