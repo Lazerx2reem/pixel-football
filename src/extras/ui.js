@@ -1,11 +1,13 @@
 // EXTRAS: a small menu off the title (TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS,
-// SETTINGS, SAVES), each a screen (TRAINING and ONLINE are their own: src/training/ui.js and
-// src/online/ui.js, opened by main.js when update() says 'training' / 'online'). CHALLENGES is
-// a placeholder (soon: true): drawn dimmer, ENTER says COMING SOON.
+// SETTINGS, SAVES), each a screen (TRAINING, CHALLENGES and ONLINE are their own:
+// src/training/ui.js, src/challenge/ui.js and src/online/ui.js, opened by main.js when update()
+// says 'training' / 'challenges' / 'online'). A row marked soon: true (none now) is a
+// placeholder: drawn dimmer, ENTER says COMING SOON.
 //
 //   createExtrasUi({ input, sfx, storage, onSettings, files }) -> {
 //     open()            the EXTRAS menu (loads settings and records; writes nothing)
-//     update()          once per frame on SCREEN.EXTRAS -> null | 'title' | 'training' | 'online'
+//     update()          once per frame on SCREEN.EXTRAS -> null | 'title' | 'training' | 'challenges'
+//                       | 'online'
 //     draw(r, clock)    once per frame on SCREEN.EXTRAS, after scene.draw(match, 1)
 //     screen            'menu' | 'records' | 'achievements' | 'settings' | 'controls' | 'saves'
 //                       | 'import'
@@ -57,7 +59,7 @@ export const CTL_RESET = NA, CTL_BACK = NA + 1;
 
 export const EXTRAS_ROWS = [
   { id: 'training', label: 'TRAINING', help: 'THE TUTORIAL AND FOUR DRILLS TO BEAT YOUR BEST' },
-  { id: 'challenges', label: 'CHALLENGES', help: 'MATCH SCENARIOS TO WIN FOR STARS - COMING SOON', soon: true },
+  { id: 'challenges', label: 'CHALLENGES', help: 'TWELVE MATCH SCENARIOS AND A DAILY ONE, FOR STARS' },
   { id: 'online', label: 'ONLINE', help: 'PLAY A FRIEND ON THE SAME WI-FI' },
   { id: 'records', label: 'RECORDS', help: 'RESULTS, BEST WINS AND TOP SCORERS' },
   { id: 'achievements', label: 'ACHIEVEMENTS', help: 'WHAT YOU HAVE UNLOCKED, AND WHAT IS LEFT' },
@@ -120,7 +122,7 @@ export function createExtrasUi(opts) {
     if (row.soon) { blip(false); say('COMING SOON', C.ORANGE); return null; }
     blip(true);
     const id = row.id;
-    if (id === 'training' || id === 'online') return id;
+    if (id === 'training' || id === 'challenges' || id === 'online') return id;
     if (id === 'records' || id === 'achievements') u.records = loadRecords(storage);
     if (id === 'achievements') { u.achSel = 0; u.achTop = 0; }
     if (id === 'settings') { u.setSel = 0; u.setTop = 0; }

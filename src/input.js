@@ -11,6 +11,7 @@
 // his PASS and SHOOT, everywhere). So the panels a match shows read OK with takeOk(): the press
 // that confirms is dropped from play (no shot when the match goes on), and the panels that
 // appear on their own (half time, the result, a replay) wait OK_GUARD before they take a press.
+// A goal replay is skipped by a hold, not a press (src/main.js): okHeld() and armHold().
 
 import { makeInputSlot } from './sim/match.js';
 import { KEY_LIST, NA, MAX_LIVE, liveCodes, setBindings as setKeyBindings, currentKeys } from './keys.js';
@@ -37,8 +38,9 @@ for (const [code] of KEY_LIST) if (!CODE.has(code)) CODE.set(code, nKeys++);
 const NKEYS = nKeys;
 const KPA = MAX_LIVE;                       // key indices per action in the table: its key, its extras
 const TBL_P = NA * KPA, TBL_MODE = 2 * TBL_P;
+const PASS_O = 4 * KPA;                     // the PASS action's keys in a player's part of the table
 // Seconds a panel that appears on its own in a match (half time, the result, a goal replay)
-// ignores OK (and a replay any press): a shot pressed as it appears does not skip it.
+// ignores OK (a replay: its skip hold and ESC): a shot pressed as it appears does not skip it.
 export const OK_GUARD = 0.4;
 // Gamepad rumble (vibrationActuator 'dual-rumble'): [duration ms, weak, strong]
 export const RUMBLE = { KICK: 0, TACKLE: 1, GOAL: 2 };
@@ -70,11 +72,8 @@ export class Input {
     this.padState = [this._pad(), this._pad()];
     this.onFirstInput = null;               // called on any key / pointer / pad press
     this.anyPressed = false;
-    // Every key press (any key, repeats left out) and every pad button press, counted: a goal
-    // replay ends when this moves (src/main.js). Not in text mode.
-    this.presses = 0;
-    // The last press came from a pad (false: the keyboard). The tutorial's prompts show the
-    // pad's buttons while it is true (src/training/).
+    // The last press came from a pad (false: the keyboard). The tutorial's prompts and a goal
+    // replay's skip hint show the pad's buttons while it is true (src/training/, src/ui.js).
     this.lastPad = false;
     // Pad button presses only (src/touch.js hides its controls when this moves).
     this.padPresses = 0;
@@ -141,7 +140,7 @@ export class Input {
           return;
         }
       }
-      if (!e.repeat) { this.presses++; this.lastPad = false; }
+      if (!e.repeat) this.lastPad = false;
       const k = CODE.get(e.code);
       if (k === undefined) return;
       if (!e.metaKey && !e.ctrlKey && !e.altKey) e.preventDefault();
@@ -197,9 +196,10 @@ export class Input {
   }
 
   _pad() {
+    // aStale: A (pass) has been held since armHold(): it is not a replay skip hold until let go
     return { on: false, gp: null, mx: 0, my: 0, pass: false, shoot: false, sprint: false, skill: false,
       passLatch: false, shootLatch: false, sprintLatch: false, skillLatch: false, prev: new Uint8Array(17), navX: 0, navY: 0,
-      held: new Uint8Array(NPADB) };
+      held: new Uint8Array(NPADB), aStale: false };
   }
 
   _first() {
@@ -244,11 +244,11 @@ export class Input {
       const l = Math.sqrt(x * x + y * y);
       if (l < DEAD) { x = 0; y = 0; } else if (l > 1) { x /= l; y /= l; }
       const b = g.buttons;
-      // any button press counts (replay skip)
+      // any button press counts (the last input is a pad; touch hides its controls)
       const hb = s.held, nb = b.length < NPADB ? b.length : NPADB;
       for (let j = 0; j < nb; j++) {
         const on = b[j].pressed ? 1 : 0;
-        if (on && !hb[j]) { this.presses++; this.padPresses++; this.lastPad = true; }
+        if (on && !hb[j]) { this.padPresses++; this.lastPad = true; }
         hb[j] = on;
       }
       const du = b.length > 15 && b[GP.DU].pressed, dd = b.length > 15 && b[GP.DD].pressed;
@@ -265,6 +265,7 @@ export class Input {
       if (sprint && !s.sprint) s.sprintLatch = true;
       if (skill && !s.skill) s.skillLatch = true;
       s.pass = pass; s.shoot = shoot; s.sprint = sprint; s.skill = skill;
+      if (!pass) s.aStale = false;
       // UI edges
       const u = this.ui, pv = s.prev;
       const nx = x < -0.6 ? -1 : x > 0.6 ? 1 : 0, ny = y < -0.6 ? -1 : y > 0.6 ? 1 : 0;
@@ -391,6 +392,34 @@ export class Input {
     d[K.ENTER] = 0; l[K.ENTER] = 0; d[K.SPACE] = 0; l[K.SPACE] = 0; d[K.J] = 0; l[K.J] = 0;
     const ps = this.padState;
     ps[0].passLatch = false; ps[1].passLatch = false;
+  }
+
+  // A goal replay's skip hold (src/main.js): true while a key or button that skips is down and
+  // was pressed after the last armHold(). They are ENTER (and the numpad's), SPACE and J (the
+  // menu OK keys), the PASS keys of each keyboard player in the mode (P2's only with two
+  // players), and a pad's A. (A touch is src/touch.js's: touch.holds.)
+  okHeld() {
+    const d = this.down;
+    if ((d[K.ENTER] | d[K.SPACE] | d[K.J]) !== 0) return true;
+    const t = this.bind, two = this.twoPlayer, o = (two ? TBL_MODE : 0) + PASS_O;
+    if (this._held(t, o, d) !== 0 || (two && this._held(t, o + TBL_P, d) !== 0)) return true;
+    const ps = this.padState;
+    for (let i = 0; i < 2; i++) { const p = ps[i]; if (p.on && p.pass && !p.aStale) return true; }
+    return false;
+  }
+
+  // A fresh start for okHeld(): the keys that skip, held now, are let go (dropOk: they count
+  // again once pressed again, in the hold and in play), and a pad's A held now counts only
+  // after it is let go.
+  armHold() {
+    this.dropOk();
+    const d = this.down, l = this.latch, t = this.bind, o = (this.twoPlayer ? TBL_MODE : 0) + PASS_O;
+    const n = this.twoPlayer ? 2 : 1;
+    for (let p = 0; p < n; p++) {
+      for (let j = 0; j < KPA; j++) { const k = t[o + p * TBL_P + j]; if (k >= 0) { d[k] = 0; l[k] = 0; } }
+    }
+    const ps = this.padState;
+    for (let i = 0; i < 2; i++) { const p = ps[i]; p.aStale = p.pass; p.passLatch = false; }
   }
 
   endFrame() { this.ui.fill(0); }

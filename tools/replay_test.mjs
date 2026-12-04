@@ -2,7 +2,8 @@
 // ring and its wrap-around, interpolation, the event ring, and a whole replay of a real goal
 // (CPU v CPU) planned and played with a fixed frame time: its parts, timings and sink calls,
 // and that the match is not touched. A goal from a penalty in a match (fouls, ST.PENALTY)
-// replays from just before the whistle of its run-up.
+// replays from just before the whistle of its run-up. The timings (phase 6: quicker replays):
+// 0.6 s after the goal, about 5.8 s long.
 //
 //   node tools/replay_test.mjs        (npm run test:replay)
 
@@ -186,6 +187,13 @@ function playToGoal(seed, nth) {
       calls.cut === 2 && calls.partAtCut.join() === '0,1' && monotonic && calls.tick === (a1 - a0 - 1) + (b1 - b0 - 1) && calls.goalEv === 2 && calls.kicks > 0 && viewGoal,
       `cuts ${calls.cut}, ticks ${calls.tick}, events ${calls.ev} (goal ${calls.goalEv}, kicks ${calls.kicks})`);
     check('the match is not touched by a replay', snapshot(m) === before);
+    // phase 6 (quicker replays): 0.6 s into the celebration; real speed 2.5 s before the goal to
+    // 0.3 s after, slow motion 1 s before to 0.2 s after at 0.4x: 2.8 + 3 = 5.8 s (5.5-6 wanted)
+    const total = realS + slowS;
+    check('the quicker timings: starts 0.6 s after the goal; real speed -2.5 s..+0.3 s (2.8 s), slow motion -1 s..+0.2 s at 0.4x (3 s); 5.5-6 s in all',
+      REPLAY.startDelay === 0.6 && REPLAY.before === 150 && REPLAY.after === 18 && REPLAY.slowBefore === 60 && REPLAY.slowAfter === 12 &&
+      REPLAY.slow === 0.4 && Math.abs(rp.total - 5.8) < 1e-9 && total >= 5.5 && total <= 6.0 && Math.abs(realS - 2.8) <= 2 / 60 && Math.abs(slowS - 3) <= 2 / 60,
+      `start ${REPLAY.startDelay} s after the goal; real ${realS.toFixed(2)} s + slow ${slowS.toFixed(2)} s = ${total.toFixed(2)} s (plan ${rp.total.toFixed(2)} s); was 1.2 s and 4.4 + 4.86 = 9.26 s`);
     // stop() ends it at once
     rp.begin(sink); rp.dt = 0.5; rp.advance(sink); const mid = rp.active; rp.stop();
     check('stop() ends a replay at once', mid && !rp.active);
@@ -195,13 +203,15 @@ function playToGoal(seed, nth) {
     const rp = RP.createReplay(), m = fakeMatch();
     let k = 0;
     const run = (n, st) => { for (let j = 0; j < n; j++, k++) { fill(m, k); m.state = st; rp.record(m); } };
-    run(200, ST.PLAY); run(150, ST.GOAL); run(60, ST.KICKOFF); run(100, ST.PLAY);
-    const ko = k - 160;                          // the first KICKOFF frame
+    // the goal 40 ticks sooner after the kick-off than REPLAY.before (60 of them KICKOFF frames)
+    const after = REPLAY.before - 40;
+    run(200, ST.PLAY); run(100, ST.GOAL); run(60, ST.KICKOFF); run(after - 60, ST.PLAY);
+    const ko = k - after;                        // the first KICKOFF frame
     fill(m, k); m.state = ST.GOAL; m.ev.type[0] = EV.GOAL; m.ev.n = 1; rp.record(m); k++;
-    run(72, ST.GOAL);
+    run(36, ST.GOAL);
     const ok = rp.begin({ cut() {}, tick() {}, event() {} });
-    check('a replay never starts before the last stoppage (a goal 160 ticks after the previous celebration: from its kick-off)',
-      ok && rp.goalAt === ko + 160 && rp.seg[0] === ko && rp.seg[2] === rp.goalAt - REPLAY.slowBefore,
+    check(`a replay never starts before the last stoppage (a goal ${after} ticks after the previous celebration: from its kick-off)`,
+      ok && rp.goalAt === ko + after && rp.seg[0] === ko && rp.seg[2] === rp.goalAt - REPLAY.slowBefore,
       `goal at ${rp.goalAt}, kick-off frame ${ko}, replay from ${rp.seg[0]}, slow motion from ${rp.seg[2]}`);
   }
   // a goal from a penalty in a match (fouls): from PEN_LEAD (15) set-piece frames before the
@@ -242,10 +252,13 @@ function playToGoal(seed, nth) {
       }
       if (goal && m.state === ST.GOAL && whistle > 0 && m.glog.n === 1) found = { rp, whistle, pen0, foul, seed };
     }
+    // (from 15 frames before the whistle, or REPLAY.before ticks before the goal when that is
+    // later: a goal well after the kick, off a rebound, replays its last 2.5 s)
     const ok = found && found.rp.begin({ cut() {}, tick() {}, event() {} });
-    check('a real penalty goal (the CPU taker) replays from 15 frames before the run-up whistle, after the foul and the placing',
-      !!ok && found.rp.seg[0] === found.whistle - 15 && found.rp.seg[0] > found.pen0 && found.pen0 > found.foul,
-      found ? `seed ${found.seed}: foul at ${found.foul}, set piece from ${found.pen0}, whistle ${found.whistle}, replay from ${found.rp.seg[0]}` : 'no penalty goal found');
+    const from = found ? Math.max(found.whistle - 15, found.rp.goalAt - REPLAY.before) : -1;
+    check('a real penalty goal (the CPU taker) replays from 15 frames before the run-up whistle (at most REPLAY.before ticks before the goal), after the foul and the placing',
+      !!ok && found.rp.seg[0] === from && found.rp.seg[0] > found.pen0 && found.pen0 > found.foul,
+      found ? `seed ${found.seed}: foul at ${found.foul}, set piece from ${found.pen0}, whistle ${found.whistle}, goal ${found.rp.goalAt}, replay from ${found.rp.seg[0]}` : 'no penalty goal found');
   }
   // too little play before a goal: no replay
   {

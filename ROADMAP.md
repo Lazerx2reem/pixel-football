@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-5 are DONE and verified (3-5 not play-tested yet). PHASE 6 IS IN PROGRESS** (the user's picks, 4 Dec; see "Phase 6" below). It is built as a chain, each step verified before the next; it stops only to confirm the GitHub push and at the end for a play-test.
 
 - **Git:** everything through Phase 5 is committed and pushed (`main` = `origin/main` at bb424f3; the user committed it). From Phase 6 on: a local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 57 cases; sw.js VERSION v19 on main (v14 is live on Pages); 21 achievements; 23 test suites (table below).
+- **Current numbers:** fingerprint 64 cases on main (67 on the engine branch with 6a); sw.js VERSION v20 on main (v14 is live on Pages); 21 achievements; 23 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ### Phase 1 and the first play-test fixes
@@ -73,7 +73,7 @@ Order changed: 3.2 co-op first (the tournament offers co-op), then 3.1, then 3.3
 - **Online:** no shoot-outs or stats page; online matches are not recorded. The first real `npm run server` may trigger the macOS incoming-connections prompt (the user's choice).
 - **Replay length** (~9.3 s) and **auto-switch eagerness** were never confirmed by the user.
 - **Stray file outside the project:** an empty `smoke.mjs` in the system temp folder, left by a Phase 4 agent (path in local memory). The user was told; delete only if they say so.
-- **Flaky checks:** "title: 60 fps" and the per-frame allocation checks (1P, co-op, shoot-out, drill, online host). Re-run once before investigating. The drill one once read 205 B/frame, then 13.
+- **Flaky checks:** "title: 60 fps" and the per-frame allocation checks (1P, co-op, shoot-out, drill, online host). Re-run once before investigating. The drill one once read 205 B/frame, then 13. The online host check has the thinnest margin: about 20 B/frame always sits at `runFrame`'s entry line on the host (since at least sw v19), so a busy machine can push its best window past 32 (36.4 once at v20, then 23.0 on the re-run). Worth a look if it starts failing twice in a row. **The allocation checks are load-sensitive:** with several builds running, V8's background compiler is starved, so a sim function deoptimized by a rare branch (collideWorld, updateBall) stays unoptimized for seconds and a window reads 100-400 B/frame from that function's entry line. The same code passes on a quieter machine (traced: only ordinary warm-up deopts, never disabled). Re-run on a calmer machine before investigating.
 
 ## Phase 6: the user's picks (4 Dec 2026, IN PROGRESS)
 The user asked "what new things can we add/improve?" and picked these from a menu, answering follow-up questions. Each step gets a spec `docs/specs/phase6-N-<name>.md` (the spec wins over this list), one Opus agent, my verification, then a local commit. **Push only with the user's OK, at the end.**
@@ -109,6 +109,9 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - free kicks, and a penalty for a foul in the area (single-kick path in pens.js);
    - every human match, off in CPU sims and training;
    - career's simulated bookings unchanged.
+   - **DONE and verified.** Opt-in `fouls`: a slide that misses the ball but takes the carrier, and slides or standing tackles from behind; one rng draw per incident. After a foul the ball is dead 1.2 s, then a free kick through `doRestart` (opponents 38 px away), or in the area `ST.PENALTY` (= 7) through the shoot-out's pieces with the goal end as a parameter. `EV.FOUL` = 14; `m.fouls`; FOULS setting row (default ON, above CONTROLS: SETTINGS has 12 rows). On in 1P, 2P, co-op, career and cup played matches; off online, in training, the demo and sims. Fingerprint 62 (57 unchanged + 5 fouls). New `npm run measure:fouls`; `calibrate:difficulty --fouls` passes too. Merged in ba44437, sw v20. Decisions in docs/specs/phase6-5-fouls.md.
+   - **Measured** (300 matches a row): CPU NORMAL v NORMAL 2.23 fouls a match (easy 0.54, hard 5.42); club ROOKIE / NORMAL / EXPERT 0.85 / 1.19 / 1.44.
+   - **For the play-test, the user's call:** penalties are rare: about 1 in 75 CPU-v-CPU matches, 1 in 33 for a human who dribbles into the area (the spec hoped for 1 in 5-10). It is the shape of play, not the numbers: the CPU shoots from range and its keeper claims most balls in the D, so even every foul chance at 1 gives only 1 in 40. More penalties would need a design change (a penalty zone bigger than the D, or a CPU that carries the ball into the area).
 6. In-match tactics, fatigue and subs:
    - every match vs the CPU (1P, co-op, career, cup); the CPU uses them too;
    - opt-in `stamina` / `bench`; up to 3 subs;
@@ -121,11 +124,14 @@ The user asked "what new things can we add/improve?" and picked these from a men
    - about 12 scenarios with 1-3 stars, plus a daily challenge seeded by the date;
    - opt-in `start` (score / half / time);
    - records field `challenges`.
+   - **DONE (merged into main, the full check comes with the batch).** src/challenge/{logic,ui,screens}.js; createMatch `start` (score, half, clock; off identical); 12 scenarios (minutes moved earlier than the spec's: a match minute is 2 s) and a daily from 5 templates seeded by the UTC day; records `challenges` + CHALLENGER (22 achievements); a challenge is not a match in the records. Fingerprint 64 (62 + 2 start). test:challenge 19, test:challenge-ui (8163) 28. Merge follow-ups by me: the challenge panels use 1b's OK guard; the FOULS setting reaches challenges (`challengeOpts(..., fouls)`), and the bot plays with fouls on: GIANT KILLERS reaches 1 star in exactly 30% of bot games, the test's floor (deterministic, but no headroom; look at it in the play-test).
 9. Online:
    - co-op vs the CPU over Wi-Fi;
    - shoot-outs and in-match penalties online;
    - a protocol version check between builds.
    - NOT the stats page, NOT records.
+- **Added by the user: quicker goal replays, hold to skip.** DONE (merged into main, the full check comes with the batch). Replays start 0.6 s after the goal (was 1.2) and last 5.8 s (was 9.3). A fresh 0.5 s hold of ENTER / SPACE / J / a PASS key / pad A / a touch skips, with a HOLD ... - SKIP hint and bar; a tap does nothing; ESC, P and START still skip at once; M, T, F and ` now work during a replay. `input.presses` is gone. Spec docs/specs/phase6-replay-quicker.md.
+- **6a: DONE (on the engine branch, not merged yet).** Opt-in `stamina` (floor 0.85; a sprinter reaches it about the hour, a mixed player ends near 0.95) and `tactics` (team.skill repointed; the CPU attacks when losing late). One pause menu for every match. Fingerprint 67 on that branch. calibrate:difficulty with both on: all bands pass (step 0.563). 6b subs is being built on top of it.
 10. Final verification and ROADMAP/memory update. **Ask the user before pushing**, then rebuild Pages and smoke-test the live site.
 
 **Parallel lanes (the user chose 3, 4 Dec):** every lane is a worktree; `main` only receives merges.
@@ -134,10 +140,10 @@ The user asked "what new things can we add/improve?" and picked these from a men
 - **Audio lane** (the career worktree after step 3), `.worktrees/career` on `phase6-music`: 7a music.
 - **Engine lane,** `.worktrees/engine` on `phase6-engine`: 4 → 5 → 6a (fatigue, tactics, pause menu) → 6b (subs) → 7b celebrations.
 - `.worktrees/verify` is a detached checkout of main where I run the full verification.
-- Then 9 online last.
+- **Added when the user asked to run the other agents too:** 7b celebrations in `.worktrees/career` on `phase6-celebrate`, and 9 online in `.worktrees/keys` on `phase6-online` (both from main at 2c14826). The engine lane now does 6a, then 6b (subs) after 6a merges.
 
 **Stopped 4 Dec by the weekly usage limit (resets 6 Dec, 3am New York time).** The lane agents' work is saved, uncommitted, in their worktrees:
-- 5 fouls (`.worktrees/engine`): engine half done (no Decisions yet); resume that agent.
+- 5 fouls: resumed, finished, verified and merged by me (sw v20). The engine lane then started 6a.
 - 8 challenges (`.worktrees/ui`): started (src/challenge/, `start` in match.js); resume that agent.
 - 7a music and 1b keys: finished, verified and merged by me after the stop (sw v19).
 
@@ -165,7 +171,7 @@ How the lanes work:
   - Write a detailed spec for a phase, then build it, using an agent if large; **agents run on Opus only, never Sonnet**.
   - Verify the agent's work yourself: run the suites and look at screenshots.
 - **The engine must give identical results unless a feature is switched on.** Every engine change is opt-in: a new createMatch option, a new input-slot field, or a per-match multiplier that is exactly 1 by default.
-  - `node tools/sim_fingerprint.mjs` currently has **57 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage). All must stay identical.
+  - `node tools/sim_fingerprint.mjs` currently has **62 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls). All must stay identical.
   - Add new cases only after confirming the existing ones are unchanged, then `--write`.
   - `node tools/sim_matches.mjs` output must equal `tools/sim_reference.txt`, except the us/tick line.
   - The career calibration (`npm run calibrate`) and `calibrate:difficulty` must keep passing.
@@ -187,9 +193,9 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 92 |
-| `npm run test:engine` | engine checks (a)–(r) | all pass |
-| `npm run test:replay` | replay ring and frame layout | 13 |
+| `npm test` (port 8137) | main browser playtest | 97 |
+| `npm run test:engine` | engine checks (a)–(t) | all pass |
+| `npm run test:replay` | replay ring and frame layout | 15 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
 | `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 44 |
@@ -201,7 +207,7 @@ How the lanes work:
 | `npm run test:ws` | WebSocket framing | 39 |
 | `npm run test:career-ui` (8139) | career screens | 158 |
 | `npm run test:teams-ui` (8145) | club screens, co-op menus, PITCH | 110 |
-| `npm run test:extras` (8149) | extras, stats, commentary, settings | 104 |
+| `npm run test:extras` (8149) | extras, stats, commentary, settings | 110 |
 | `npm run test:pwa` (8147) | installable app, offline | 12 |
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
@@ -213,6 +219,7 @@ How the lanes work:
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |
+| `npm run measure:fouls` | fouls and penalties per match by level (not a pass/fail) | – |
 
 - **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161 and 8165. Reserved for Phase 6: 8163 test:challenge-ui.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).

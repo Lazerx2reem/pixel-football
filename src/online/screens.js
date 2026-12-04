@@ -4,12 +4,14 @@
 // 'online'). Also the guest's in-match panels (320x180): HOST PAUSED and its own LEAVE panel.
 // Menus may allocate (strings); the in-match panels do not.
 
-import { rect, label, labelC, hline, panel, hitText, hitKey } from '../ui.js';
+import { rect, label, labelC, labelFit, hline, panel, hitText, hitKey, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { VIEW_W } from '../config.js';
-import { frame, footer, crow, box, SW, CX } from '../career/screens.js';
+import { frame, footer, crow, box, bar, kitIcon, SW, CX, ML, FOOT } from '../career/screens.js';
 import { drawPick, drawVs } from '../teams/screens.js';
+import * as T from '../teams/teams.js';
+import { keyLabel, arrowsToo } from '../keys.js';
 
 const NO_SERVER = [
   'START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE',
@@ -104,13 +106,89 @@ function drawJoin(r, u, t) {
   footer(r, u, busy ? 'ESC - CANCEL' : 'ENTER - JOIN   ESC - BACK');
 }
 
+// ---- the mode: VERSUS / TOGETHER VS CPU -------------------------------------------------------
+// The host chooses (UP/DOWN, ENTER); the guest's copy shows the host's choice as it changes, with
+// no tap rows (its keys do nothing here).
+export const MODES = [
+  { label: 'VERSUS', help: 'HOST AGAINST GUEST - EACH PICKS A CLUB' },
+  { label: 'TOGETHER VS CPU', help: 'BOTH OF YOU ON ONE CLUB AGAINST THE CPU' },
+];
+const MODE_Y = [52, 92];
+
+// The player's own keys on this computer (each player is player 1 on their own keyboard).
+export function ownKeys() {
+  const mv = keyLabel(0, 'move'), rest = keyLabel(0, 'pass') + ' ' + keyLabel(0, 'shoot') + ' ' + keyLabel(0, 'sprint') + ' ' + keyLabel(0, 'skill');
+  return 'YOUR KEYS: ' + mv + (arrowsToo() && mv !== 'ARROWS' ? ' OR ARROWS' : '') + ', ' + rest + ' - OR A PAD';
+}
+
+function drawMode(r, u, t) {
+  const g = u.guest === true;
+  frame(r, 'ONLINE - CHOOSE A MODE', g ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST');
+  for (let i = 0; i < MODES.length; i++) {
+    const md = MODES[i], on = u.coop === (i === 1), y = MODE_Y[i];
+    if (!g) crow(r, md.label, CX, y, on, C.PALE, 220);
+    else {
+      // the host's choice, drawn like crow's selected row (no tap region)
+      if (on) {
+        bar(r, CX - 110, y, 220);
+        const x = Math.round(CX - md.label.length * 3);
+        label(r, '>', x - 14, y, C.YELLOW, 1);
+        label(r, '<', x + md.label.length * 6 + 8, y, C.YELLOW, 1);
+      }
+      labelC(r, md.label, CX, y, on ? C.WHITE : C.PALE, 1);
+    }
+    labelC(r, md.help, CX, y + 16, on ? C.CHALK : C.STEEL, 1);
+  }
+  hline(r, 80, 126, SW - 160, C.NAVY);
+  if (u.coop) {
+    const d = LEVEL_LABEL[u.diff] || LEVEL_LABEL[T.DEFAULT_LEVEL], w = (19 + d.length) * 6, dx = Math.round(CX - w / 2);
+    label(r, 'THE CPU PLAYS AT', dx, 136, C.PALE, 1);
+    label(r, d, dx + 17 * 6, 136, LEVEL_TINT[u.diff] === undefined ? C.YELLOW : LEVEL_TINT[u.diff], 1);
+    labelC(r, g ? 'THE HOST\'S DIFFICULTY' : 'YOUR DIFFICULTY ON THE TITLE SCREEN', CX, 147, C.STEEL, 1);
+  } else {
+    labelC(r, 'THE HOST IS HOME, THE GUEST AWAY', CX, 136, C.PALE, 1);
+    labelC(r, 'THE CPU RUNS YOUR TEAM-MATES', CX, 147, C.STEEL, 1);
+  }
+  labelFit(r, ownKeys(), 10, 166, SW - 20, C.CHALK, 1);
+  labelC(r, 'PASS SWITCHES PLAYER - HOLD SHOOT TO CHARGE', CX, 177, C.PALE, 1);
+  if (g) {
+    footer(r, u, '', 'ESC - LEAVE');
+    if (!(u.msg && u.now < u.msgUntil)) label(r, 'THE HOST CHOOSES THE MODE' + dots(t), ML, FOOT + 5, Math.floor(t * 2) & 1 ? C.WHITE : C.CHALK, 1);
+  } else footer(r, u, 'ENTER - CHOOSE   UP/DOWN - MODE', 'ESC - LEAVE');
+}
+
 // ---- waiting for the other player -----------------------------------------------------------
+// guest: u.wait 'hello' (just connected), 'pick' (the host picks: its club, then your turn; or
+// in TOGETHER your club and the CPU's, each shown as it comes); host: VERSUS, the guest picks.
 function drawWait(r, u, t) {
-  frame(r, 'ONLINE', u.guest ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST');
-  labelC(r, u.guest ? 'CONNECTED' : 'YOUR FRIEND IS HERE', CX, 70, C.G5, 2);
-  labelC(r, (u.guest ? 'THE HOST IS PICKING A CLUB' : 'YOUR FRIEND IS PICKING A CLUB') + dots(t), CX, 100, C.CHALK, 1);
-  labelC(r, u.guest ? 'THEN IT IS YOUR TURN' : 'THEN THE MATCH-UP', CX, 114, C.PALE, 1);
+  const g = u.guest === true;
+  frame(r, 'ONLINE', g ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST');
+  if (g && u.wait === 'hello') {
+    labelC(r, 'CONNECTED', CX, 70, C.G5, 2);
+    labelC(r, 'THE HOST IS GETTING READY' + dots(t), CX, 100, C.CHALK, 1);
+  } else if (g && u.coop) {
+    labelC(r, 'TOGETHER VS CPU', CX, 44, C.G5, 2);
+    clubLine(r, u, 'YOUR CLUB', u.picks[0], 78, t);
+    if (u.picks[0] >= 0) clubLine(r, u, 'THE CPU', -1, 112, t);
+    else labelC(r, 'THEN THE CPU\'S CLUB', CX, 116, C.PALE, 1);
+    labelC(r, 'THEN THE MATCH-UP', CX, 150, C.STEEL, 1);
+  } else {
+    labelC(r, g ? 'CONNECTED' : 'YOUR FRIEND IS HERE', CX, 70, C.G5, 2);
+    labelC(r, (g ? 'THE HOST IS PICKING A CLUB' : 'YOUR FRIEND IS PICKING A CLUB') + dots(t), CX, 100, C.CHALK, 1);
+    labelC(r, g ? 'THEN IT IS YOUR TURN' : 'THEN THE MATCH-UP', CX, 114, C.PALE, 1);
+  }
   footer(r, u, 'ESC - LEAVE');
+}
+
+// A picked club on a plate (its kit, name, code), or while the host picks it THE HOST IS PICKING.
+function clubLine(r, u, tag, id, y, t) {
+  box(r, 70, y - 8, SW - 140, 26, null);
+  label(r, tag, 80, y + 1, C.STEEL, 1);
+  if (id < 0 || !u.edits) { label(r, 'THE HOST IS PICKING' + dots(t), 150, y + 1, C.CHALK, 1); return; }
+  const cl = T.club(u.edits, id);
+  kitIcon(r, cl.kit, 150, y - 1);
+  label(r, cl.name, 166, y + 1, cl.kit.chip, 1);
+  label(r, '(' + cl.code + ')', 166 + (cl.name.length + 1) * 6, y + 1, C.CHALK, 1);
 }
 
 // ---- the other player left ------------------------------------------------------------------
@@ -122,7 +200,22 @@ function drawLeft(r, u) {
   footer(r, u, 'ENTER - TITLE');
 }
 
-const DRAW = { menu: drawMenu, host: drawHost, join: drawJoin, pick: drawPick, wait: drawWait, vs: drawVs, left: drawLeft };
+// ---- the other computer runs another build of the game -----------------------------------------
+// u.peerV: the other side's protocol (0: none sent, an older build), u.myV: ours.
+function drawVersion(r, u) {
+  frame(r, 'ONLINE', '');
+  labelC(r, 'UPDATE THE GAME', CX, 56, C.SALMON, 2);
+  labelC(r, 'ON BOTH COMPUTERS', CX, 76, C.SALMON, 2);
+  labelC(r, 'THE TWO COMPUTERS HAVE DIFFERENT COPIES OF THE GAME', CX, 104, C.CHALK, 1);
+  labelC(r, u.peerV > u.myV ? 'THIS COMPUTER HAS THE OLDER COPY' : 'THE OTHER COMPUTER HAS AN OLDER COPY', CX, 116, C.PALE, 1);
+  hline(r, 60, 132, SW - 120, C.NAVY);
+  labelC(r, 'RELOAD THE PAGE ON BOTH', CX, 142, C.WHITE, 1);
+  labelC(r, '(AN INSTALLED APP: CLOSE IT AND OPEN IT AGAIN)', CX, 154, C.STEEL, 1);
+  labelC(r, 'THEN HOST AND JOIN AGAIN', CX, 166, C.PALE, 1);
+  footer(r, u, 'ENTER - BACK');
+}
+
+const DRAW = { menu: drawMenu, host: drawHost, join: drawJoin, mode: drawMode, pick: drawPick, wait: drawWait, vs: drawVs, left: drawLeft, version: drawVersion };
 
 export function drawOnline(r, u, t) {
   const fn = DRAW[u.screen];
