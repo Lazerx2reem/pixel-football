@@ -38,7 +38,11 @@
 //     have 2 - the engine's second slot is team 0's ctrl0b). spec.humans keeps them as given.
 //     spec = { seed, home, away, humans, difficulty, kits: [10 kitSpec], players: [[5 mods],
 //       [5 mods]], profiles: [p0, p1], info: [{ name: code, chip } x2], names: [10 'J. SURNAME'],
-//       strengths: [s0, s1], tactics: [t0, t1], tacSets: [[d, b, a], [d, b, a]] }
+//       strengths: [s0, s1], tactics: [t0, t1], tacSets: [[d, b, a], [d, b, a]], bench, benchKits }
+//     bench: [[3 e], [3 e]] the substitutes (createMatch `bench`, passed by main.js against the CPU):
+//       the squad minus the line-up in squad order, e = { spd, aim, pow, pas, tak, sheet, pos, name }
+//       (mods as teamSetup's for a keeper in goal or an outfielder, a CPU side's tak x its level's;
+//       sheet 10 + t * 3 + j; name 'J. SURNAME'); benchKits: [6 kitSpec] their kits by sheet - 10.
 //     tacSets: each side's profile at each tactic (0 DEFENSIVE, 1 BALANCED, 2 ATTACKING), built as
 //       profiles is (teamSetup at that tactic, then mateProfile / levelProfile); the one at the
 //       club's tactic equals profiles[t]. For the opt-in createMatch `tactics` (main.js, a match
@@ -47,6 +51,7 @@
 //     side's tak is scaled by its level's tak.
 //     Human sides get mateProfile, CPU sides levelProfile(profile, difficulty) (2 PLAYERS: both
 //     sides' mates on the NORMAL row; co-op: the human side's mates at the difficulty).
+//   plainBench() -> createMatch `bench` for a plain 1 PLAYER / co-op match (no clubs)
 //   matchOpts(spec, slot0, slot1, autoSwitch?) -> createMatch options (mode '2p' when
 //     humans[1], else '1p'; engine difficulty LEVELS[d].engine; mateDefend on for human sides;
 //     autoSwitch [b0, b1] on for each side with a slot when autoSwitch is true). Co-op
@@ -56,13 +61,15 @@
 
 import { PROFILE_KEYS } from '../config.js';
 import { LOOKS, kitSpec } from '../career/data.js';
-import { slotOverall, teamSetup, tacticOf } from '../career/model.js';
+import { slotOverall, teamSetup, tacticOf, slotMods } from '../career/model.js';
 import { bestFive, validSurname, dispName } from '../career/flow.js';
 import { TEAM_CLUBS, ROSTERS, teamKits } from './data.js';
 
 export const TEAMS_KEY = 'floodlight-fives.teams.v1';
 const N = 16;
 const SQUAD_N = 8;
+const BENCH_N = 3;          // the squad minus the five who start
+const BENCH_SHEET = 10;     // their kit sheets: 10 + side * 3 + j (procgen KIT_COUNT 16)
 
 // ---- difficulty levels ------------------------------------------------------------------------
 // The CPU side: reaction / decide are added (seconds), aimErr / passErr / speed multiply,
@@ -315,6 +322,7 @@ export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
   const spec = {
     seed, home: homeId, away: awayId, humans: [humans[0], humans[1]], difficulty,
     kits: [], players: [], profiles: [], info: [], names: [], strengths: [], tactics: [], tacSets: [],
+    bench: [], benchKits: [],
   };
   const L = LEVELS[difficulty], mateLevel = n1 > 0 ? MATE_2P : difficulty;
   for (let t = 0; t < 2; t++) {
@@ -342,8 +350,33 @@ export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
     const set = [];
     for (let k = 0; k < 3; k++) set.push(k === tacticOf(ec.tactic) ? side(su.profile) : side(teamSetup(ps, k).profile));
     spec.tacSets.push(set);
+    // substitutions (createMatch `bench`): the three of the squad who do not start, in squad order,
+    // each with his mods for the slot he would come on in (a keeper in goal) and his own sheet
+    const bench = [];
+    for (let i = 0; i < SQUAD_N; i++) {
+      if (ec.lineup.indexOf(i) >= 0) continue;
+      const p = squad[i], j = bench.length, keeper = p.pos === 0;
+      p.fit = 100;
+      const md = slotMods(p, keeper);
+      bench.push({ spd: md.spd, aim: md.aim, pow: md.pow, pas: md.pas, tak: humans[t] ? md.tak : md.tak * L.tak,
+        sheet: BENCH_SHEET + t * BENCH_N + j, pos: p.pos, name: dispName(p) });
+      spec.benchKits.push(kitSpec(keeper ? gk : kit, LOOKS[p.look], keeper));
+    }
+    spec.bench.push(bench);
   }
   return spec;
+}
+
+// A plain 1 PLAYER / co-op match (no clubs: startMatch): a bench of three a side, built as that
+// mode builds its starters - every multiplier 1, the default kit sheets, no names: a keeper on the
+// side's keeper sheet, a defender and a forward on its second and third outfield sheets.
+export function plainBench() {
+  const out = [];
+  for (let t = 0; t < 2; t++) {
+    const e = (sheet, pos) => ({ spd: 1, aim: 1, pow: 1, pas: 1, tak: 1, sheet, pos });
+    out.push([e(t * 4 + 3, 0), e(t * 4 + 1, 1), e(t * 4 + 2, 2)]);
+  }
+  return out;
 }
 
 export function matchOpts(spec, slot0, slot1, autoSwitch) {

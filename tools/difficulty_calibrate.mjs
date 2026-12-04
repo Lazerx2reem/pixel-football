@@ -37,7 +37,9 @@
 // phase6-6a-fatigue-tactics.md). The tactic sets are the spec's (spec.tacSets, starting on the
 // club's tactic); on the old rows, whose profiles are replaced, tacticProfiles of those profiles
 // (BALANCED = the profile). Only the CPU side changes tactic late (the proxy and the scripted
-// human's side keep theirs: tactics.cpu[0] = 0). Off by default (the calibrations run with both off).
+// human's side keep theirs: tactics.cpu[0] = 0). With them the bench (createMatch `bench`, spec.bench;
+// 6.6b): the CPU side makes its late subs, the proxy / scripted human's side none (bench.cpu[0] = 0).
+// Off by default (the calibrations run with all three off).
 
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
@@ -142,9 +144,10 @@ function playOne(e, cfg, i, played) {
     const old0 = played === 'old' || (!played && cfg < 3);
     o.tactics = [old0 ? tacticProfiles(o.profiles[0]) : spec.tacSets[0], cfg < 3 ? tacticProfiles(o.profiles[1]) : spec.tacSets[1]];
     o.tactic = [old0 ? 1 : tacticOf(spec.tactics[0]), cfg < 3 ? 1 : tacticOf(spec.tactics[1])];
+    o.bench = spec.bench;
   }
   const m = createMatch(o);
-  if (VS_CPU) m.tactics.cpu[0] = 0;          // the human side (proxy or bot) keeps its tactic
+  if (VS_CPU) { m.tactics.cpu[0] = 0; m.bench.cpu[0] = 0; }   // the human side (proxy or bot) keeps its tactic and men
   const bot = played ? makeBot() : null;
   const team = m.teams[0];
   let mateTk = 0, theirT = 0, crowd = 0, guard = 0;

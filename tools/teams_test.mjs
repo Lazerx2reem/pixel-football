@@ -14,7 +14,7 @@ import { Rng } from '../src/sim/rng.js';
 import { C } from '../src/palette.js';
 import { PROFILE_KEYS } from '../src/config.js';
 import { CLUBS, GK_KITS, LOOKS, FIRST_NAMES, SURNAMES, kitSpec } from '../src/career/data.js';
-import { overall, slotOverall, teamSetup, humanProfile, difficultyProfile } from '../src/career/model.js';
+import { overall, slotOverall, teamSetup, humanProfile, difficultyProfile, slotMods } from '../src/career/model.js';
 import * as F from '../src/career/flow.js';
 import { bestFive, validSurname } from '../src/career/flow.js';
 import { LEAGUES, TEAM_CLUBS, ROSTERS, EXTRA_SURNAMES, teamKits } from '../src/teams/data.js';
@@ -454,7 +454,7 @@ function drive(pad) {
 
 {
   const errs = [], e = T.defaultEdits();
-  const SPEC_KEYS = ['seed', 'home', 'away', 'humans', 'difficulty', 'kits', 'players', 'profiles', 'info', 'names', 'strengths', 'tactics', 'tacSets'];
+  const SPEC_KEYS = ['seed', 'home', 'away', 'humans', 'difficulty', 'kits', 'players', 'profiles', 'info', 'names', 'strengths', 'tactics', 'tacSets', 'bench', 'benchKits'];
   const KITSPEC_KEYS = Object.keys(kitSpec(GK_KITS[0], LOOKS[0], true));
   T.setTactic(e, 3, 2);
   const sp = T.matchSpec(e, 3, 12, [true, false], 3, 777);
@@ -482,6 +482,18 @@ function drive(pad) {
       const wantP = t ? T.levelProfile(su.profile, 3) : T.mateProfile(su.profile, 3);
       if (!same(sp.profiles[t], wantP)) errs.push(`profile ${t}`);
       if (!same(Object.keys(sp.profiles[t]), PROFILE_KEYS)) errs.push(`profile keys ${t}`);
+      // substitutions (6.6b): the three of the squad who do not start, in squad order, each with
+      // his mods for the slot he would come on in (the CPU's tak x its level's), his sheet 10 + t*3 + j
+      const lu = e.clubs[id].lineup, sq = ROSTERS[id], out = [];
+      for (let i = 0; i < sq.length; i++) if (!lu.includes(i)) out.push(i);
+      const bn = sp.bench[t];
+      if (!Array.isArray(bn) || bn.length !== 3 || out.length !== 3) errs.push(`bench shape ${t}`);
+      else for (let j = 0; j < 3; j++) {
+        const p = Object.assign({ fit: 100 }, sq[out[j]]), kp = p.pos === 0, md = slotMods(p, kp);
+        const w = { spd: md.spd, aim: md.aim, pow: md.pow, pas: md.pas, tak: t ? md.tak * T.LEVELS[3].tak : md.tak, sheet: 10 + t * 3 + j, pos: p.pos, name: `${p.first[0]}. ${p.name}` };
+        if (!same(bn[j], w)) errs.push(`bench ${t}.${j}`);
+        if (!same(sp.benchKits[t * 3 + j], kitSpec(kp ? (t ? k.awayGk : k.homeGk) : (t ? k.away : k.home), LOOKS[p.look], kp))) errs.push(`bench kit ${t}.${j}`);
+      }
       // in-match tactics (6.6a): the side's profile at each tactic, built as `profiles` is; the
       // club's own tactic's equals the profile played, field for field
       const ts = sp.tacSets[t];
@@ -532,7 +544,7 @@ function drive(pad) {
       if ('ctrl0b' in T.matchOpts(b, s0, s1, true)) errs.push('1p has ctrl0b');
     }
   }
-  check('match-spec', errs.length === 0, `matchSpec shape, kits, names, mods (CPU tak x level), profiles (mateProfile / levelProfile), info, strengths, tactics, tacSets (each tactic's profile; the club's own equals the profile); co-op [2, 0] (profiles as 1P, ctrl0 + ctrl0b on team 0); ` +
+  check('match-spec', errs.length === 0, `matchSpec shape, kits, names, mods (CPU tak x level), profiles (mateProfile / levelProfile), info, strengths, tactics, tacSets (each tactic's profile; the club's own equals the profile), bench + benchKits (the 3 not starting, mods for their slot, sheets 10-15); co-op [2, 0] (profiles as 1P, ctrl0 + ctrl0b on team 0); ` +
     `matchOpts 1p and 2p (engine difficulty per level, mateDefend for human sides, autoSwitch for sides with a slot); bad args -> null` +
     (errs.length ? ' :: ' + errs.join('; ') : ''));
 }
@@ -688,7 +700,7 @@ function drive(pad) {
   let out = '', okv = false;
   try {
     out = execFileSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
-    okv = /69\/69 cases identical/.test(out);   // 34 + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls + 2 start + 5 fatigue / tactics cases
+    okv = /73\/73 cases identical/.test(out);   // 34 + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls + 2 start + 5 fatigue / tactics + 4 substitutions cases
   } catch (err) { out = String(err.stdout || err.message); }
   const last = out.trim().split('\n').pop();
   check('fingerprint', okv, `tools/sim_fingerprint.mjs: ${last}`);

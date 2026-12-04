@@ -393,7 +393,9 @@ function checkReport(r, np) {
   arr(r.news, 0, REPORT_NEWS_MAX);
   for (const n of r.news) str(n, 0, NEWS_LEN);
   if (r.fixture !== null) {
-    const f = obj(r.fixture, ['fi', 'home', 'away', 'hg', 'ag', 'pens', 'human', 'played', 'simFrom', 'goals', 'shots', 'saves', 'pids', 'ratings']);
+    // substitutions (6.6b): a report from before them has no subs - none were made
+    if (isObj(r.fixture) && !Object.prototype.hasOwnProperty.call(r.fixture, 'subs')) r.fixture.subs = [];
+    const f = obj(r.fixture, ['fi', 'home', 'away', 'hg', 'ag', 'pens', 'human', 'played', 'simFrom', 'goals', 'shots', 'saves', 'pids', 'ratings', 'subs']);
     int(f.fi, 0, 3); int(f.home, 0, 7); int(f.away, 0, 7); need(f.home !== f.away);
     int(f.hg, 0, 99); int(f.ag, 0, 99);
     checkPens(f.pens, r.kind, f.hg, f.ag);
@@ -403,5 +405,13 @@ function checkReport(r, np) {
     pair(f.shots, 0, COUNT); pair(f.saves, 0, COUNT);
     arr(f.pids, 10, 10); for (const pid of f.pids) int(pid, 0, np - 1);
     arr(f.ratings, 10, 10); for (const x of f.ratings) int(x, 30, 100);
+    // each sub who came on: his id (not a starter, once), the slot he took, his rating, the minute
+    arr(f.subs, 0, 6);
+    const seen = [];
+    for (const x of f.subs) {
+      obj(x, ['pid', 'gi', 'rat', 'min']);
+      int(x.pid, 0, np - 1); need(f.pids.indexOf(x.pid) < 0 && seen.indexOf(x.pid) < 0); seen.push(x.pid);
+      int(x.gi, 0, 9); int(x.rat, 30, 100); int(x.min, 1, 90);
+    }
   }
 }

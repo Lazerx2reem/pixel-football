@@ -421,11 +421,11 @@ try {
     check('L + J in a live match plays a chip: the ball goes up high and slow', c.kicked && c.chip && c.z > 20 && c.vh < 185 && c.shots === shots0 + 1,
       `peak ${f1(c.z)} px (keeper reach 20), horizontal ${f1(c.vh)} px/s (driven shots start at 185), shots ${shots0} -> ${c.shots}`);
   }
-  // Pause / resume. The panel (6.6a) in a 1-player club match, where fatigue and tactics are on:
-  // RESUME, TACTIC, QUIT TO TITLE; ENTER on RESUME resumes (and is no shot: 1b guard).
+  // Pause / resume. The panel (6.6a) in a 1-player club match, where fatigue, tactics and subs are
+  // on: RESUME, TACTIC, SUBS, QUIT TO TITLE; ENTER on RESUME resumes (and is no shot: 1b guard).
   {
-    const on = await page.evaluate(() => ({ sta: __pf.match.stamina, tac: __pf.match.tactics !== null }));
-    check('1-player club match: fatigue and tactics on', on.sta && on.tac, JSON.stringify(on));
+    const on = await page.evaluate(() => ({ sta: __pf.match.stamina, tac: __pf.match.tactics !== null, bench: __pf.match.bench !== null && __pf.match.bench.n.join() }));
+    check('1-player club match: fatigue, tactics and the bench on', on.sta && on.tac && on.bench === '3,3', JSON.stringify(on));
     await page.keyboard.press('Escape'); await sleep(200);
     const t1 = await page.evaluate(() => ({ p: __pf.app.paused, t: __pf.app.ticks }));
     await sleep(400);
@@ -434,8 +434,8 @@ try {
     const rows = L.items.filter((i) => i.k === 't').map((i) => i.s).join('|');
     const iss = layoutIssues(L.items, L.w, L.h);
     await page.screenshot({ path: resolve(OUT, '05-pause.png') });
-    check('pause panel (1 player): RESUME, TACTIC BALANCED, QUIT TO TITLE; no overlapping or out-of-frame text',
-      /PAUSED\|RESUME\|(>\|<\|)?TACTIC\|BALANCED\|QUIT TO TITLE/.test(rows) && !/SIM/.test(rows) && iss.length === 0, `${rows}; ${iss.slice(0, 3).join('; ')}`);
+    check('pause panel (1 player): RESUME, TACTIC BALANCED, SUBS, QUIT TO TITLE; no overlapping or out-of-frame text',
+      /PAUSED\|RESUME\|(>\|<\|)?TACTIC\|BALANCED\|SUBS\|QUIT TO TITLE/.test(rows) && !/SIM/.test(rows) && iss.length === 0, `${rows}; ${iss.slice(0, 3).join('; ')}`);
     const sh0 = await page.evaluate(() => __pf.match.shots[0]);
     await page.keyboard.press('Enter'); await sleep(200);
     const t3 = await page.evaluate(() => ({ p: __pf.app.paused, t: __pf.app.ticks, ch: __pf.match.teams[0].players[__pf.match.teams[0].selected].charge, sh: __pf.match.shots[0] }));
@@ -463,7 +463,7 @@ try {
     const rows = L.items.filter((i) => i.k === 't').map((i) => i.s).join('|');
     const iss = layoutIssues(L.items, L.w, L.h);
     await page.screenshot({ path: resolve(OUT, '05b-pause-tactic.png') });
-    const want = [[2, 1], [0, 1], [1, 1], [1, 2], [1, 0], [1, 2]];
+    const want = [[3, 1], [0, 1], [1, 1], [1, 2], [1, 0], [1, 2]];
     const seqOk = seq.every((s, j) => s.p && s.i === want[j][0] && s.k === want[j][1] && s.cur === 1 && s.skill === 1);
     check('pause: UP / DOWN wrap; ENTER and LEFT / RIGHT on TACTIC cycle it without resuming; nothing applies while paused',
       s0.cur === 1 && s0.skill === 1 && s0.cpu.join() === '0,1' && seqOk && /TACTIC\|ATTACKING/.test(rows) && iss.length === 0,
@@ -477,6 +477,96 @@ try {
     check('PAUSE resumes and applies the pick: team.skill is the ATTACKING profile; the HUD says BRK GO ATTACKING',
       !a.p && a.cur === 2 && a.same && /BRK\|GO\|ATTACKING/.test(a.note), JSON.stringify(a));
     await page.screenshot({ path: resolve(OUT, '05c-tactic-note.png') });
+  }
+  // SUBS (6.6b): the pause menu's SUBS row opens the panel (the five on the pitch with their
+  // stamina, the bench); DOWN to the forward, ENTER: who comes on (the cursor on the first man who
+  // can); the keeper is refused for him; the forward, ENTER: CONFIRM shows the call; ENTER queues it
+  // (the panel stays, the pick listed). Palette-exact 320x180, layout clean, its rows tap (hitRow).
+  // ESC steps back to the pause menu; P on the panel resumes, and no shot (1b guard). The sub is
+  // made at the next stoppage (a free kick, forced): the newcomer's sheet (painted at kick-off in
+  // the club's kit), name and the call on the HUD.
+  {
+    const S = () => page.evaluate(() => ({ p: __pf.app.paused, open: __pf.app.subsOpen, step: __pf.app.subStep, idx: __pf.app.subIdx, off: __pf.app.subOff, on: __pf.app.subOn,
+      msg: __pf.app.subMsg, qn: __pf.match.bench.qn[0], qgi: __pf.match.bench.qgi[0], qin: __pf.match.bench.qin[0], made: __pf.match.bench.made[0] }));
+    const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    const B = await page.evaluate(() => { const b = __pf.match.bench; return { pos: Array.from(b.pos.slice(0, 3)), sheet: Array.from(b.sheet.slice(0, 3)), name: b.name.slice(10, 13), cpu: Array.from(b.cpu), off: __pf.match.pname[4] }; });
+    await page.keyboard.press('Escape'); await sleep(150);
+    await press('ArrowDown', 2);
+    const r0 = await page.evaluate(() => ({ i: __pf.app.pauseIdx, row: __pf.app.pRows[__pf.app.pauseIdx] }));
+    await press('Enter');
+    const s0 = await S();
+    const L0 = await page.evaluate(async () => {
+      const { HIT } = await import('./src/ui.js');
+      const L = __pf.layout();
+      const rows = [];
+      for (let i = 0; i < HIT.n; i++) rows.push([HIT.kind[i], HIT.sel[i], HIT.y[i]]);
+      return { L, rows };
+    });
+    const iss = layoutIssues(L0.L.items, L0.L.w, L0.L.h);
+    const t0 = L0.L.items.filter((i) => i.k === 't').map((i) => i.s).join('|');
+    const fr0 = await frameRecord(page, 'subs panel');
+    await page.screenshot({ path: resolve(OUT, '05e-subs-panel.png') });
+    const hitRows = L0.rows.filter((h) => h[0] === 0), hitKeys = L0.rows.filter((h) => h[0] === 3);
+    check('SUBS row opens the panel: SUBSTITUTIONS, SUBS LEFT 3, the five ON THE PITCH with stamina bars, the BENCH; palette-exact 320x180, no overlapping text; 5 rows tap, the first selected; ENTER / ESC prompts',
+      r0.i === 2 && r0.row === 2 && s0.p && s0.open && s0.step === 0 && s0.idx === 0 && /SUBSTITUTIONS\|SUBS LEFT\|#\|ON THE PITCH\|BENCH/.test(t0) && t0.includes(B.off) && B.name.every((n) => t0.includes(n)) &&
+        L0.L.items.filter((i) => i.s === 'stamina').length === 5 && iss.length === 0 && fr0.off === 0 && fr0.sizeOk &&
+        hitRows.length === 5 && hitRows[0][1] === 1 && hitRows.slice(1).every((h) => h[1] === 0) && hitKeys.length === 2,
+      `row ${JSON.stringify(r0)}, ${JSON.stringify(s0)}; ${t0.slice(0, 160)}; off-palette ${fr0.off}, ${fr0.w}x${fr0.h}; hit rows ${hitRows.length} keys ${hitKeys.length}; ${iss.slice(0, 2).join('; ')}`);
+    await press('ArrowDown', 4);                              // the forward in slot 4
+    await press('Enter');                                     // who comes on?
+    const s1 = await S();
+    const k = B.pos.indexOf(0), f = B.pos.indexOf(2);
+    await press('ArrowDown', (k - s1.idx + 3) % 3);           // to the keeper
+    await press('Enter');
+    const s2 = await S(), t2 = await texts();
+    await press('ArrowDown', (f - k + 3) % 3);                // to the forward
+    await press('Enter');                                     // CONFIRM
+    const s3 = await S(), t3 = await texts();
+    const call = `SUB: ${B.name[f]} ON, ${B.off} OFF`;
+    await page.screenshot({ path: resolve(OUT, '05f-subs-confirm.png') });
+    await press('Enter');                                     // queued
+    const s4 = await S(), t4 = await texts();
+    check('SUBS panel: pick the forward off, the keeper refused for him (A KEEPER ONLY FOR A KEEPER), the forward on; CONFIRM shows the call; ENTER queues it (ON AT THE NEXT STOPPAGE), still paused',
+      s1.step === 1 && s1.off === 4 && s1.idx === B.pos.findIndex((x) => x !== 0) && s2.step === 1 && /A KEEPER ONLY FOR A KEEPER/.test(t2) &&
+        s3.step === 2 && s3.on === 10 + f && t3.includes(call) && /CONFIRM/.test(t3) &&
+        s4.p && s4.open && s4.step === 0 && s4.qn === 1 && s4.qgi === 4 && s4.qin === 10 + f && s4.made === 0 && /ON AT THE NEXT STOPPAGE/.test(t4) && t4.includes(call),
+      `${JSON.stringify([s1, s2, s3, s4].map((x) => [x.step, x.idx, x.off, x.on, x.qn, x.msg]))}; call ${call}`);
+    // ESC: back to the pause menu (still paused); SUBS again, then P resumes from the panel, no shot
+    await press('Escape');
+    const s5 = await S();
+    await press('Enter');
+    const s6 = await S();
+    const sh0 = await page.evaluate(() => __pf.match.shots[0]);
+    await press('KeyP', 1, 200);
+    const s7 = await S();
+    const t7 = await page.evaluate(() => ({ t: __pf.app.ticks, ch: __pf.match.teams[0].players[__pf.match.teams[0].selected].charge, sh: __pf.match.shots[0] }));
+    await sleep(200);
+    const t8 = await page.evaluate(() => __pf.app.ticks);
+    check('SUBS panel: ESC steps back to the pause menu; P on the panel resumes play (no shot); the pick waits in the queue',
+      !s5.open && s5.p && s6.open && s6.step === 0 && !s7.p && !s7.open && t8 > t7.t && t7.sh === sh0 && !(t7.ch > 0) && s7.qn === 1 && s7.made === 0,
+      JSON.stringify({ s5: [s5.p, s5.open], s6: [s6.p, s6.open], s7: [s7.p, s7.open, s7.qn], t7, t8 }));
+    // the next stoppage: a free kick (forced), then the restart makes the sub
+    const sub = await page.evaluate(async () => {
+      const { ST } = __pf, m = __pf.match, p = m.players[4];
+      const fouled = __pf.forceFoul(false, 1);
+      let g = 0, mid = 0;
+      while (m.bench.made[0] === 0 && m.state !== ST.FULLTIME && g++ < 2000) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
+      const spec = __pf.app.teamSpec, kit = spec.benchKits[p.sheet - 10];
+      const ctx = __pf.atlasCanvas.getContext('2d'), K = __pf.KIT, c = K.cell[p.sheet];
+      const d = ctx.getImageData(K.x[p.sheet], K.y[p.sheet], 12 * c, 3 * c).data;
+      const { PAL_U8 } = await import('./src/palette.js');
+      const s = kit.shirt;
+      let px = 0;
+      for (let j = 0; j < d.length; j += 4) if (d[j + 3] === 255 && d[j] === PAL_U8[s * 3] && d[j + 1] === PAL_U8[s * 3 + 1] && d[j + 2] === PAL_U8[s * 3 + 2]) px++;
+      __pf.scene.snap(m, p);
+      const L = __pf.layout();
+      return { fouled, made: m.bench.made[0], same: m.players[4] === p, sheet: p.sheet, name: m.pname[4], sta: p.sta, state: m.state, px,
+        text: L.items.filter((i) => i.k === 't').map((i) => i.s).join('|'), mid };
+    });
+    await page.screenshot({ path: resolve(OUT, '05g-sub-call.png') });
+    check('the sub at the next stoppage (a free kick): same player object, the bench sheet (painted at kick-off in the club kit), his name; the HUD calls it',
+      sub.made === 1 && sub.same && sub.sheet === B.sheet[f] && sub.name === B.name[f] && sub.px > 0 && sub.text.includes('BRK|' + call),
+      `${JSON.stringify(Object.assign({}, sub, { text: sub.text.slice(0, 120) }))}`);
   }
   // The stamina bar (6.6a) over the human's selected player: full at the start, shorter after
   // a long sprint (K held, sim ticks run straight off until he is down to 0.95 or 120 s have gone;
@@ -577,9 +667,20 @@ try {
       }
     };
     await play(24);
-    await page.evaluate(() => { __pf.startTeams(__pf.app.teams); });
+    // the measured match has a sub made (6.6b): queued, then a forced free kick restarts play with it
+    const subMade = await page.evaluate(async () => {
+      const { queueSub } = await import('./src/sim/match.js');
+      __pf.startTeams(__pf.app.teams);
+      const m = __pf.match, f = Array.from(m.bench.pos.slice(0, 3)).indexOf(2);
+      queueSub(m, 0, 4, 10 + f);
+      __pf.forceFoul(false, 1);
+      let g = 0;
+      while (m.bench.made[0] === 0 && g++ < 600) __pf.step(1);
+      return m.bench.made[0];
+    });
     await sleep(1500);
     const club = await page.evaluate(() => ({ mode: __pf.match.mode, info: __pf.match.info.map((x) => x.name).join('-'), names: !!__pf.match.pname, fouls: __pf.match.fouls !== null, vs: __pf.match.stamina && __pf.match.tactics !== null }));
+    club.subs = subMade;
     await page.evaluate(() => { __pf.frameMs.fill(0); __pf.app.profile = false; });
 
     // Three 6 s windows of live play. Sampled allocations are attributed to our own
@@ -633,8 +734,8 @@ try {
     // No JavaScript source can prevent that. So the check is on the best window: an
     // allocation written into the frame loop would show up in every window.
     const rates = windows.map((x) => x.perFrame).sort((x, y) => x - y);
-    check('no per-frame allocations in the hot path (optimised steady state, club match with fouls, fatigue and tactics on, SKILL moves used)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names && club.fouls && club.vs,
-      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}, fouls ${club.fouls ? 'on' : 'off'}, fatigue + tactics ${club.vs ? 'on' : 'off'}`);
+    check('no per-frame allocations in the hot path (optimised steady state, club match with fouls, fatigue and tactics on, a sub made, SKILL moves used)', rates[0] < 32 && club.mode === '1p' && club.info === 'BRK-CAS' && club.names && club.fouls && club.vs && club.subs === 1,
+      `B/frame over three 6 s windows: best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; pass = best under 32 (two boxed numbers); measured in ${club.mode} ${club.info}, fouls ${club.fouls ? 'on' : 'off'}, fatigue + tactics ${club.vs ? 'on' : 'off'}, subs made ${club.subs}`);
     await cdp.detach();
   }
 
@@ -706,7 +807,7 @@ try {
     await press('ArrowUp');
     const qrow = await page.evaluate(() => ({ p: __pf.app.paused, i: __pf.app.pauseIdx, row: __pf.app.pRows[__pf.app.pauseIdx] }));
     await press('Enter'); await sleep(200);
-    check('1P pause: QUIT TO TITLE (UP from RESUME) goes to the title', qrow.p && qrow.i === 2 && qrow.row === 4 && await page.evaluate(() => __pf.app.screen === 0 && __pf.match.mode === 'demo'),
+    check('1P pause: QUIT TO TITLE (UP from RESUME) goes to the title', qrow.p && qrow.i === 3 && qrow.row === 4 && await page.evaluate(() => __pf.app.screen === 0 && __pf.match.mode === 'demo'),
       JSON.stringify(qrow));
   }
 

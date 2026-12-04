@@ -5,10 +5,11 @@
 // string concatenation, template strings, arrays or closures. Team names come from
 // m.info (set once at match start) and scorer names from m.pname (pre-built strings).
 
-import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC } from './config.js';
+import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC, SUBS } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { C } from './palette.js';
 import { ST } from './sim/defs.js';
+import { NPERS, benchPerson, queuedFor } from './sim/match.js';
 import { PK, PK_HIST } from './sim/pens.js';
 import { UI } from './input.js';
 import { titleHelp } from './keys.js';
@@ -418,7 +419,8 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
   } else if (m.state === ST.DEAD && m.restart.kind !== 0) {
     labelC(r, m.restart.kind === 2 ? 'PENALTY' : 'FREE KICK', VIEW_W / 2, 58, C.WHITE, 2);
   }
-  if (m.tactics !== null) tacticNote(r, m, info);
+  const tn = m.tactics !== null && tacticNote(r, m, info);
+  if (m.bench !== null) subNote(r, m, info, tn ? 37 : 28);
 }
 
 // fatigue (m.stamina): the selected player's stamina, a 9 x 4 bar over his marker (its top-left at
@@ -436,15 +438,29 @@ function staminaBar(r, p, x, y) {
 }
 
 // in-match tactics (m.tactics): "<TEAM> GO <TACTIC>" under the scoreboard for TACTIC.noteTicks after
-// a change (the CPU's, or the human's from the pause menu), while the match is on.
+// a change (the CPU's, or the human's from the pause menu), while the match is on. True if drawn.
 function tacticNote(r, m, info) {
   const nt = m.tactics.note, t = nt[0];
-  if (t < 0 || m.tick - nt[2] >= TACTIC.noteTicks || m.state === ST.FULLTIME || m.state === ST.HALFTIME) return;
+  if (t < 0 || m.tick - nt[2] >= TACTIC.noteTicks || m.state === ST.FULLTIME || m.state === ST.HALFTIME) return false;
   const k = nt[1], name = info[t].name, tn = TACTIC_NAMES[k];
   const x = Math.round(VIEW_W / 2 - (name.length + 4 + tn.length) * 3);
   label(r, name, x, 28, info[t].chip, 1);
   label(r, 'GO', x + (name.length + 1) * 6, 28, C.WHITE, 1);
   label(r, tn, x + (name.length + 4) * 6, 28, TACTIC_TINT[k], 1);
+  return true;
+}
+
+// substitutions (m.bench): "<TEAM> SUB: J. SMITH ON, K. JONES OFF" (the call prebuilt at kick-off,
+// bench.calls) under the scoreboard for SUBS.noteTicks after a sub, at y (below a tactic note).
+function subNote(r, m, info, y) {
+  const b = m.bench, nt = b.note, t = nt[0];
+  if (t < 0 || m.tick - nt[3] >= SUBS.noteTicks || m.state === ST.FULLTIME) return;
+  const call = b.calls[(nt[1] - 10) * NPERS + nt[2]];
+  if (typeof call !== 'string') return;
+  const name = info[t].name, n = name.length + 1 + call.length;
+  const x = Math.max(4, Math.round(VIEW_W / 2 - n * 3));
+  label(r, name, x, y, info[t].chip, 1);
+  labelFit(r, call, x + (name.length + 1) * 6, y, VIEW_W - 4 - (x + (name.length + 1) * 6), C.WHITE, 0);
 }
 
 // ---- goal replay HUD ----------------------------------------------------------
@@ -734,7 +750,7 @@ function drawStatsPage(r, m, mode, st, time, cont) {
   const gi = st.potm;
   if (gi >= 0 && gi < 10) {
     const t = st.potmTeam, pn = m.pname;
-    let nm = pn && typeof pn[gi] === 'string' && pn[gi].length ? pn[gi] : NO_NAME[gi % 5];
+    let nm = st.potmName ? st.potmName : pn && typeof pn[gi] === 'string' && pn[gi].length ? pn[gi] : NO_NAME[gi % 5];
     let n = nm.length;
     if (n > 18) n = 18;
     const code = info[t].name, rl = st.potmRating >= 100 ? 4 : 3;
@@ -817,29 +833,43 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
 }
 
 // ---- the pause menu (one for every match; main.js handleUi) ---------------------------------------
-// Row kinds. SUBS is kept for step 6b (substitutions), never built yet.
+// Row kinds.
 export const PAUSE_ROW = { RESUME: 0, TACTIC: 1, SUBS: 2, SIM: 3, QUIT: 4 };
 // The rows of a match's pause menu into `out` (a Uint8Array of 4 or more); returns how many:
-// RESUME, TACTIC (tactic: in-match tactics against the CPU, not in a shoot-out), then SIM TO FULL
-// TIME / SIM SHOOT-OUT (sim: career and the cup) or QUIT TO TITLE.
-export function pauseRows(out, tactic, sim) {
+// RESUME, TACTIC (tactic: in-match tactics against the CPU, not in a shoot-out), SUBS (subs: a
+// bench, not in a shoot-out), then SIM TO FULL TIME / SIM SHOOT-OUT (sim: career and the cup) or
+// QUIT TO TITLE.
+export function pauseRows(out, tactic, sim, subs) {
   let n = 0;
   out[n++] = PAUSE_ROW.RESUME;
   if (tactic) out[n++] = PAUSE_ROW.TACTIC;
+  if (subs) out[n++] = PAUSE_ROW.SUBS;
   out[n++] = sim ? PAUSE_ROW.SIM : PAUSE_ROW.QUIT;
   return n;
 }
 const PZ_W = 150, PZ_ROW = 12;
 
+// Messages of the SUBS row and panel (main.js): 1..6 a refusal, as sim/match.js SUB_WHY; then
+// the panel's own (SUB_MSG). SUB_TEXT[k] is drawn; 0 none.
+export const SUB_MSG = { QUEUED: 7, CANCELLED: 8, NO_KEEPER: 9, NO_ONE: 10 };
+const SUB_TEXT = ['', 'NO SUBS LEFT', 'A KEEPER ONLY FOR A KEEPER', 'HE HAS ALREADY PLAYED',
+  'THE MANAGER MAKES THE SUBS', 'NOT POSSIBLE', 'ALREADY PICKED', 'ON AT THE NEXT STOPPAGE',
+  'SUB CANCELLED', 'NO KEEPER ON THE BENCH', 'NO ONE LEFT TO COME ON'];
+
 // The pause panel: PAUSED over the rows (pauseRows), the cursor on row `index`. The TACTIC row reads
 // TACTIC and the choice `tac` (0..2) in its colour, with '<' '>' round it when selected (a LEFT /
-// RIGHT row, like the title's DIFFICULTY). pens: in or before a shoot-out (SIM SHOOT-OUT). The panel
-// grows with the rows and stays centred on the view. Rows tap (hitRow): a tap moves the cursor,
-// a tap on the selected row is OK.
-export function drawPause(r, rows, n, index, tac, pens) {
-  const h = 38 + n * PZ_ROW, y0 = Math.round(VIEW_H / 2 - h / 2), cx = VIEW_W / 2;
-  panel(r, Math.round(cx - PZ_W / 2), y0, PZ_W, h);
+// RIGHT row, like the title's DIFFICULTY). pens: in or before a shoot-out (SIM SHOOT-OUT). note: a
+// SUB_TEXT message under the rows (the SUBS row refused in lock mode), 0 none. The panel grows with
+// the rows and stays centred on the view. Rows tap (hitRow): a tap moves the cursor, a tap on the
+// selected row is OK.
+export function drawPause(r, rows, n, index, tac, pens, note) {
+  const msg = note > 0 && note < SUB_TEXT.length ? SUB_TEXT[note] : '';
+  const h = 38 + n * PZ_ROW + (msg ? PZ_ROW : 0), y0 = Math.round(VIEW_H / 2 - h / 2), cx = VIEW_W / 2;
+  const w = Math.max(PZ_W, msg.length * 6 + 16);
+  panel(r, Math.round(cx - w / 2), y0, w, h);
+  logCover(Math.round(cx - w / 2), y0, w, h);
   labelC(r, 'PAUSED', cx, y0 + 8, C.WHITE, 2);
+  if (msg) labelC(r, msg, cx, y0 + 32 + n * PZ_ROW + 2, C.YELLOW, 1);
   for (let i = 0; i < n; i++) {
     const y = y0 + 32 + i * PZ_ROW, sel = i === index, k = rows[i];
     if (k === PAUSE_ROW.TACTIC) {
@@ -850,9 +880,82 @@ export function drawPause(r, rows, n, index, tac, pens) {
       label(r, name, x + 48, y, TACTIC_TINT[t], 1);
       if (sel) { label(r, '<', x - 12, y, C.YELLOW, 1); label(r, '>', x + w + 6, y, C.YELLOW, 1); }
     } else {
-      menuRow(r, k === PAUSE_ROW.RESUME ? 'RESUME' : k === PAUSE_ROW.SIM ? (pens ? 'SIM SHOOT-OUT' : 'SIM TO FULL TIME') : 'QUIT TO TITLE', cx, y, sel);
+      menuRow(r, k === PAUSE_ROW.RESUME ? 'RESUME' : k === PAUSE_ROW.SUBS ? 'SUBS' : k === PAUSE_ROW.SIM ? (pens ? 'SIM SHOOT-OUT' : 'SIM TO FULL TIME') : 'QUIT TO TITLE', cx, y, sel);
     }
   }
+}
+
+// The pause menu's SUBS panel (main.js subsPanel) for side t of match m: left the five on the pitch
+// (role, name, 6a's stamina bar), right the bench (role, name; ON / OFF once used), below the subs
+// queued for the next stoppage (their prebuilt calls) and the step's hint. step 0: the cursor `idx`
+// on the five (who comes off), 1 on the bench (who comes on for slot `off`), 2 CONFIRM (bench
+// person `on` for slot `off`). note: a SUB_TEXT message in place of the hint. The active list's rows
+// tap (hitRow); ENTER and ESC are prompts (hitKey). Opaque, 320x180, nothing allocated.
+const SB_X = 16, SB_Y = 10, SB_W = VIEW_W - 32, SB_H = VIEW_H - 20, SB_COL = 150, SB_ROW = 11;
+const ROLE = ['GK', 'DF', 'FW'];
+function slotRole(s) { return s === 0 ? 0 : s < 3 ? 1 : 2; }
+export function drawSubs(r, m, t, step, idx, off, on, note) {
+  const b = m.bench, names = b.label, x0 = SB_X, y0 = SB_Y, xl = x0 + 14, xr = x0 + SB_COL + 6;
+  panel(r, x0, y0, SB_W, SB_H);
+  logCover(x0, y0, SB_W, SB_H);
+  label(r, 'SUBSTITUTIONS', x0 + 8, y0 + 6, C.WHITE, 1);
+  const left = SUBS.max - b.made[t] - b.qn[t];
+  const lx = x0 + SB_W - 8 - 6;
+  labelR(r, 'SUBS LEFT ', lx, y0 + 6, C.STEEL);
+  num(r, left < 0 ? 0 : left, lx + 6, y0 + 6, left > 0 ? C.YELLOW : C.RED, 1, 1);
+  hline(r, x0 + 4, y0 + 17, SB_W - 8);
+  label(r, 'ON THE PITCH', xl, y0 + 22, step === 0 ? C.WHITE : C.STEEL, 1);
+  label(r, 'BENCH', xr, y0 + 22, step === 1 ? C.WHITE : C.STEEL, 1);
+  // the five on the pitch: role, name (SKY: a sub queued for him; YELLOW: picked to come off)
+  for (let s = 0; s < 5; s++) {
+    const gi = t * 5 + s, y = y0 + 34 + s * SB_ROW, p = m.players[gi], sel = step === 0 && s === idx;
+    const q = queuedFor(m, t, gi);
+    if (step === 0) hitRow(xl - 10, y - 2, SB_COL - 6, SB_ROW, sel, 0);
+    if (sel) label(r, '>', xl - 8, y, C.YELLOW, 1);
+    label(r, ROLE[slotRole(s)], xl, y, C.SLATE, 1);
+    const tint = gi === off && step > 0 ? C.YELLOW : q >= 0 ? C.SKY : sel ? C.WHITE : C.STEEL;
+    labelFit(r, names[b.occ[gi]], xl + 18, y, 96, tint, 0);
+    staminaBar(r, p, xl + 122, y + 2);
+  }
+  // the bench: role, name, then ON (now on the pitch) / OFF (been on and off); dimmed when he
+  // cannot come on for the slot picked
+  for (let j = 0; j < b.n[t]; j++) {
+    const pin = benchPerson(t, j), y = y0 + 34 + j * SB_ROW, sel = step === 1 && j === idx;
+    const st = b.st[pin], role = b.pos[pin - 10];
+    const fits = off < 0 || step === 0 || (role === 0) === (off % 5 === 0);
+    let queued = false;
+    for (let i = 0; i < b.qn[t]; i++) if (b.qin[t * SUBS.max + i] === pin) queued = true;
+    if (step === 1) hitRow(xr - 10, y - 2, SB_W - SB_COL - 8, SB_ROW, sel, 0);
+    if (sel) label(r, '>', xr - 8, y, C.YELLOW, 1);
+    label(r, ROLE[role], xr, y, C.SLATE, 1);
+    const tint = pin === on && step === 2 ? C.YELLOW : queued ? C.SKY : st !== 0 || !fits ? C.SLATE : sel ? C.WHITE : C.STEEL;
+    labelFit(r, names[pin], xr + 18, y, 84, tint, 0);
+    if (st !== 0) label(r, st === 1 ? 'ON' : 'OFF', xr + 108, y, C.SLATE, 1);
+  }
+  if (b.n[t] === 0) label(r, 'NO ONE', xr + 18, y0 + 34, C.SLATE, 1);
+  hline(r, x0 + 4, y0 + 92, SB_W - 8);
+  // the subs queued for the next stoppage
+  let y = y0 + 97;
+  for (let i = 0; i < b.qn[t]; i++, y += 10) {
+    const gi = b.qgi[t * SUBS.max + i], pin = b.qin[t * SUBS.max + i];
+    const call = b.calls[(pin - 10) * NPERS + b.occ[gi]];
+    if (typeof call === 'string') labelFit(r, call, x0 + 8, y, SB_W - 16, C.SKY, 0);
+  }
+  // the step: its hint (or the message), the CONFIRM row, the keys
+  const msg = note > 0 && note < SUB_TEXT.length ? SUB_TEXT[note] : '';
+  const cx = x0 + SB_W / 2, hy = y0 + SB_H - 34;
+  if (step === 2) {
+    const call = b.calls[(on - 10) * NPERS + b.occ[off]];
+    if (typeof call === 'string') labelFit(r, call, x0 + 8, hy - 2, SB_W - 16, C.WHITE, 1);
+    menuRow(r, 'CONFIRM', cx, hy + 10, true);
+  } else {
+    labelC(r, msg ? msg : step === 0 ? 'WHO COMES OFF?' : 'WHO COMES ON?', cx, hy + 4, msg ? C.YELLOW : C.CHALK, 1);
+  }
+  const ky = y0 + SB_H - 12;
+  label(r, 'ENTER - PICK', x0 + 8, ky, C.SLATE, 1);
+  hitKey(x0 + 5, ky - 3, 12 * 6 + 6, 14, UI_OK);
+  labelR(r, 'ESC - BACK', x0 + SB_W - 8, ky, C.SLATE);
+  hitKey(x0 + SB_W - 8 - 60 - 3, ky - 3, 66, 14, HIT_ESC);
 }
 
 // Small frame-time readout (debug overlay), along the bottom of the view drawn into

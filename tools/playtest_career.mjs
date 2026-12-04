@@ -554,8 +554,9 @@ async function runSuite(browser, run, late) {
     await R.pal('pause-menu');
     await sleep(200);
     const t2 = await page.evaluate(() => __pf.app.ticks);
-    // the rows (6.6a): RESUME, TACTIC, SIM TO FULL TIME; frame_check on the panel. DOWN to TACTIC,
-    // ENTER cycles it (still paused); DOWN to SIM, DOWN wraps to RESUME; ENTER resumes with the pick.
+    // the rows (6.6a / 6.6b): RESUME, TACTIC, SUBS, SIM TO FULL TIME; frame_check on the panel. DOWN to
+    // TACTIC, ENTER cycles it (still paused); DOWN to SUBS, DOWN to SIM, DOWN wraps to RESUME; ENTER
+    // resumes with the pick.
     const lay = () => page.evaluate(() => __pf.layout());
     const L0 = await lay();
     const rows0 = L0.items.filter((i) => i.k === 't').map((i) => i.s).join('|');
@@ -566,6 +567,8 @@ async function runSuite(browser, run, late) {
     await R.press('Enter', 1, 100);
     const tc1 = await page.evaluate(() => ({ p: __pf.app.paused, i: __pf.app.pauseIdx, k: __pf.app.tacPick }));
     await R.press('ArrowDown');
+    const subsIdx = await page.evaluate(() => ({ i: __pf.app.pauseIdx, row: __pf.app.pRows[__pf.app.pauseIdx] }));
+    await R.press('ArrowDown');
     const simIdx = await page.evaluate(() => __pf.app.pauseIdx);
     const L1 = await lay();
     const iss1 = layoutIssues(L1.items, L1.w, L1.h);
@@ -575,10 +578,10 @@ async function runSuite(browser, run, late) {
     await R.press('Enter', 1, 150);                      // RESUME
     const p2 = await page.evaluate(() => ({ p: __pf.app.paused, s: __pf.app.screen }));
     const tc2 = await page.evaluate((t) => ({ cur: __pf.match.tactics.cur[t], same: __pf.match.teams[t].skill === __pf.match.tactics.sets[t][__pf.match.tactics.cur[t]], stamina: __pf.match.stamina }), tc0.side);
-    R.check('career pause rows: RESUME, TACTIC, SIM TO FULL TIME (no QUIT); TACTIC cycles on ENTER without resuming, applies on RESUME; UP / DOWN wrap; frame_check clean',
-      /PAUSED\|RESUME\|(>\|<\|)?TACTIC\|(DEFENSIVE|BALANCED|ATTACKING)\|SIM TO FULL TIME/.test(rows0) && !/QUIT/.test(rows0) && iss0.length === 0 && iss1.length === 0 &&
-      tc0.i === 1 && tc1.p && tc1.i === 1 && tc1.k === (tc0.k + 1) % 3 && simIdx === 2 && wrap === 0 && !p2.p && tc2.cur === tc1.k && tc2.same && tc2.stamina,
-      `${rows0}; ${JSON.stringify({ tc0, tc1, simIdx, wrap, tc2 })}; ${iss0.concat(iss1).slice(0, 3).join('; ')}`);
+    R.check('career pause rows: RESUME, TACTIC, SUBS, SIM TO FULL TIME (no QUIT); TACTIC cycles on ENTER without resuming, applies on RESUME; UP / DOWN wrap; frame_check clean',
+      /PAUSED\|RESUME\|(>\|<\|)?TACTIC\|(DEFENSIVE|BALANCED|ATTACKING)\|SUBS\|SIM TO FULL TIME/.test(rows0) && !/QUIT/.test(rows0) && iss0.length === 0 && iss1.length === 0 &&
+      tc0.i === 1 && tc1.p && tc1.i === 1 && tc1.k === (tc0.k + 1) % 3 && subsIdx.i === 2 && subsIdx.row === 2 && simIdx === 3 && wrap === 0 && !p2.p && tc2.cur === tc1.k && tc2.same && tc2.stamina,
+      `${rows0}; ${JSON.stringify({ tc0, tc1, subsIdx, simIdx, wrap, tc2 })}; ${iss0.concat(iss1).slice(0, 3).join('; ')}`);
     // A pad's START sets PAUSE and OK in the same frame: with SIM TO FULL TIME selected it
     // must only resume (PAUSE is read first), and the menu reopens on RESUME.
     await R.press('Escape', 1, 150);
@@ -603,9 +606,9 @@ async function runSuite(browser, run, late) {
         played: f ? f.played : -1, simFrom: f ? f.simFrom : -1 };
     });
     R.check('pause menu: RESUME / SIM TO FULL TIME (sim frozen while paused, RESUME resumes)',
-      p1.p && p1.i === 0 && t2 === p1.t && !p2.p && p2.s === 1 && idx === 2, `paused ${p1.p}, ticks ${p1.t} -> ${t2}, resumed ${!p2.p}`);
+      p1.p && p1.i === 0 && t2 === p1.t && !p2.p && p2.s === 1 && idx === 3, `paused ${p1.p}, ticks ${p1.t} -> ${t2}, resumed ${!p2.p}`);
     R.check('pause menu: PAUSE + OK together (pad START) on SIM TO FULL TIME resumes; menu reopens on RESUME',
-      idxStart === 2 && !p3.p && p3.s === 1 && p3.i === 0 && p3.round === round0 && idxReopen === 0,
+      idxStart === 3 && !p3.p && p3.s === 1 && p3.i === 0 && p3.round === round0 && idxReopen === 0,
       `index before ${idxStart}, paused after ${p3.p}, screen ${p3.s}, round ${p3.round}, reopened on ${idxReopen}`);
     R.check("pause -> SIM TO FULL TIME ends on the report with app.paused false, round +1, played 2 from the minute reached",
       rep && a.paused === false && a.app === 2 && a.round === round0 + 1 && a.live === 0 && a.played === 2 && a.simFrom === minute,
@@ -826,6 +829,34 @@ async function runSuite(browser, run, late) {
     R.check('pro match: keepFocus true during play, camera keeps the pro >= 40 px from the sides', lk.keepBad === 0,
       `${lk.keepTicks} PLAY ticks, ${lk.keepBad} violations, worst ${lk.keepWorst.toFixed(1)} px`);
     await R.pal('match-pro');
+    // Substitutions (6.6b) in lock mode: the pause menu has SUBS (RESUME, TACTIC, SUBS, SIM); ENTER
+    // on it is refused with THE MANAGER MAKES THE SUBS, the panel stays shut and
+    // nothing is queued; the manager (the CPU) makes that side's subs. The bench sheets are painted.
+    {
+      await R.press('Escape', 1, 150);
+      const rows = await page.evaluate(() => Array.from(__pf.app.pRows.slice(0, __pf.app.pRowsN)));
+      await R.press('ArrowDown', rows.indexOf(2));
+      const sel = await page.evaluate(() => __pf.app.pRows[__pf.app.pauseIdx]);
+      await R.press('Enter', 1, 120);
+      const lr = await page.evaluate(() => {
+        const m = __pf.match, side = __pf.app.side, b = m.bench, sp = __pf.app.careerSpec;
+        const ctx = __pf.atlasCanvas.getContext('2d'), K = __pf.KIT;
+        const painted = sp.benchKits.map((k, j) => {
+          if (!k) return -1;
+          const i = 10 + j, c = K.cell[i], d = ctx.getImageData(K.x[i], K.y[i], 12 * c, 3 * c).data;
+          let n = 0;
+          for (let q = 0; q < d.length; q += 4) if (d[q + 3] === 255) n++;
+          return n;
+        });
+        return { p: __pf.app.paused, open: __pf.app.subsOpen, msg: __pf.app.subMsg, qn: b.qn[side], cpu: b.cpu[side], keep: b.keep[side], lock: m.teams[side].lock,
+          text: __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'), painted };
+      });
+      await R.pal('pause-subs-refused');
+      await R.press('Escape', 1, 150);
+      R.check('pro (lock mode): SUBS in the pause menu, refused with THE MANAGER MAKES THE SUBS (still paused, no panel, nothing queued); the manager makes that side\'s subs, never the pro\'s; bench sheets painted',
+        rows.join() === '0,1,2,3' && sel === 2 && lr.p && !lr.open && lr.qn === 0 && lr.cpu === 1 && lr.keep === lr.lock && /THE MANAGER MAKES THE SUBS/.test(lr.text) && lr.painted.every((n) => n !== 0),
+        `rows ${rows.join()}, ${JSON.stringify(Object.assign({}, lr, { text: lr.text.slice(-80) }))}`);
+    }
     await R.runToResult();
     await sleep(100);
     await R.pal('result-pro');

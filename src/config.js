@@ -283,6 +283,27 @@ export const TACTIC = {
   noteTicks: 150,        // 2.5 s
 };
 
+// ---- Substitutions (match.js stoppageSubs / queueSub; opt-in createMatch option `bench`) --------
+// Up to `max` subs a side a match, made only as play restarts after a stoppage: the kick-off after a
+// goal or half time, a throw-in, corner, goal kick or free kick, or a penalty's set piece. The
+// human's picks (the pause menu's SUBS panel) wait in a queue for that moment. The CPU's side (and a
+// career pro's side, whose manager makes them) subs its most tired outfield player for a fresh one
+// of the same role: from lateFrom of the match, a player below `tired` stamina, with the chance
+// `chance` at each stoppage (one m.rng roll per side and stoppage with a candidate), one at a time.
+// bench: players a side at most (each with his own kit sheet: procgen KIT_COUNT). noteTicks: how
+// long the HUD shows "SUB: <IN> ON, <OUT> OFF". Measured (tools/subs_measure.mjs, club 1P at NORMAL
+// with the casual human): a CPU forward is near 0.98 from the hour (its defenders near 0.99+), a
+// match has about 2 restarts after 54'; with these values the CPU makes a sub in 4 matches of 5
+// (0.8 a match, median minute 66; a second one is rare: its bench has one man of each role).
+export const SUBS = {
+  max: 3,
+  bench: 3,
+  lateFrom: 0.60,        // share of the match played (both halves)
+  tired: 0.985,
+  chance: 0.75,
+  noteTicks: 180,        // 3 s
+};
+
 // ---- Goal celebrations (match.js; opt-in createMatch option `celebrate`) ---------------------
 // docs/specs/phase6-7b-celebrations.md. Only in the goal state (MATCH.celebrateDelay long), from
 // the existing frames (run, the slide frame FRAME.TACKLE, the CELE hops); no rng, and the kick-off
