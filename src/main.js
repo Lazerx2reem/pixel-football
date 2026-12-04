@@ -384,6 +384,8 @@ async function boot() {
     if ((mode === '1p' || mode === '2p' || coop) && settings.drawPens === true) o.pens = true;
     // FOULS setting: free kicks and penalties (never the attract match, training or online).
     if ((mode === '1p' || mode === '2p' || coop) && settings.fouls === true) o.fouls = true;
+    // Goal celebrations (createMatch celebrate): every match a human plays here, never the attract match.
+    if (mode === '1p' || mode === '2p' || coop) o.celebrate = true;
     if (opts && opts.halfSeconds) o.halfSeconds = opts.halfSeconds;
     if (opts && opts.skills) o.skills = opts.skills;
     // Against the CPU (1 PLAYER, co-op): fatigue and in-match tactics (the difficulty profiles
@@ -512,6 +514,7 @@ async function boot() {
     if (settings.drawPens === true) o.pens = true;      // SHOOT-OUTS setting
     if (settings.fouls === true) o.fouls = true;        // FOULS setting
     if (!two) vsCpu(o, spec);                           // fatigue and tactics (not 2 PLAYERS VERSUS)
+    o.celebrate = true;                                 // goal celebrations
     if (app.teams.cage) o.cage = true;                  // PITCH CAGE: the indoor cage
     o.weather = app.teams.cage ? cageConditions(spec.seed) : weatherFor(app.teams.weather, app.teams.time, spec.seed);
     applyConditions(o.weather);
@@ -547,6 +550,7 @@ async function boot() {
     o.pens = spec.kind !== 'L';
     if (settings.fouls === true) o.fouls = true;        // FOULS setting (the CPU fixtures never)
     vsCpu(o, spec);                                     // fatigue and tactics (the CPU fixtures never)
+    o.celebrate = true;                                 // goal celebrations (the CPU fixtures never)
     // The weather of a played fixture: seeded from it (the CPU fixtures stay CLEAR NIGHT).
     const pw = pickWeather(spec.seed);
     o.weather = weatherFor(pw.weather, pw.time, spec.seed);
@@ -603,6 +607,7 @@ async function boot() {
     if (x.ko) o.pens = true;                            // a level knockout: a played shoot-out
     if (settings.fouls === true) o.fouls = true;        // FOULS setting (the simulated ties never)
     if (!two) vsCpu(o, spec);                           // fatigue and tactics (not a 2P tie)
+    o.celebrate = true;                                 // goal celebrations (the simulated ties never)
     if (app.cupHalf > 0) o.halfSeconds = app.cupHalf;   // tests
     o.weather = weatherFor('RANDOM', 'RANDOM', spec.seed);   // pickWeather(seed) (tests: CLEAR NIGHT)
     applyConditions(o.weather);
