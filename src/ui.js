@@ -533,7 +533,9 @@ function penAt(pk, t, k) { return k < PK_HIST ? pk.hist[t * PK_HIST + k] : -1; }
 // the winner's side, at scale 1 when scale 2 would not fit the panel. Career: one prompt.
 // page 0 is the result, page 1 the match stats (st: src/stats.js after finish(), or null
 // when the STATS PAGE setting is OFF: no page 1 and no hint). cont (a SUMMER CUP match): the
-// verdict as its mode, the one career prompt ENTER - CONTINUE (no rematch).
+// verdict as its mode, the one career prompt ENTER - CONTINUE (no rematch). Online (mode 'online'
+// on the host, 'guest' on the guest): versus reads as 2P (<NAME> WIN!), co-op (team 0 has a second
+// human, m.teams[0].h2) as 1P (YOU WIN! / YOU LOSE), with the online prompts.
 export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont) {
   const time = scene.clock;
   const info = m.info || TEAM_INFO;
@@ -548,9 +550,11 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont
   scoreLine(r, m, 60, 1);
   const a = m.score[0], b = m.score[1];
   const shot = a === b && pens0 >= 0 && pens1 >= 0 && pens0 !== pens1;
+  const coop = m.teams[0].h2.ctrl !== null;
+  const versus = mode === '2p' || ((mode === 'online' || mode === 'guest') && !coop);
   if (shot) {
     labelC(r, 'PENALTIES', cx, 71, C.CHALK, 1);
-    if (mode === '2p') {
+    if (versus) {
       const w = pens0 > pens1 ? 0 : 1, tint = info[w].chip;
       const mirror = info[0].name === info[1].name;
       pensVerdict(r, mirror ? (w ? 'P2' : 'P1') : info[w].name, mirror ? 'WINS' : 'WIN',
@@ -568,7 +572,7 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont
     else if (mine > theirs) labelC(r, 'YOU WIN!', cx, 76, C.YELLOW, 2);
     else labelC(r, 'YOU LOSE', cx, 76, C.SALMON, 2);
   } else if (a === b) labelC(r, 'DRAW', cx, 76, C.CHALK, 2);
-  else if (mode === '1p' || mode === 'coop') labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
+  else if (mode === '1p' || mode === 'coop' || coop) labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
   else {
     // "<NAME> WIN!" drawn in two parts, laid out exactly as labelC would the joined string.
     // Mirror match (same club both sides): the code can't tell them apart, so say P1 / P2.
