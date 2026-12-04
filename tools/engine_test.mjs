@@ -1,7 +1,8 @@
 // Engine checks: the career-mode hooks (spec section 2.6), auto-switch (l), shoot-outs (m),
 // the human skill moves (n), weather (o), the feel option (p), co-op (q), the training
-// drills (r: the opt-in `drill` and p.off), the indoor cage (s: the opt-in `cage`) and fouls,
-// free kicks and penalties (t: the opt-in `fouls`).
+// drills (r: the opt-in `drill` and p.off), the indoor cage (s: the opt-in `cage`), fouls,
+// free kicks and penalties (t: the opt-in `fouls`) and goal celebrations (u: the opt-in
+// `celebrate`).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -13,8 +14,8 @@ import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePla
 import { rollPrediction } from '../src/sim/ai.js';
 import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
 import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
-import { ST, PS, EV, ACT, PSTAT, PSTAT_N, oppGoalX, inOwnArea } from '../src/sim/defs.js';
-import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R } from '../src/config.js';
+import { ST, PS, EV, ACT, PSTAT, PSTAT_N, FRAME, oppGoalX, inOwnArea } from '../src/sim/defs.js';
+import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R, MATCH, CELEBRATE } from '../src/config.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const t0 = Date.now();
@@ -2558,6 +2559,284 @@ function drivePro(m, team, pro, slot, st) {
     setFoul({});
   }
   report('t', ok && nanSeen === 0, `fouls: ${R.join('; ')}`);
+}
+
+// ---- (u) goal celebrations: the opt-in `celebrate` (docs/specs/phase6-7b-celebrations.md) ------
+// Left out, false or undefined: identical whole matches, m.cele.on false (and in a drill). On,
+// staged goals (the ball struck at the goal from where the scorer stands, nobody able to touch
+// it): the knee-slide (the run at sprint speed to the touchline short of the corner spot, the
+// slide frame gliding 20-30 px toward it and slowing, the pose, the hops), the mates setting off
+// nearest first and hopping in a ring round him, the conceding side walking back (never faster
+// than CELEBRATE.walk) with its keeper staying, the ball in the net; the kick-off at
+// MATCH.celebrateDelay with every player and the ball where they are without the option, no rng
+// draw in the goal state and the play after it identical; the arms-up variant on an even goal;
+// the slide at once near the corner; a run cut short at runMax; a keeper who scores; an own goal;
+// a goal from a match penalty (fouls). Whole matches: the same seed twice identical; the
+// fingerprint's 62 cases end the same with it on (sim_fingerprint.mjs --celebrate).
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(`${c ? '' : 'NOT '}${msg}`); if (!c) ok = false; };
+  const C = CELEBRATE, EPS = 1e-6;
+  const hyp = Math.hypot;
+  const live = (o) => {
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 7101, ctrl0: makeInputSlot(), ...o });
+    let g = 0; while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    return m;
+  };
+  // p scores from (x, y): the ball struck from his feet at the middle of the goal his side attacks
+  // (own: the one it defends), nobody able to touch it; `then(p)` runs once it is on its way.
+  // Steps up to the goal; true when it is one.
+  const strike = (m, p, x, y, own, then) => {
+    const dir = own ? -p.team.side : p.team.side, gx = dir > 0 ? FIELD.x1 : FIELD.x0;
+    resetPlayer(p, x, y); resetBall(m.ball, x + 4 * dir, y); takeBall(m, p);
+    const b = m.ball, dx = gx + 6 * dir - b.x, dy = FIELD.cy - b.y, d = hyp(dx, dy);
+    b.owner = null; b.vx = dx / d * 330; b.vy = dy / d * 330;
+    for (const q of m.players) q.kickCd = 3;
+    if (then) then(p);
+    let g = 0; while (m.state === ST.PLAY && g++ < 150) stepMatch(m);
+    return m.state === ST.GOAL;
+  };
+  // the goal state stepped to the kick-off: one record per tick (the last one at the kick-off)
+  const track = (m) => {
+    const T = [], tk = m.tick, rng = m.rng.s;
+    const slot = Array.from(m.cele.slot), who = m.cele.who, kind = m.cele.kind, cx = m.cele.cx, cy = m.cele.cy;
+    const at0 = m.players.map((p) => ({ x: p.x, y: p.y }));
+    let g = 0;
+    while (m.state === ST.GOAL && g++ < 600) {
+      stepMatch(m);
+      T.push({ st: m.state, t: (m.tick - tk) * DT, rng: m.rng.s, bx: m.ball.x, by: m.ball.y,
+        p: m.players.map((p) => ({ x: p.x, y: p.y, v: hyp(p.vx, p.vy), state: p.state, cel: p.cel, frame: p.frame, jump: p.jump, cm: hyp(p.cmd.mx, p.cmd.my) })) });
+    }
+    return { T, G: T.slice(0, -1), ko: T[T.length - 1], ticks: m.tick - tk, rng, slot, who, kind, cx, cy, at0 };
+  };
+  // the scorer's part of a track (player index gi): run, slide, pose, hops
+  const scorerOf = (r, gi) => {
+    const G = r.G, s = G.map((e) => e.p[gi]);
+    const i0 = s.findIndex((q) => q.cel !== 0), i1 = s.findIndex((q, i) => i > i0 && q.cel === 0 && q.state === PS.CELEBRATE);
+    const slide = i0 >= 0 ? s.slice(i0, i1 >= 0 ? i1 : s.length) : [];
+    const from = i0 > 0 ? s[i0 - 1] : i0 === 0 ? r.at0[gi] : null;
+    const last = slide.length ? slide[slide.length - 1] : null;
+    let slowing = true;
+    for (let i = 1; i < slide.length; i++) if (slide[i].v > slide[i - 1].v + EPS) slowing = false;
+    const stillT = slide.filter((q) => q.v === 0).length * DT;
+    const hops = i1 >= 0 ? s.slice(i1) : [];
+    return {
+      run: s.slice(0, Math.max(i0, 0)).filter((q) => q.state === PS.NORMAL), slide, hops,
+      slideAt: i0 >= 0 ? G[i0].t : -1, hopAt: i1 >= 0 ? G[i1].t : -1,
+      glide: from && last ? hyp(last.x - from.x, last.y - from.y) : -1,
+      end: last, slowing, stillT,
+      tackle: slide.length > 0 && slide.every((q) => q.frame === FRAME.TACKLE),
+      cele: hops.length > 0 && hops.every((q) => q.frame === FRAME.CELE || q.frame === FRAME.CELE + 1) && hops.some((q) => q.jump === 3),
+    };
+  };
+  const sprint = PLAYER.sprint * AI.mate.speed;
+
+  try {
+    // -- 1 left out / false / undefined: identical (demo; 1P with a scripted pad); no m.cele.on, and none in a drill
+    {
+      let same = 0, n = 0, on = 0;
+      for (const mode of ['demo', '1p']) {
+        const hs = [];
+        for (const extra of [{}, { celebrate: false }, { celebrate: undefined }]) {
+          const a = makeInputSlot(), ps = [{ s: 7201, hold: 0, slot: a }];
+          const m = createMatch({ mode, difficulty: 'normal', seed: 7203, ctrl0: a, ...extra });
+          hs.push(play(m, { skip: true, each() { if (mode !== 'demo') drivePadsT(ps); } }));
+          if (m.cele.on) on++;
+        }
+        n++; if (hs[0] === hs[1] && hs[1] === hs[2]) same++;
+      }
+      const dm = createMatch({ mode: 'demo', difficulty: 'normal', seed: 7205, drill: { kind: 'test' }, celebrate: true });
+      need(same === n && on === 0 && !dm.cele.on, `celebrate left out / false / undefined: identical (${same}/${n}: demo, 1P with a pad), m.cele.on false; ignored in a drill (${!dm.cele.on})`);
+    }
+
+    // -- 2 the knee-slide (the first goal of the match), with the same staging off for the kick-off
+    {
+      const stage = (cel) => {
+        const m = live({ seed: 7301, celebrate: cel });
+        const p = m.teams[0].players[4], dir = m.teams[0].side, gx = dir > 0 ? FIELD.x1 : FIELD.x0;
+        const goal = strike(m, p, gx - dir * 70, FIELD.cy + 18);
+        return { m, p, goal, gx, dir, rngGoal: m.rng.s, r: track(m) };
+      };
+      const A = stage(true), B = stage(false);
+      const { m, p, r } = A, gi = p.gi, S = scorerOf(r, gi);
+      const gl = m.glog, kGl = gl.n - 1;
+      need(A.goal && B.goal && r.who === p && gl.scorer[kGl] === gi && r.kind === 0 && r.cx === (A.dir > 0 ? FIELD.x1 - C.inset : FIELD.x0 + C.inset) && r.cy === FIELD.y1 - C.inset,
+        `a goal by team 0's no. 5 (the goal log's scorer) leads it: the knee-slide (the match's first goal), the corner spot ${r.cx},${r.cy} at the end he scored at, on the touchline nearer to him`);
+      const vmax = Math.max(...S.run.map((q) => q.v));
+      need(S.run.length > 30 && vmax >= sprint * 0.97 && vmax <= sprint + EPS && S.slideAt > 0 && S.slideAt <= C.runMax + DT,
+        `he runs at sprint speed (max ${vmax.toFixed(1)} px/s of ${sprint}) toward the corner and slides ${S.slideAt.toFixed(2)} s after the goal`);
+      const endD = S.end ? hyp(S.end.x - r.cx, S.end.y - r.cy) : -1;
+      need(S.tackle && S.glide >= 20 && S.glide <= 30 && S.slowing && S.stillT >= C.pose - 2 * DT && endD <= 4 && S.cele && S.hopAt > S.slideAt,
+        `the knee-slide: the slide frame gliding ${S.glide.toFixed(1)} px and slowing to a stop ${endD.toFixed(1)} px from the spot, ${S.stillT.toFixed(2)} s still on his knees, then the hops (the CELE frames, lifted) from ${S.hopAt.toFixed(2)} s`);
+      // the mates: set off nearest first, run to him, hop in a ring
+      const mates = m.teams[0].players.filter((q) => q.idx > 0 && q !== p);
+      // (setting off: his first celebration command; at the goal they may still be moving from the play)
+      const set = mates.map((q) => { const i = r.G.findIndex((e) => e.p[q.gi].cm > 0); return { r: r.slot[q.gi], t: i >= 0 ? r.G[i].t : 99 }; }).sort((a, b) => a.r - b.r);
+      let ordered = true;
+      for (let i = 1; i < set.length; i++) if (set[i].t < set[i - 1].t) ordered = false;
+      const last = r.G[r.G.length - 1];
+      const ring = mates.filter((q) => last.p[q.gi].state === PS.CELEBRATE).map((q) => hyp(last.p[q.gi].x - last.p[gi].x, last.p[q.gi].y - last.p[gi].y));
+      const closer = mates.every((q) => hyp(last.p[q.gi].x - last.p[gi].x, last.p[q.gi].y - last.p[gi].y) < hyp(r.at0[q.gi].x - r.at0[gi].x, r.at0[q.gi].y - r.at0[gi].y));
+      const keeperHops = r.G.every((e) => e.p[0].state === PS.CELEBRATE) && r.G.slice(30).every((e) => e.p[0].frame >= FRAME.CELE);
+      need(set.map((x) => x.r).join() === '0,1,2' && ordered && closer && ring.length >= 1 && ring.every((d) => d >= 8 && d <= 16) && keeperHops,
+        `his mates set off one after another, nearest first (${set.map((x) => x.t.toFixed(2)).join(', ')} s), all closer at the kick-off, ${ring.length} hopping in the ring (${ring.map((d) => d.toFixed(1)).join(', ')} px from him); the scoring keeper hops where he is`);
+      // the conceding side: walks back to its kick-off places, never faster than the walk; its keeper stays
+      const con = m.teams[1].players;
+      let fast = 0, frames = true;
+      for (const e of r.G) {
+        if (e.t < C.walkDelay + 0.3) continue;
+        for (const q of con) {
+          if (q.idx === 0) continue;
+          const c = e.p[q.gi];
+          if (c.v > C.walk + EPS) fast++;
+          if (c.v > 10 && (c.frame < FRAME.RUN || c.frame > FRAME.RUN + 3)) frames = false;
+        }
+      }
+      const back = con.filter((q) => q.idx > 0).every((q) => {
+        const k = r.ko.p[q.gi], e = last.p[q.gi], s0 = r.at0[q.gi];
+        return hyp(e.x - k.x, e.y - k.y) < hyp(s0.x - k.x, s0.y - k.y) - 20 || hyp(e.x - k.x, e.y - k.y) < 4;
+      });
+      // (the keeper is never told to move: he only comes to rest from the play, in his area)
+      const kq = last.p[5], kStay = r.G.every((e) => e.p[5].cm === 0) && inOwnArea(m.teams[1], kq) && kq.v === 0;
+      const inNet = r.G.every((e) => (A.dir > 0 ? e.bx > FIELD.x1 : e.bx < FIELD.x0) && Math.abs(e.by - FIELD.cy) < GOAL.half);
+      need(fast === 0 && frames && back && kStay && inNet,
+        `the conceding side walks back toward its kick-off places (the run frames, never over ${C.walk} px/s after ${C.walkDelay} s), its keeper stays in goal (no command, at rest in his area: ${kStay}); the ball stays in the net`);
+      // the kick-off: at celebrateDelay, everyone and the ball where they are without the option,
+      // no rng draw in the goal state, and the play after it identical
+      const ko = (mm) => JSON.stringify([mm.players.map((q) => [q.x, q.y, q.vx, q.vy, q.fx, q.fy, q.state, q.stateT, q.cel, q.dir]), [mm.ball.x, mm.ball.y, mm.ball.z, mm.ball.vx, mm.ball.vy], mm.rng.s, mm.kickoffTeam, mm.score.join()]);
+      const koSame = ko(A.m) === ko(B.m);
+      const noDraw = r.rng === A.rngGoal && r.G.every((e) => e.rng === r.rng) && B.r.rng === B.rngGoal && B.m.rng.s === B.rngGoal;
+      let after = true;
+      for (let i = 0; i < 900; i++) {
+        stepMatch(A.m); stepMatch(B.m);
+        if (A.m.state === ST.GOAL || B.m.state === ST.GOAL) break;
+        if (i % 30 === 0 && ko(A.m) !== ko(B.m)) { after = false; break; }
+      }
+      need(r.ko.st === ST.KICKOFF && Math.abs(r.ticks - MATCH.celebrateDelay / DT) <= 1 && Math.abs(B.r.ticks - MATCH.goalDelay / DT) <= 1 && koSame && noDraw && after,
+        `the kick-off ${r.ticks} ticks after the goal (celebrateDelay ${MATCH.celebrateDelay} s; off: ${B.r.ticks}), every player and the ball as without the option (${koSame}), no rng draw in the goal state (${noDraw}), the play after it identical (${after})`);
+    }
+
+    // -- 3 the arms-up variant (an even goal of the match): no slide, he stops at the spot and hops
+    {
+      const m = live({ seed: 7303, celebrate: true });
+      m.score[1] = 1;
+      const p = m.teams[0].players[3], dir = m.teams[0].side, gx = dir > 0 ? FIELD.x1 : FIELD.x0;
+      const goal = strike(m, p, gx - dir * 60, FIELD.cy - 22);
+      const r = track(m), S = scorerOf(r, p.gi);
+      const i1 = r.G.findIndex((e) => e.p[p.gi].state === PS.CELEBRATE);
+      const at = i1 >= 0 ? r.G[i1].p[p.gi] : null, d = at ? hyp(at.x - r.cx, at.y - r.cy) : -1;
+      const hops = i1 >= 0 && r.G.slice(i1).every((e) => e.p[p.gi].frame >= FRAME.CELE && e.p[p.gi].cel === 0);
+      need(goal && r.kind === 1 && S.slide.length === 0 && r.G.every((e) => e.p[p.gi].frame !== FRAME.TACKLE) && r.cy === FIELD.y0 + C.inset && d >= 0 && d <= C.arrive + 0.5 && hops && r.G[i1].t <= C.runMax + 0.4 + DT,
+        `the next goal is the arms-up variant: no slide frame, he runs to the spot (top corner), stops ${d.toFixed(1)} px from it ${i1 >= 0 ? r.G[i1].t.toFixed(2) : '-'} s after the goal and hops`);
+    }
+
+    // -- 4 the slide at once near the corner, and a run cut short at runMax
+    {
+      const m = live({ seed: 7305, celebrate: true });
+      const p = m.teams[0].players[4], dir = m.teams[0].side, gx = dir > 0 ? FIELD.x1 : FIELD.x0;
+      const goal = strike(m, p, gx - dir * 60, FIELD.cy, false, (q) => resetPlayer(q, gx - dir * 30, FIELD.y1 - 18));
+      const r = track(m), S = scorerOf(r, p.gi);
+      const d0 = hyp(r.at0[p.gi].x - r.cx, r.at0[p.gi].y - r.cy);
+      const m2 = live({ seed: 7307, celebrate: true });
+      const p2 = m2.teams[0].players[3], dir2 = m2.teams[0].side, gx2 = dir2 > 0 ? FIELD.x1 : FIELD.x0;
+      const goal2 = strike(m2, p2, gx2 - dir2 * 220, FIELD.cy + 10);
+      const r2 = track(m2), S2 = scorerOf(r2, p2.gi);
+      need(goal && d0 <= C.slideAt && S.slideAt <= DT + EPS && S.tackle && Math.abs(S.glide - Math.min(Math.max(d0, C.slideMin), C.slideMax)) < 1.5 && S.cele &&
+        goal2 && Math.abs(S2.slideAt - C.runMax) <= 2 * DT && Math.abs(S2.glide - C.slideMax) < 1.5 && S2.tackle && S2.cele,
+        `${d0.toFixed(1)} px from the spot at the goal: the slide at once (${S.glide.toFixed(1)} px); from ${gx2 === FIELD.x1 ? 220 : 220} px out: the run cut short at ${S2.slideAt.toFixed(2)} s, a ${S2.glide.toFixed(1)} px glide toward the corner, then the hops`);
+    }
+
+    // -- 5 a keeper who scores hops where he is; his four outfield mates come to him
+    {
+      const m = live({ seed: 7309, celebrate: true });
+      const t0 = m.teams[0], k = t0.players[0], dir = t0.side, gx = dir > 0 ? FIELD.x1 : FIELD.x0;
+      resetPlayer(k, k.x, FIELD.cy); takeBall(m, k);
+      const b = m.ball; resetBall(b, gx - dir * 50, FIELD.cy); b.vx = 330 * dir;
+      for (const q of m.players) q.kickCd = 3;
+      let g = 0; while (m.state === ST.PLAY && g++ < 150) stepMatch(m);
+      const goal = m.state === ST.GOAL, kx = k.x, ky = k.y;
+      const r = track(m), last = r.G[r.G.length - 1];
+      const moved = Math.max(...r.G.map((e) => hyp(e.p[0].x - kx, e.p[0].y - ky)));
+      const mates = t0.players.filter((q) => q.idx > 0);
+      const closer = mates.every((q) => hyp(last.p[q.gi].x - last.p[0].x, last.p[q.gi].y - last.p[0].y) < hyp(r.at0[q.gi].x - r.at0[0].x, r.at0[q.gi].y - r.at0[0].y) - 40);
+      // (he only comes to rest from the play: no command, never a run)
+      need(goal && r.who === k && moved < 8 && r.G.every((e) => e.p[0].state === PS.CELEBRATE && e.p[0].cel === 0 && e.p[0].cm === 0) && mates.map((q) => r.slot[q.gi]).sort().join() === '0,1,2,3' && closer,
+        `a goal by the keeper: he hops where he is (no command; ${moved.toFixed(1)} px coming to rest), all four outfield mates run to him (places ${mates.map((q) => r.slot[q.gi]).join(',')})`);
+    }
+
+    // -- 6 an own goal: the scoring side hops where it stands, nobody leads it; the conceding side walks back
+    {
+      const m = live({ seed: 7311, celebrate: true });
+      for (const q of m.players) resetPlayer(q, q.x, q.y);
+      const p = m.teams[0].players[2], dir = m.teams[0].side, own = dir > 0 ? FIELD.x0 : FIELD.x1;
+      const goal = strike(m, p, own + dir * 60, FIELD.cy - 10, true);
+      const og = m.glog.og[m.glog.n - 1] === 1 && m.lastGoalTeam === 1;
+      const r = track(m), last = r.G[r.G.length - 1];
+      const t1 = m.teams[1].players;
+      const hop = r.G.every((e) => t1.every((q) => e.p[q.gi].state === PS.CELEBRATE && e.p[q.gi].cel === 0));
+      const moved = Math.max(...t1.map((q) => hyp(last.p[q.gi].x - r.at0[q.gi].x, last.p[q.gi].y - r.at0[q.gi].y)));
+      const still = r.G.every((e) => t1.every((q) => e.p[q.gi].cm === 0));
+      let fast = 0, back = 0;
+      for (const q of m.teams[0].players) {
+        if (q.idx === 0) continue;
+        for (const e of r.G) if (e.t >= C.walkDelay + 0.3 && e.p[q.gi].v > C.walk + EPS) fast++;
+        const k = r.ko.p[q.gi], d0 = hyp(r.at0[q.gi].x - k.x, r.at0[q.gi].y - k.y), d1 = hyp(last.p[q.gi].x - k.x, last.p[q.gi].y - k.y);
+        if (d1 < 6 || d1 < d0 - 15) back++;
+      }
+      need(goal && og && r.who === null && hop && still && moved < 8 && fast === 0 && back === 4 && Math.abs(r.ticks - MATCH.celebrateDelay / DT) <= 1,
+        `an own goal: nobody leads it, team 1 hops where it stands (no command; at most ${moved.toFixed(1)} px coming to rest), team 0 walks back to its kick-off places (${back} of 4, never over ${C.walk} px/s); the kick-off at celebrateDelay`);
+    }
+
+    // -- 7 a goal from a match penalty (fouls): the taker leads it
+    {
+      let found = null, tries = 0;
+      for (let i = 0; i < 40 && !found; i++) {
+        const slot = makeInputSlot();
+        const m = live({ seed: 7401 + i * 389, ctrl0: slot, fouls: true, celebrate: true });
+        stageFoul(m, true, 0);
+        let g = 0; while (m.state === ST.PLAY && g++ < 12) stepMatch(m);
+        if (m.state !== ST.DEAD || m.restart.kind !== 2) continue;
+        tries++;
+        g = 0; while (m.state === ST.DEAD && g++ < 200) stepMatch(m);
+        let aimT = 0; g = 0;
+        while (m.state === ST.PENALTY && g++ < 60 * 12) {
+          if (m.pk.phase === PK.AIM) { aimT++; slot.my = -1; slot.shoot = aimT > 30 && aimT < 56; }
+          stepMatch(m);
+        }
+        slot.my = 0; slot.shoot = false;
+        const taker = m.pk.taker;
+        g = 0; while (m.state === ST.PLAY && g++ < 240) stepMatch(m);
+        if (m.state === ST.GOAL && m.glog.scorer[m.glog.n - 1] === taker.gi) found = { m, taker };
+      }
+      if (!found) need(false, `a goal from a match penalty (none in ${tries} penalties)`);
+      else {
+        const { m, taker } = found, r = track(m), S = scorerOf(r, taker.gi);
+        const d0 = hyp(r.at0[taker.gi].x - r.cx, r.at0[taker.gi].y - r.cy), d1 = S.end ? hyp(S.end.x - r.cx, S.end.y - r.cy) : 99;
+        need(r.who === taker && !m.pk.flight && m.pk.duty === null && (r.kind === 0 ? S.tackle && S.cele && d1 < d0 - 60 : S.slide.length === 0) && Math.abs(r.ticks - MATCH.celebrateDelay / DT) <= 1,
+          `a penalty scored (after ${tries} penalt${tries > 1 ? 'ies' : 'y'}): the taker leads it (${r.kind === 0 ? `the knee-slide, from ${d0.toFixed(0)} px to ${d1.toFixed(1)} px from the corner spot` : 'arms up'}), the kick's flight over, the kick-off at celebrateDelay`);
+      }
+    }
+
+    // -- 8 whole matches with it on: the same seed twice identical; the fingerprint's cases end the same as off
+    {
+      const hs = [];
+      let goals = 0;
+      for (let k = 0; k < 2; k++) {
+        const a = makeInputSlot(), ps = [{ s: 7501, hold: 0, slot: a }];
+        const m = createMatch({ mode: '1p', difficulty: 'easy', seed: 7503, ctrl0: a, celebrate: true, feel: true, fouls: true });
+        hs.push(play(m, { skip: true, each() { drivePadsT(ps); } }));
+        goals = m.glog.n;
+      }
+      const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs'), '--celebrate'], { encoding: 'utf8' });
+      const line = (r.stdout || '').trim().split('\n').pop();
+      need(hs[0] === hs[1] && goals > 0 && r.status === 0 && /^62\/62 cases end the same/.test(line),
+        `a whole 1P match with it on (${goals} goals), the same seed twice identical; ${line}`);
+    }
+  } catch (e) {
+    need(false, `threw ${e && e.stack}`);
+  }
+  report('u', ok && nanSeen === 0, `celebrations: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

@@ -2,6 +2,14 @@
 //   node tools/sim_fingerprint.mjs            compare against tools/sim_baseline.json
 //   node tools/sim_fingerprint.mjs --write    record a new baseline (only when a change
 //                                             to 1-player / 2-player / demo play is intended)
+//   node tools/sim_fingerprint.mjs --celebrate
+//       goal celebrations (createMatch celebrate, docs/specs/phase6-7b-celebrations.md): every
+//       case played with the option off and on and compared (no baseline): the same score, shots,
+//       saves, goal log, player stats and fouls, and the same state (every bit, but the tick
+//       count and the animation frame) at every 60th tick outside the goal state and at full
+//       time. Both runs hold the scripted pads still in the goal state (the default run drives
+//       them every tick, so a longer goal state would put their sequence elsewhere): in a real
+//       match nobody's input reaches the sim there either.
 //
 // Each case plays a whole match from a seed with scripted pad input and hashes the full
 // physical state every 600 ticks and at full time. The hash covers every bit of every
@@ -67,9 +75,26 @@ function drive(pad) {
   s.passPressed = pass && !s.pass; s.pass = pass;
 }
 
-function run(c) {
+// --celebrate: the state outside the goal state, every bit but m.tick and the players' animation
+// frames (the celebration's longer goal state shifts both, and nothing in the sim reads them).
+function hashPlay(h, m) {
+  const b = m.ball;
+  h = mix(h, m.state); h = mix(h, m.half); h = mix(h, m.time); h = mix(h, m.stateT); h = mix(h, m.rng.s);
+  h = mix(h, m.score[0]); h = mix(h, m.score[1]);
+  h = mix(h, b.x); h = mix(h, b.y); h = mix(h, b.z); h = mix(h, b.vx); h = mix(h, b.vy); h = mix(h, b.vz);
+  h = mix(h, b.spin); h = mix(h, b.owner ? b.owner.gi : -1); h = mix(h, b.lastTouch ? b.lastTouch.gi : -1);
+  for (const p of m.players) {
+    h = mix(h, p.x); h = mix(h, p.y); h = mix(h, p.vx); h = mix(h, p.vy); h = mix(h, p.fx); h = mix(h, p.fy);
+    h = mix(h, p.state); h = mix(h, p.stateT); h = mix(h, p.dir); h = mix(h, p.charge); h = mix(h, p.ai.decT);
+  }
+  for (const t of m.teams) { h = mix(h, t.selected); h = mix(h, t.h2.selected); h = mix(h, t.side); }
+  return h;
+}
+
+function run(c, cel) {
   const p0 = makePad(c.seed * 31 + 7), p1 = makePad(c.seed * 131 + 3);
   const opts = { mode: c.mode, difficulty: c.difficulty, seed: c.seed, ctrl0: p0.slot, ctrl1: p1.slot };
+  if (cel !== undefined) opts.celebrate = cel;
   if (c.skills) opts.skills = c.skills;
   if (c.autoSwitch) opts.autoSwitch = c.autoSwitch;
   if (c.halfSeconds) opts.halfSeconds = c.halfSeconds;
@@ -79,15 +104,24 @@ function run(c) {
   if (c.cage) opts.cage = true;
   if (c.fouls) opts.fouls = true;
   const m = createMatch(opts);
-  let h = 2166136261, guard = 0;
+  let h = 2166136261, guard = 0, outside = 0, goalTicks = 0;
   while (m.state !== ST.FULLTIME) {
     if (m.state === ST.HALFTIME && (c.seed & 1)) m.skip = true;
-    if (c.mode !== 'demo') { drive(p0); if (c.mode === '2p' || c.coop) drive(p1); }
+    const held = cel !== undefined && m.state === ST.GOAL;      // --celebrate: pads still in the goal state
+    if (c.mode !== 'demo' && !held) { drive(p0); if (c.mode === '2p' || c.coop) drive(p1); }
     stepMatch(m);
-    if (m.tick % 600 === 0) h = hashState(h, m);
+    if (cel === undefined) { if (m.tick % 600 === 0) h = hashState(h, m); }
+    else if (m.state === ST.GOAL) goalTicks++;
+    else if (++outside % 60 === 0) h = hashPlay(h, m);
     if (++guard > 60 * 900) throw new Error(`match did not finish: ${c.id}`);
   }
   for (let i = 0; i < 90; i++) stepMatch(m);          // the celebration after full time
+  if (cel !== undefined) {
+    const g = m.glog, n = g.n, a = (x) => Array.from(x.subarray(0, n)).join();
+    const res = [m.score.join(), m.shots.join(), m.saves.join(), n, a(g.team), a(g.scorer), a(g.assist), a(g.min), a(g.og), a(g.chip),
+      Array.from(m.pstat).join(), m.fouls ? Array.from(m.fouls).join() : '-', m.playTicks, hashPlay(h, m)].join('|');
+    return { res, score: `${m.score[0]}-${m.score[1]}`, goals: n, ticks: m.tick, goalTicks };
+  }
   h = hashState(h, m);
   return { hash: h.toString(16).padStart(8, '0'), score: `${m.score[0]}-${m.score[1]}`, ticks: m.tick };
 }
@@ -127,6 +161,22 @@ cases.push({ id: 'fouls/2p', mode: '2p', difficulty: 'normal', seed: 9808, feel:
 cases.push({ id: 'fouls/demo', mode: 'demo', difficulty: 'normal', seed: 9901, skills: ['hard', 'hard'], fouls: true });
 cases.push({ id: 'fouls/coop', mode: '1p', difficulty: 'normal', seed: 10014, feel: true, coop: true, fouls: true });
 cases.push({ id: 'fouls/cage', mode: '2p', difficulty: 'normal', seed: 10187, feel: true, cage: true, fouls: true });
+
+if (process.argv.includes('--celebrate')) {
+  let bad = 0, goals = 0, extra = 0, seen = 0;
+  for (const c of cases) {
+    const off = run(c, false), on = run(c, true);
+    goals += on.goals; extra += on.ticks - off.ticks;
+    if (on.goalTicks > off.goalTicks) seen++;
+    if (on.res !== off.res || (on.goals > 0 && on.goalTicks <= off.goalTicks)) {
+      bad++;
+      console.log(`DIFF  ${c.id}: off ${off.score} (${off.goals} goals, ${off.ticks} ticks)  on ${on.score} (${on.goals} goals, ${on.ticks} ticks)`);
+    }
+  }
+  console.log(bad ? `${bad}/${cases.length} cases differ with celebrate on` :
+    `${cases.length}/${cases.length} cases end the same with celebrate on (${goals} goals, ${seen} cases with longer goal states, ${extra} ticks more in all)`);
+  process.exit(bad ? 1 : 0);
+}
 
 const out = {};
 for (const c of cases) out[c.id] = run(c);

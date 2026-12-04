@@ -89,6 +89,7 @@ that confirms does not also shoot when play goes on.
   **free kick** where it happened; in the fouling side's own D it is a **penalty**, taken at
   that goal with the shoot-out's controls (the clock stops until it is struck, and the ball is
   live after a save). The match stats count each side's fouls.
+- **Goal celebrations** (every match you play, never online): the scorer races to the corner and knee-slides into it (every other goal he stops there and jumps with his arms up), his team-mates join him and the other side walks back for the kick-off.
 
 | Key | |
 |---|---|
