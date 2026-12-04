@@ -11,6 +11,17 @@
 //   - a page not served by the game server (python's http.server on 127.0.0.1:8158): START
 //     THE GAME WITH NPM RUN SERVER;
 //   - the server stopping cleanly (SIGTERM: exit 0, port closed, a waiting host told).
+//   (6.9, docs/specs/phase6-9-online.md:)
+//   - the mode step (VERSUS / TOGETHER VS CPU: the host chooses, the guest's screen follows);
+//   - a shoot-out (the host's SHOOT-OUTS on, a level match): the guest takes its side's kick
+//     and keeps goal through its own keys, the result on both;
+//   - fouls (the host's FOULS on): the FREE KICK call on the guest, a penalty the guest takes
+//     and one it keeps, through its keys;
+//   - TOGETHER VS CPU: the lobby on both screens (the host picks both clubs), a co-op match
+//     (the guest's keys move P2's player on the host, the host's P1's; the guest's YELLOW
+//     marker), the co-op result on both;
+//   - the protocol check: a page with another number, an older build hosting (a raw client:
+//     no hi, its hello first) and one joining (silent): UPDATE THE GAME ON BOTH COMPUTERS.
 // Replays and weather are off (init scripts) except where a check is about them.
 //
 //   node tools/online_test.mjs [outDir]        (default .playtest/online)
@@ -150,7 +161,7 @@ function makeRun(page, tag) {
   R.ui = () => page.evaluate(() => {
     const o = __pf.online, u = o.ui, n = __pf.net;
     return { app: __pf.app.screen, screen: o.screen, sel: u.sel, role: u.role, picks: u.picks.slice(), league: u.league, row: u.row,
-      code: u.code, guest: u.guest, weather: u.weather, time: u.time, vsRow: u.vsRow, wait: u.wait, lost: u.lost,
+      code: u.code, guest: u.guest, weather: u.weather, time: u.time, vsRow: u.vsRow, wait: u.wait, lost: u.lost, coop: u.coop,
       status: n.status, netCode: n.code, why: n.why, urls: n.urls.slice(), peerLeft: n.peerLeft, mode: __pf.app.mode, online: __pf.app.online };
   });
   R.pal = async (label) => {
@@ -175,6 +186,8 @@ function makeRun(page, tag) {
     await R.press('ArrowDown', (2 - sel + 7) % 7);
     await R.press('Enter');
   };
+  // on the ONLINE menu: the cursor to row (0 HOST, 1 JOIN, 2 BACK)
+  R.onlineRow = async (row) => { const sel = (await R.ui()).sel; await R.press('ArrowDown', (row - sel + 3) % 3); };
   R.waitFor = (fn, arg, ms = 8000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true).catch(() => false);
   // the club under the cursor -> id (league tab, then row), on a pick screen
   R.pickTo = async (id) => {
@@ -388,10 +401,37 @@ try {
     const u4 = await RG.ui();
     await RG.pal('join-code');
     await RG.press('Enter');
-    const ok = await RG.waitFor(() => __pf.online.screen === 'wait');
+    // paired: CONNECTED (waiting for the host's hello), then at once the host's mode screen
+    const ok = await RG.waitFor(() => __pf.online.screen === 'wait' || __pf.online.screen === 'mode');
     const u5 = await RG.ui();
     check('JOIN: BACKSPACE deletes, a fifth letter is ignored; ENTER joins (paired) and waits for the host',
-      u4.code === code && ok && u5.status === 'paired' && u5.wait === 'host', `${u4.code} ${u5.screen} ${u5.status}`);
+      u4.code === code && ok && u5.status === 'paired' && (u5.screen === 'mode' || u5.wait === 'hello'), `${u4.code} ${u5.screen} ${u5.status}`);
+  }
+
+  // the mode: the host chooses VERSUS or TOGETHER VS CPU; the guest's screen follows each change
+  {
+    const okH = await RH.waitFor(() => __pf.online.screen === 'mode');
+    const okG = await RG.waitFor(() => __pf.online.screen === 'mode');
+    const u0 = await RH.ui(), g0 = await RG.ui();
+    const th = await RH.texts(), tg = await RG.litTexts();
+    await RH.pal('host-mode');
+    await RG.pal('guest-mode');
+    await RH.press('ArrowDown');
+    const okC = await RG.waitFor(() => __pf.online.ui.coop === true, null, 3000);
+    await RG.frames(3);
+    const tgc = await RG.litTexts();
+    await RH.pal('host-mode-together');
+    await RG.pal('guest-mode-together');
+    // the guest's keys change nothing; the host goes back to VERSUS
+    await RG.press('ArrowUp'); await RG.press('Enter');
+    const g1 = await RG.ui();
+    await RH.press('ArrowUp');
+    const okV = await RG.waitFor(() => __pf.online.ui.coop === false, null, 3000);
+    check('the mode: both see VERSUS / TOGETHER VS CPU (the host first, the guest\'s copy: THE HOST CHOOSES THE MODE); the host\'s choice shows on the guest as it changes; the guest\'s keys do nothing',
+      okH && okG && !u0.coop && !g0.coop && /VERSUS/.test(th) && /TOGETHER VS CPU/.test(th) && /ENTER - CHOOSE/.test(th) &&
+      /TOGETHER VS CPU/.test(tg) && /THE HOST CHOOSES THE MODE/.test(tg) && !/ENTER - CHOOSE/.test(tg) && okC && /THE CPU PLAYS AT/.test(tgc) &&
+      g1.coop === true && g1.screen === 'mode' && okV, `host ${u0.screen} guest ${g0.screen} coop ${okC}/${g1.coop}/${okV}`);
+    await RH.press('Enter');                       // VERSUS
   }
 
   // picks: the host first, then the guest
@@ -589,6 +629,151 @@ try {
     check('...and the next start without it is grass again on the guest', okG, '');
   }
 
+  // a shoot-out online (the host's SHOOT-OUTS on): a level match at full time goes to penalties on
+  // both; the guest takes its side's kicks and keeps its goal through its own keys
+  {
+    await hp.evaluate(() => { __pf.settings.drawPens = true; __pf.app.onlineHalf = 3; __pf.startOnlineHost(__pf.app.onlineSetup); });
+    const mid = await hp.evaluate(() => __pf.app.onlineMid);
+    const okStart = await RG.waitFor((mid) => __pf.net.snaps.mid === mid && __pf.match.pens === true && __pf.match.pk !== null, mid, 6000);
+    // to full time, level, then to the guest's first kick (team 1) being placed
+    const toKick = (kt) => hp.evaluate(async (kt) => {
+      const { ST } = __pf, m = __pf.match, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+      let g = 0;
+      while (!(m.state === ST.PENS && m.pk.kt === kt && m.pk.phase === 0) && g++ < 8000) {
+        m.skip = true;
+        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.5) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+        __pf.step(1);
+        if (g % 30 === 0) await frame();
+      }
+      return { state: m.state, kt: m.pk.kt, n: m.pk.n, taken: Array.from(m.pk.taken) };
+    }, kt);
+    const at = await toKick(1);
+    const okG = await RG.waitFor(() => __pf.match.state === __pf.ST.PENS, null, 4000);
+    await RG.frames(4);
+    const tg0 = await RG.litTexts();
+    // its AIM (real frames): UP aims, SHOOT held charges, released strikes
+    const okAim = await RH.waitFor(() => __pf.match.state === __pf.ST.PENS && __pf.match.pk.kt === 1 && __pf.match.pk.phase === 1, null, 5000);
+    await gp.keyboard.down('KeyW');
+    await sleep(350);
+    await gp.keyboard.down('KeyJ');
+    await sleep(300);
+    const mid1 = await hp.evaluate(() => { const pk = __pf.match.pk; return { aim: pk.aimY, charging: pk.taker.charging, charge: pk.taker.charge, humanT: pk.humanT, slot: pk.slotT === __pf.input.slots[1] }; });
+    await RG.frames(3);
+    const tgAim = await RG.litTexts();
+    const gAim = await gp.evaluate(() => ({ aim: __pf.match.pk.aimY, humanT: __pf.match.pk.humanT, kt: __pf.match.pk.kt }));
+    await RG.pal('pens-guest-kick');
+    await gp.keyboard.up('KeyJ');
+    await gp.keyboard.up('KeyW');
+    const okKick = await RH.waitFor((n) => __pf.match.pk.taken[1] > n || __pf.match.state !== __pf.ST.PENS, at.taken[1], 5000);
+    const after = await hp.evaluate(() => { const pk = __pf.match.pk; return { aim: pk.aimY, charge: pk.charge, taken: Array.from(pk.taken), scored: pk.scored }; });
+    check('shoot-out online: a level match goes to penalties on both (the host\'s SHOOT-OUTS; start says pens); the guest takes its side\'s kick through its keys: UP aims (the aim mark on the guest), SHOOT held charges, released strikes',
+      okStart && at.state === 6 && okG && /PENALTIES/.test(tg0) && okAim && mid1.humanT && mid1.slot && mid1.charging && mid1.charge > 0.1 && mid1.aim < -0.3 &&
+      gAim.humanT && gAim.kt === 1 && gAim.aim < -0.3 && /HOLD SHOOT, RELEASE/.test(tgAim) && okKick && after.taken[1] === at.taken[1] + 1 && after.charge > 0.1 && after.aim < -0.3,
+      JSON.stringify({ at, mid1, gAim, after }));
+    // the guest keeps goal for the host's kick: once the host's taker has started, DOWN + PASS dives
+    const at2 = await toKick(0);
+    const okAim2 = await RH.waitFor(() => __pf.match.state === __pf.ST.PENS && __pf.match.pk.kt === 0 && __pf.match.pk.phase === 1, null, 5000);
+    await hp.keyboard.down('KeyS');
+    await hp.keyboard.down('KeyJ');
+    await sleep(250);
+    await gp.keyboard.down('KeyS');
+    await sleep(60);
+    await gp.keyboard.press('Space');
+    const okDive = await RH.waitFor(() => __pf.match.pk.dived === true, null, 2000);
+    const dive = await hp.evaluate(() => { const pk = __pf.match.pk, k = pk.keeper; return { dived: pk.dived, humanK: pk.humanK, slot: pk.slotK === __pf.input.slots[1], keeper: k.gi, state: k.state, vy: k.vy }; });
+    await RG.frames(2);
+    await RG.pal('pens-guest-dive');
+    await hp.keyboard.up('KeyJ');
+    await hp.keyboard.up('KeyS');
+    await gp.keyboard.up('KeyS');
+    await RH.waitFor((n) => __pf.match.pk.taken[0] > n || __pf.match.state !== __pf.ST.PENS, at2.taken[0], 5000);
+    const res2 = await hp.evaluate(() => ({ saved: __pf.match.pk.saved, scored: __pf.match.pk.scored }));
+    check('shoot-out online: the guest keeps goal for the host\'s kick: DOWN + PASS (once the taker has started) dives its keeper (team 1\'s) on the host',
+      okAim2 && okDive && dive.dived && dive.humanK && dive.slot && dive.keeper === 5 && dive.state === 4,
+      JSON.stringify({ dive, res2 }));
+    // to the end (the CPU takes both sides' remaining kicks, so it is quick): the result on both
+    await hp.evaluate(async () => {
+      const { ST } = __pf, m = __pf.match, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+      m.teams[0].ctrl = null; m.teams[1].ctrl = null;
+      let g = 0;
+      while (!(m.state === ST.FULLTIME && m.pensDone) && g++ < 30000) { __pf.step(2); if (g % 30 === 0) await frame(); }
+    });
+    const okEnd = await RG.waitFor(() => __pf.match.state === __pf.ST.FULLTIME && __pf.match.pensDone && __pf.match.stateT > 1.7, null, 8000);
+    await RG.frames(5);
+    const hs = await hp.evaluate(() => ({ p: Array.from(__pf.match.pensScore), s: Array.from(__pf.match.score), names: __pf.match.info.map((x) => x.name) }));
+    const gs = await gp.evaluate(() => ({ p: Array.from(__pf.match.pensScore), over: __pf.app.pens0 >= 0 }));
+    const th = await RH.litTexts(), tg = await RG.litTexts();
+    await RG.pal('pens-result');
+    await RH.pal('pens-result');
+    const w = hs.p[0] > hs.p[1] ? 0 : 1;
+    check('shoot-out online: decided on the host -> the result on both, PENALTIES and the winner by name with the shoot-out score (versus), the same on the guest',
+      okEnd && gs.p.join() === hs.p.join() && gs.over && hs.s[0] === hs.s[1] && /PENALTIES/.test(th) && /PENALTIES/.test(tg) &&
+      th.includes(hs.names[w]) && tg.includes(hs.names[w]) && /WIN/.test(tg) && !/YOU WIN|YOU LOSE/.test(tg) && /THE HOST CHOOSES A REMATCH/.test(tg),
+      `shoot-out ${hs.p} (${hs.names[w]} win), dive kick ${JSON.stringify(res2)}`);
+    await hp.evaluate(() => { __pf.settings.drawPens = false; });
+  }
+
+  // fouls online (the host's FOULS on, the default): the FREE KICK call on the guest; a penalty the
+  // guest takes and one it keeps, through its keys
+  {
+    await hp.evaluate(() => { __pf.app.onlineHalf = 120; __pf.startOnlineHost(__pf.app.onlineSetup); });
+    const mid = await hp.evaluate(() => __pf.app.onlineMid);
+    const okStart = await RG.waitFor((mid) => __pf.net.snaps.mid === mid && __pf.match.fouls !== null && __pf.match.pk !== null, mid, 6000);
+    const hostFouls = await hp.evaluate(() => __pf.match.fouls !== null);
+    const ev0 = await gp.evaluate(() => __pf.guestEvCount[14]);
+    const fk = await hp.evaluate(() => __pf.forceFoul(false, 0));
+    const okFk = await RG.waitFor(() => __pf.match.state === __pf.ST.DEAD && __pf.match.restart.kind === 1, null, 3000);
+    await RG.frames(3);
+    const tfk = await RG.texts();
+    const gf = await gp.evaluate(() => ({ ev: __pf.guestEvCount[14], fouls: Array.from(__pf.match.fouls) }));
+    const hf = await hp.evaluate(() => Array.from(__pf.match.fouls));
+    await RG.pal('free-kick');
+    check('fouls online: the start says fouls (the host\'s FOULS); a foul on the host: the FREE KICK call on the guest, EV.FOUL reaches it (the whistle), the foul counts match',
+      okStart && hostFouls && fk && okFk && /FREE KICK/.test(tfk) && gf.ev >= ev0 + 1 && gf.fouls.join() === hf.join() && hf[1] >= 1,
+      `events ${ev0}->${gf.ev}, fouls host ${hf} guest ${gf.fouls}`);
+    // a penalty for the guest's side (team 1 fouled in team 0's area): the guest takes it
+    const pen = await hp.evaluate(() => __pf.forceFoul(true, 1));
+    const okCall = await RG.waitFor(() => __pf.match.state === __pf.ST.DEAD && __pf.match.restart.kind === 2, null, 3000);
+    await RG.frames(2);
+    const tcall = await RG.texts();
+    const okSet = await RH.waitFor(() => __pf.match.state === __pf.ST.PENALTY && __pf.match.pk.phase === 1, null, 6000);
+    const set = await hp.evaluate(() => { const pk = __pf.match.pk; return { kt: pk.kt, humanT: pk.humanT, slot: pk.slotT === __pf.input.slots[1], end: pk.end }; });
+    await gp.keyboard.down('KeyS');
+    await sleep(350);
+    await gp.keyboard.down('KeyJ');
+    await sleep(300);
+    await RG.frames(2);
+    const gpk = await gp.evaluate(() => ({ state: __pf.match.state, kt: __pf.match.pk.kt, humanT: __pf.match.pk.humanT, aim: __pf.match.pk.aimY }));
+    const tpen = await RG.litTexts();
+    await RG.pal('penalty-guest-taker');
+    await gp.keyboard.up('KeyJ');
+    await gp.keyboard.up('KeyS');
+    const okStrike = await RH.waitFor(() => __pf.match.state !== __pf.ST.PENALTY, null, 4000);
+    const st = await hp.evaluate(() => { const m = __pf.match, pk = m.pk; return { state: m.state, flight: pk.flight, aim: pk.aimY, charge: pk.charge, score: Array.from(m.score) }; });
+    check('fouls online: a penalty for the guest\'s side - PENALTY on the guest, then the set piece; the guest\'s taker aims (DOWN) and strikes (SHOOT held, released) through its keys',
+      pen && okCall && /PENALTY/.test(tcall) && okSet && set.kt === 1 && set.humanT && set.slot && gpk.state === 7 && gpk.kt === 1 && gpk.humanT && gpk.aim > 0.3 &&
+      /HOLD SHOOT, RELEASE/.test(tpen) && okStrike && st.aim > 0.3 && st.charge > 0.1, JSON.stringify({ set, gpk, st }));
+    // a penalty against the guest's side (team 0 fouled in team 1's area): the guest keeps goal
+    const pen2 = await hp.evaluate(() => __pf.forceFoul(true, 0));
+    const okSet2 = await RH.waitFor(() => __pf.match.state === __pf.ST.PENALTY && __pf.match.pk.phase === 1, null, 6000);
+    await hp.keyboard.down('KeyJ');
+    await sleep(250);
+    await gp.keyboard.down('KeyW');
+    await sleep(60);
+    await gp.keyboard.press('Space');
+    const okDive = await RH.waitFor(() => __pf.match.pk.dived === true, null, 2000);
+    const dive = await hp.evaluate(() => { const pk = __pf.match.pk, k = pk.keeper; return { kt: pk.kt, dived: pk.dived, humanK: pk.humanK, slot: pk.slotK === __pf.input.slots[1], keeper: k.gi, state: k.state }; });
+    await RG.frames(2);
+    const tkp = await RG.litTexts();
+    await RG.pal('penalty-guest-keeper');
+    await hp.keyboard.up('KeyJ');
+    await gp.keyboard.up('KeyW');
+    await RH.waitFor(() => __pf.match.state !== __pf.ST.PENALTY, null, 4000);
+    check('fouls online: a penalty against the guest\'s side - its keeper (team 1\'s) dives through its keys (UP + PASS once the host\'s taker has started)',
+      pen2 && okSet2 && okDive && dive.kt === 0 && dive.dived && dive.humanK && dive.slot && dive.keeper === 5 && dive.state === 4 && /PASS\+UP\/DOWN DIVES/.test(tkp),
+      JSON.stringify(dive));
+  }
+
   // no per-frame allocation on the host, with the guest playing
   {
     const cdp = await H.ctx.newCDPSession(hp);
@@ -698,6 +883,220 @@ try {
       gt === 0 && ok && /OPPONENT LEFT/.test(t) && okT, `guest screen ${gt}, host left ${ok}, title ${okT}`);
   }
 
+  // TOGETHER VS CPU: the host chooses it, picks both clubs (the guest sees each pick), the
+  // match-up on both, then a co-op match: the engine's co-op on the host with the guest as P2
+  {
+    await RH.waitFor(() => __pf.app.screen === 0, null, 8000);
+    await RH.toOnline();
+    await RH.press('Enter');
+    await RH.waitFor(() => __pf.net.status === 'room');
+    const code3 = (await RH.ui()).netCode;
+    await RG.toOnline();
+    await RG.press('ArrowDown');
+    await RG.press('Enter');
+    await gp.keyboard.type(code3);
+    await RG.press('Enter');
+    const okM = await RH.waitFor(() => __pf.online.screen === 'mode') && await RG.waitFor(() => __pf.online.screen === 'mode');
+    if (!(await RH.ui()).coop) await RH.press('ArrowDown');
+    const okC = await RG.waitFor(() => __pf.online.ui.coop === true, null, 3000);
+    await RH.press('Enter');
+    const okP = await RH.waitFor(() => __pf.online.screen === 'pick');
+    const okW = await RG.waitFor(() => __pf.online.screen === 'wait' && __pf.online.ui.wait === 'pick');
+    await RG.frames(3);
+    const th0 = await RH.texts(), tg0 = await RG.litTexts();
+    await RH.pal('together-pick');
+    await RG.pal('together-wait');
+    check('TOGETHER VS CPU: the host chooses it (the guest\'s screen follows) and picks your club first (TOGETHER - PICK YOUR TEAM); the guest waits (THE HOST IS PICKING YOUR CLUB)',
+      okM && okC && okP && okW && /TOGETHER - PICK YOUR TEAM/.test(th0) && /TOGETHER VS CPU/.test(tg0) && /YOUR CLUB/.test(tg0) && /THE HOST IS PICKING/.test(tg0),
+      `${okM} ${okC} ${okP} ${okW}`);
+    const at5 = await RH.pickTo(5);
+    await RH.press('Enter');
+    const okP2 = await RH.waitFor(() => __pf.online.screen === 'pick' && __pf.online.ui.role === 1);
+    const okG1 = await RG.waitFor(() => __pf.online.ui.picks[0] === 5, null, 3000);
+    await RG.frames(3);
+    const clubs = await hp.evaluate(() => [__pf.online.edits.clubs[5].name, __pf.online.edits.clubs[12].name]);
+    const th1 = await RH.texts(), tg1 = await RG.litTexts();
+    await RG.pal('together-wait-cpu');
+    check('TOGETHER: then the CPU\'s club (TOGETHER - PICK THE CPU TEAM, your club tagged YOU); the guest sees your club as soon as it is picked (and THE CPU being picked)',
+      at5 && okP2 && okG1 && /TOGETHER - PICK THE CPU TEAM/.test(th1) && /YOU/.test(th1) && tg1.includes(clubs[0]) && /THE CPU/.test(tg1), `${clubs} | ${tg1.slice(0, 160)}`);
+    const at12 = await RH.pickTo(12);
+    await RH.press('Enter');
+    const okV = await RH.waitFor(() => __pf.online.screen === 'vs') && await RG.waitFor(() => __pf.online.screen === 'vs');
+    const uh = await RH.ui(), ug = await RG.ui();
+    const th2 = await RH.litTexts(), tg2 = await RG.litTexts();
+    await RH.pal('together-vs');
+    await RG.pal('together-vs-guest');
+    check('TOGETHER: the match-up on both (ONLINE TOGETHER, HOME - HOST + GUEST v AWAY - CPU, the same clubs, the host\'s DIFFICULTY); the host kicks off, the guest waits',
+      at12 && okV && uh.picks.join() === '5,12' && ug.picks.join() === '5,12' && /ONLINE TOGETHER - MATCH-UP/.test(th2) && /HOME - HOST \+ GUEST/.test(th2) &&
+      /AWAY - CPU/.test(th2) && /DIFFICULTY/.test(th2) && /HOME - HOST \+ GUEST/.test(tg2) && /AWAY - CPU/.test(tg2) && /ENTER - KICK OFF/.test(th2) &&
+      /WAITING FOR THE HOST TO KICK OFF/.test(tg2), `${uh.picks} / ${ug.picks}`);
+    // kick off: the engine's co-op on the host, the same match on the guest
+    await hp.evaluate(() => { __pf.app.onlineHalf = 20; });
+    await RH.press('Enter');
+    const okK = await RG.waitFor(() => __pf.app.screen === 1 && __pf.app.online === 2, null, 6000) && await RH.waitFor(() => __pf.app.screen === 1);
+    await RG.frames(10);
+    const hm = await hp.evaluate(() => {
+      const m = __pf.match, t = m.teams[0];
+      return { engine: m.mode, app: __pf.app.mode, c1: t.ctrl === __pf.input.slots[0], c2: t.h2.ctrl === __pf.input.slots[1], cpu: m.teams[1].ctrl === null,
+        info: m.info.map((x) => x.name).join('-'), coop: __pf.app.onlineSetup.coop, fouls: m.fouls !== null, two: __pf.input.twoPlayer };
+    });
+    const gm = await gp.evaluate(() => {
+      const m = __pf.match, t = m.teams[0];
+      return { coop: t.h2.ctrl !== null, cpu: m.teams[1].ctrl === null, info: m.info.map((x) => x.name).join('-'), hud: __pf.app.hudSide, fouls: m.fouls !== null };
+    });
+    check('TOGETHER kick-off: the host runs the engine\'s co-op (mode 1p, its keys P1, the guest\'s slot team 0\'s second human, team 1 the CPU); the guest builds the same (start says coop)',
+      okK && hm.engine === '1p' && hm.app === 'online' && hm.c1 && hm.c2 && hm.cpu && hm.coop === true && !hm.two && gm.coop && gm.cpu && gm.info === hm.info && gm.hud === -1 && gm.fouls === hm.fouls,
+      JSON.stringify({ hm, gm }));
+    // the guest's HUD at kick-off (both forwards near the centre): P1's WHITE marker, its own
+    // (P2's) YELLOW, as on one computer
+    await RG.pal('coop-guest-kickoff');
+    const mk = await gp.evaluate(async () => {
+      const { PAL_U8, C } = await import('./src/palette.js');
+      const rgb = (i) => (PAL_U8[i * 3] << 16) | (PAL_U8[i * 3 + 1] << 8) | PAL_U8[i * 3 + 2];
+      const W = rgb(C.WHITE), Y = rgb(C.YELLOW);
+      const m = __pf.match, t = m.teams[0], sc = __pf.scene;
+      const shot = () => { sc.alpha = 1; __pf.render(); return __pf.renderer.readFrame(); };
+      const all = shot();
+      const c2 = t.h2.ctrl; t.h2.ctrl = null;
+      const one = shot();
+      const c1 = t.ctrl; t.ctrl = null;
+      const none = shot();
+      t.ctrl = c1; t.h2.ctrl = c2;
+      __pf.render();
+      const camX = sc.camX, camY = sc.camY, w = all.w, h = all.h;
+      const box = (p, A, B) => {
+        const cx = Math.round(p.x) - camX, cy = Math.round(p.y) - camY;
+        let white = 0, yellow = 0, n = 0;
+        for (let y = cy - 48; y < cy; y++) for (let x = cx - 6; x < cx + 14; x++) {
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          const i = ((h - 1 - y) * w + x) * 4;
+          const a = (A.data[i] << 16) | (A.data[i + 1] << 8) | A.data[i + 2];
+          const b = (B.data[i] << 16) | (B.data[i + 1] << 8) | B.data[i + 2];
+          if (a === b) continue;
+          n++; if (a === W) white++; if (a === Y) yellow++;
+        }
+        return { n, white, yellow };
+      };
+      return { p1: box(t.players[t.selected], one, none), p2: box(t.players[t.h2.selected], all, one) };
+    });
+    check('co-op online: the guest\'s HUD has P1\'s WHITE marker and its own YELLOW one (P2\'s, with its 2)',
+      mk.p1.white >= 6 && mk.p1.yellow === 0 && mk.p2.yellow >= 6 && mk.p2.white === 0, `P1 ${JSON.stringify(mk.p1)} P2 ${JSON.stringify(mk.p2)}`);
+    // the guest's keys move P2's player on the host, the host's keys P1's
+    await RH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 8000);
+    await hp.evaluate(() => {
+      const w = window.__co = { v1: 0, v2: 0, n1: 0, n2: 0 };
+      __pf.app.tickHook = (m) => {
+        const t = m.teams[0], s0 = __pf.input.slots[0], s1 = __pf.input.slots[1];
+        if (s1.mx > 0.5) { w.v2 += t.players[t.h2.selected].vx; w.n2++; }
+        if (s0.mx < -0.5) { w.v1 += t.players[t.selected].vx; w.n1++; }
+      };
+    });
+    await gp.keyboard.down('KeyD');
+    await hp.keyboard.down('KeyA');
+    await sleep(1200);
+    await RG.frames(2);
+    await RG.pal('coop-guest-hud');
+    await gp.keyboard.up('KeyD');
+    await hp.keyboard.up('KeyA');
+    const co = await hp.evaluate(() => { __pf.app.tickHook = null; return window.__co; });
+    check('co-op online: the guest\'s RIGHT moves P2\'s player on the host (team 0\'s second human) right, the host\'s LEFT moves P1\'s left, at the same time',
+      co.n2 > 20 && co.n1 > 20 && co.v2 / co.n2 > 20 && co.v1 / co.n1 < -20, `P2 ticks ${co.n2} mean vx ${f1(co.v2 / Math.max(1, co.n2))}, P1 ticks ${co.n1} mean vx ${f1(co.v1 / Math.max(1, co.n1))}`);
+    // full time, the host's side 2 goals up: the 1P / co-op verdict on both
+    await hp.evaluate(async () => {
+      const { ST } = __pf, m = __pf.match, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+      let g = 0;
+      while (m.state !== ST.FULLTIME && g++ < 4000) {
+        m.skip = true;
+        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.5) { m.score[0] = m.score[1] + 2; }
+        __pf.step(3);
+        if (g % 10 === 0) await frame();
+      }
+    });
+    const okR = await RG.waitFor(() => __pf.match.state === __pf.ST.FULLTIME && __pf.match.stateT > 1.7, null, 8000);
+    await RG.frames(5);
+    const tr = await RG.litTexts(), thr = await RH.litTexts();
+    await RG.pal('coop-result-guest');
+    await RH.pal('coop-result-host');
+    check('co-op online: the result on both is the 1P / co-op verdict (YOU WIN!), the host\'s ENTER - REMATCH, the guest\'s THE HOST CHOOSES A REMATCH',
+      okR && /YOU WIN!/.test(tr) && /YOU WIN!/.test(thr) && /THE HOST CHOOSES A REMATCH/.test(tr) && /ENTER - REMATCH/.test(thr), `${tr.slice(0, 120)}`);
+    // the rematch keeps co-op
+    await RH.waitFor(() => __pf.match.stateT >= 2.05, null, 6000);
+    await RH.press('Enter');
+    const okRe = await RG.waitFor(() => __pf.app.screen === 1 && __pf.match.state !== __pf.ST.FULLTIME && __pf.match.teams[0].h2.ctrl !== null && __pf.match.score[0] === 0, null, 6000);
+    check('co-op online: ENTER on the host is a co-op rematch on both', okRe, '');
+    // the guest leaves
+    await RG.press('Escape');
+    await RG.press('KeyQ');
+    await RH.waitFor(() => __pf.app.screen === 7 && __pf.online.screen === 'left', null, 4000);
+    await hp.evaluate(() => __pf.title()); await gp.evaluate(() => __pf.title());
+  }
+
+  // the protocol check: another build on the other computer
+  {
+    // (a) a guest page with another protocol number: both screens say it and leave the room
+    await gp.evaluate(() => { __pf.net.protocol = 3; });
+    await RH.toOnline();
+    await RH.press('Enter');
+    await RH.waitFor(() => __pf.net.status === 'room');
+    const code4 = (await RH.ui()).netCode;
+    await RG.toOnline();
+    await RG.press('ArrowDown');
+    await RG.press('Enter');
+    await gp.keyboard.type(code4);
+    await RG.press('Enter');
+    const okH = await RH.waitFor(() => __pf.online.screen === 'version', null, 5000);
+    const okG = await RG.waitFor(() => __pf.online.screen === 'version', null, 5000);
+    const th = await RH.texts(), tg = await RG.texts();
+    const nh = await RH.ui(), ng = await RG.ui();
+    await RH.pal('version-host');
+    await RG.pal('version-guest');
+    check('protocol: a guest of another build (its number 3, the host\'s 2): both screens say UPDATE THE GAME ON BOTH COMPUTERS (RELOAD THE PAGE ON BOTH; which has the older copy) and leave the room',
+      okH && okG && /UPDATE THE GAME/.test(th) && /ON BOTH COMPUTERS/.test(th) && /RELOAD THE PAGE ON BOTH/.test(th) && /THIS COMPUTER HAS THE OLDER COPY/.test(th) &&
+      /UPDATE THE GAME/.test(tg) && /ON BOTH COMPUTERS/.test(tg) && /THE OTHER COMPUTER HAS AN OLDER COPY/.test(tg) && nh.status === 'idle' && ng.status === 'idle' &&
+      nh.app === 7 && ng.app === 7, `host ${nh.screen}/${nh.status} guest ${ng.screen}/${ng.status}`);
+    await gp.evaluate(() => { __pf.net.protocol = 2; });
+    await RH.press('Enter'); await RG.press('Enter');
+    const back = (await RH.ui()).screen === 'menu' && (await RG.ui()).screen === 'menu';
+    // (b) an older build hosting (a raw client sending what Phase 5's host sent: no hi, hello first)
+    const A = await wsClient();
+    A.json({ t: 'host' });
+    const room = await A.wait((m) => m.t === 'room');
+    await RG.onlineRow(1);
+    await RG.press('Enter');
+    await gp.keyboard.type(room ? room.code : 'ZZZZ');
+    await RG.press('Enter');
+    const joined = await A.wait((m) => m.t === 'guest', 4000);
+    const hi = await A.wait((m) => m.t === 'hi', 2000);
+    A.json({ t: 'hello', edits: '', diff: 2 });
+    const okOld = await RG.waitFor(() => __pf.online.screen === 'version', null, 4000);
+    const leftA = await A.wait((m) => m.t === 'left', 3000);
+    const tOld = await RG.texts();
+    check('protocol: an older build hosting (no hi, its hello first): the guest says UPDATE THE GAME ON BOTH COMPUTERS (the other has the older copy) and leaves (the old host is told left); the guest had said hi with 2',
+      back && room && joined && hi && hi.v === 2 && okOld && leftA && /UPDATE THE GAME/.test(tOld) && /THE OTHER COMPUTER HAS AN OLDER COPY/.test(tOld),
+      `joined ${!!joined} hi ${JSON.stringify(hi)} left ${!!leftA}`);
+    await RG.press('Enter');
+    // (c) an older build joining: it says nothing until the host's pick; the host gives up after 3 s
+    await RH.onlineRow(0);
+    await RH.press('Enter');                       // HOST A MATCH
+    await RH.waitFor(() => __pf.net.status === 'room');
+    const code5 = (await RH.ui()).netCode;
+    const B = await wsClient();
+    B.json({ t: 'join', code: code5 });
+    const jB = await B.wait((m) => m.t === 'joined', 3000);
+    const hiB = await B.wait((m) => m.t === 'hi', 3000);
+    const helloB = await B.wait((m) => m.t === 'hello', 3000);
+    const t0 = Date.now();
+    const okSil = await RH.waitFor(() => __pf.online.screen === 'version', null, 8000);
+    const ms = Date.now() - t0;
+    const leftB = await B.wait((m) => m.t === 'left', 3000);
+    const tSil = await RH.texts();
+    await RH.pal('version-old-guest');
+    check('protocol: an older build joining (silent: Phase 5\'s guest waits for the host\'s pick): the host, which said hi and hello with 2, says UPDATE THE GAME ON BOTH COMPUTERS after about 3 s and leaves',
+      jB && hiB && hiB.v === 2 && helloB && helloB.v === 2 && okSil && ms > 1500 && ms < 6000 && leftB && /UPDATE THE GAME/.test(tSil),
+      `after ${ms} ms, left ${!!leftB}`);
+    await hp.evaluate(() => __pf.title()); await gp.evaluate(() => __pf.title());
+  }
+
   // again, and the host leaves (its tab closes) mid-match: the guest sees OPPONENT LEFT
   {
     await RH.toOnline();
@@ -710,7 +1109,12 @@ try {
     const u0 = await RG.ui();
     await gp.keyboard.type(code2);
     await RG.press('Enter');
+    await RH.waitFor(() => __pf.online.screen === 'mode');
+    if ((await RH.ui()).coop) await RH.press('ArrowUp');       // VERSUS (the host's last choice was TOGETHER)
+    await RG.waitFor(() => __pf.online.screen === 'mode' && __pf.online.ui.coop === false, null, 3000);
+    await RH.press('Enter');
     await RH.waitFor(() => __pf.online.screen === 'pick');
+    await RH.pickTo(3);                                       // the host's cursor starts on its last club
     await RH.press('Enter');
     await RG.waitFor(() => __pf.online.screen === 'pick');
     const sameAsHost = await RG.ui();

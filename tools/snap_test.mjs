@@ -1,0 +1,298 @@
+// Unit test of online play's pure parts (docs/specs/phase6-9-online.md): the snapshot layout
+// (src/online/snap.js), the host's writer and the guest's reader of the protocol 2 fields
+// (co-op's second human, the shoot-out and a penalty in a match, fouls) on real matches, the
+// guest's checks of an untrusted snapshot, and the protocol check in src/online/net.js with a
+// fake WebSocket. No browser, no server, no sockets.
+//
+//   node tools/snap_test.mjs          (npm run test:snap)
+
+import { createMatch, stepMatch, makeInputSlot, stageFoul } from '../src/sim/match.js';
+import { PK, PK_HIST } from '../src/sim/pens.js';
+import { ST } from '../src/sim/defs.js';
+import {
+  createHostSnap, createGuestSnaps, applyExtra, pkFirst, K_SNAP, S_KIND, S_MID, S_HT, S_FRAME,
+  SNAP_FLOATS, EV_MAX, EV_F, PKH_N, X_TIME, X_HALF, X_STATET, X_HALFSEC, X_LASTGOAL, X_SEL0, X_SEL1, X_CHG0, X_CHGV0,
+  X_CHG1, X_CHGV1, X_SHOTS0, X_SHOTS1, X_SAVES0, X_SAVES1, X_GN, X_GTEAM, X_GSCORER, X_GOG, X_GMIN, X_GCHIP,
+  X_FLAGS, X_RPROG, X_SEL0B, X_CHG0B, X_CHGV0B, X_OWNER, X_SHOT, X_PKF, X_PSC0, X_PSC1, X_PKPH, X_PKN,
+  X_PKKT, X_PKTK, X_PKKP, X_PKAIM, X_PKEND, X_PKT0, X_PKT1, X_PKH, X_RKIND, X_FOUL0, X_FOUL1, X_EVN, X_EV,
+} from '../src/online/snap.js';
+import { createNet, PROTOCOL, ROLE } from '../src/online/net.js';
+import { FRAME_FLOATS } from '../src/replay.js';
+
+let failed = 0, passed = 0;
+function check(name, ok, detail) {
+  if (ok) passed++; else failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+}
+
+// ---- 1. the layout -------------------------------------------------------------------------
+{
+  const X = [X_TIME, X_HALF, X_STATET, X_HALFSEC, X_LASTGOAL, X_SEL0, X_SEL1, X_CHG0, X_CHGV0, X_CHG1, X_CHGV1,
+    X_SHOTS0, X_SHOTS1, X_SAVES0, X_SAVES1, X_GN, X_GTEAM, X_GSCORER, X_GOG, X_GMIN, X_GCHIP, X_FLAGS, X_RPROG,
+    X_SEL0B, X_CHG0B, X_CHGV0B, X_OWNER, X_SHOT, X_PKF, X_PSC0, X_PSC1, X_PKPH, X_PKN, X_PKKT, X_PKTK, X_PKKP,
+    X_PKAIM, X_PKEND, X_PKT0, X_PKT1];
+  for (let i = 0; i < 2 * PKH_N; i++) X.push(X_PKH + i);
+  X.push(X_RKIND, X_FOUL0, X_FOUL1, X_EVN);
+  const first = S_FRAME + FRAME_FLOATS;
+  let contiguous = true;
+  for (let i = 0; i < X.length; i++) if (X[i] !== first + i) contiguous = false;
+  check('layout: the extras follow the frame one after another with no gap or overlap, then the event count and the events',
+    contiguous && X_EV === X_EVN + 1 && SNAP_FLOATS === X_EV + EV_MAX * EV_F && new Set(X).size === X.length,
+    `extras ${X.length}, X_EV ${X_EV}, SNAP_FLOATS ${SNAP_FLOATS}`);
+  check('layout: a snapshot is 136 floats (544 bytes) with no events and 256 at most (1 KB)', X_EV === 136 && SNAP_FLOATS === 256, `${X_EV} / ${SNAP_FLOATS}`);
+  check('pkFirst: the HUD\'s window of the latest five kicks', pkFirst(0, 0) === 0 && pkFirst(5, 4) === 0 && pkFirst(6, 5) === 1 && pkFirst(7, 8) === 3 && pkFirst(40, 40) === 35);
+  check('the protocol is 2 (Phase 5\'s build was 1)', PROTOCOL === 2);
+}
+
+// ---- helpers -------------------------------------------------------------------------------------
+// a match like the online host's (versus: both sides human; coop: P2 team 0's second human)
+function hostMatch(coop, extra) {
+  const a = makeInputSlot(), b = makeInputSlot();
+  const o = Object.assign({ mode: coop ? '1p' : '2p', difficulty: 'normal', seed: 4242, ctrl0: a, ctrl1: coop ? null : b, feel: true, halfSeconds: 4 }, extra || {});
+  if (coop) o.ctrl0b = b;
+  return createMatch(o);
+}
+// one snapshot of host match m, through the guest's ring, applied to shadow g (the host's
+// write, the push and gs.apply as main.js does them; the guest's clock is left out: the pair
+// shown is this snapshot, held)
+function relay(m, g, hs, gs, mid) {
+  hs.mid = mid; hs.ht += 1 / 30; hs.flags = 0; hs.prog = 0;
+  const v = hs.write(m, m);
+  const copy = new Float32Array(v);         // what the socket delivers
+  gs.push(copy);
+  gs.a = gs.n - 1; gs.b = gs.n - 1; gs.t = 0;
+  gs.apply(g);
+  return copy;
+}
+function stepTo(m, pred, max) { let n = 0; while (!pred(m) && n++ < max) stepMatch(m); return pred(m); }
+
+// ---- 2. a co-op shoot-out on the guest's shadow ---------------------------------------------------
+{
+  const m = hostMatch(true, { pens: true });
+  const g = hostMatch(true, { pens: true });
+  const hs = createHostSnap(), gs = createGuestSnaps();
+  gs.reset(1);
+  // level at full time: into the shoot-out
+  let n = 0;
+  while (m.state !== ST.PENS && n++ < 40000) {
+    m.skip = true;
+    if (m.half === 2 && m.state === ST.PLAY && m.time < 0.5) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+    stepMatch(m);
+  }
+  relay(m, g, hs, gs, 1);
+  const pensDueSeen = m.state === ST.PENS;
+  // a few kicks in, mid-kick
+  stepTo(m, (x) => x.state !== ST.PENS || (x.pk.n >= 3 && x.pk.phase === PK.AIM), 20000);
+  relay(m, g, hs, gs, 1);
+  const pk = m.pk, gp = g.pk;
+  const same = gp.phase === pk.phase && gp.n === pk.n && gp.kt === pk.kt && gp.taker.gi === pk.taker.gi && gp.keeper.gi === pk.keeper.gi &&
+    gp.humanT === pk.humanT && gp.humanK === pk.humanK && gp.whoT === pk.whoT && gp.whoK === pk.whoK && gp.end === pk.end &&
+    gp.taken[0] === pk.taken[0] && gp.taken[1] === pk.taken[1] && Math.abs(gp.aimY - pk.aimY) < 1e-6 && g.state === ST.PENS &&
+    g.pensScore[0] === m.pensScore[0] && g.pensScore[1] === m.pensScore[1];
+  const k0 = pkFirst(pk.taken[0], pk.taken[1]);
+  let hist = true;
+  for (let t = 0; t < 2; t++) for (let i = 0; i < PKH_N; i++) if (gp.hist[t * PK_HIST + k0 + i] !== pk.hist[t * PK_HIST + k0 + i]) hist = false;
+  const h2 = g.teams[0].h2.selected === m.teams[0].h2.selected && g.teams[0].selected === m.teams[0].selected;
+  check('co-op shoot-out: the guest\'s shadow gets m.pk as the HUD reads it (phase, kicks, kicking side, taker, keeper, humans on duty, P1/P2, aim, end, taken, the shown results, the score)',
+    pensDueSeen && same && hist && h2, JSON.stringify({ n: pk.n, kt: pk.kt, taker: pk.taker.gi, whoT: pk.whoT, whoK: pk.whoK, gTaker: gp.taker.gi, taken: pk.taken }));
+  // to the end of the shoot-out
+  stepTo(m, (x) => x.state === ST.FULLTIME && x.pensDone, 60000);
+  relay(m, g, hs, gs, 1);
+  check('co-op shoot-out: decided on the host -> FULLTIME with pensDone and the shoot-out score on the guest (pensDue gone: matchOver there)',
+    m.pensDone && g.pensDone && !g.pensDue && g.state === ST.FULLTIME && g.pensScore[0] === m.pensScore[0] && g.pensScore[1] === m.pensScore[1] && g.pensScore[0] !== g.pensScore[1],
+    `host ${m.pensScore} guest ${g.pensScore}`);
+}
+
+// ---- 3. co-op: P2's selection and charge ----------------------------------------------------------
+{
+  const m = hostMatch(true), g = hostMatch(true);
+  const hs = createHostSnap(), gs = createGuestSnaps();
+  gs.reset(7);
+  stepTo(m, (x) => x.state === ST.PLAY, 2000);
+  const t0 = m.teams[0];
+  t0.h2.selected = 2; t0.selected = 4;
+  const q = t0.players[2];
+  q.charging = true; q.charge = 0.625;
+  m.ball.owner = q; m.ball.shotId = 17;
+  relay(m, g, hs, gs, 7);
+  const gq = g.teams[0].players[2];
+  check('co-op: P2\'s (the guest\'s) player and its charge, the ball\'s owner and shot reach the shadow',
+    g.teams[0].h2.selected === 2 && g.teams[0].selected === 4 && gq.charging && Math.abs(gq.charge - 0.625) < 1e-6 && g.ball.owner === gq && g.ball.shotId === 17,
+    `h2 ${g.teams[0].h2.selected} charge ${gq.charge} owner ${g.ball.owner && g.ball.owner.gi}`);
+  m.ball.owner = null;
+  relay(m, g, hs, gs, 7);
+  // versus: no second human (-1), the field is left alone on the guest
+  const v = hostMatch(false), vg = hostMatch(false);
+  const vs = createHostSnap(), vgs = createGuestSnaps();
+  vgs.reset(2);
+  const snap = relay(v, vg, vs, vgs, 2);
+  check('versus: no second human (X_SEL0B -1, no charge); the owner cleared on the guest when the host\'s ball has none',
+    snap[X_SEL0B] === -1 && snap[X_CHG0B] === 0 && g.ball.owner === null && snap[X_PKPH] === -1, `${snap[X_SEL0B]} ${snap[X_PKPH]}`);
+}
+
+// ---- 4. fouls: a free kick and a penalty in a match ---------------------------------------------
+{
+  const m = hostMatch(false, { fouls: true, halfSeconds: 60 }), g = hostMatch(false, { fouls: true, halfSeconds: 60 });
+  const hs = createHostSnap(), gs = createGuestSnaps();
+  gs.reset(3);
+  // a free kick (team 0 fouled), then a penalty (team 1 fouled in team 0's area)
+  const force = (pen, ti) => {
+    for (let tries = 0; tries < 60; tries++) {
+      stepTo(m, (x) => x.state === ST.PLAY, 2000);
+      stageFoul(m, pen, ti);
+      for (let k = 0; k < 20 && m.state === ST.PLAY; k++) stepMatch(m);
+      if (m.state === ST.DEAD && m.restart.kind !== 0) return true;
+    }
+    return false;
+  };
+  const fk = force(false, 0);
+  relay(m, g, hs, gs, 3);
+  const fkOk = g.state === ST.DEAD && g.restart.kind === m.restart.kind && g.fouls[0] === m.fouls[0] && g.fouls[1] === m.fouls[1];
+  check('fouls: a free kick - DEAD with the restart\'s kind (the FREE KICK call) and both sides\' foul counts on the guest',
+    fk && m.restart.kind === 1 && fkOk, `kind ${m.restart.kind}/${g.restart.kind} fouls ${m.fouls}/${g.fouls}`);
+  const pen = force(true, 1);
+  relay(m, g, hs, gs, 3);
+  const kind = g.restart.kind;
+  stepTo(m, (x) => x.state === ST.PENALTY && x.pk.phase === PK.AIM, 2000);
+  relay(m, g, hs, gs, 3);
+  check('fouls: a penalty - the PENALTY call, then ST.PENALTY on the guest with the set piece\'s m.pk (the guest\'s side kicks at the goal team 0 defends, a human taker)',
+    pen && kind === 2 && g.state === ST.PENALTY && g.pk.phase === PK.AIM && g.pk.kt === 1 && g.pk.end === m.pk.end && g.pk.end === -1 &&
+    g.pk.taker.gi === m.pk.taker.gi && g.pk.keeper.gi === 0 && g.pk.humanT && g.pk.humanK,
+    `state ${g.state} kt ${g.pk.kt} end ${g.pk.end} taker ${g.pk.taker.gi} humanT ${g.pk.humanT}`);
+  // the strike: PLAY with the ball in flight (pk.flight) on the guest too
+  m.teams[1].ctrl.shoot = true;
+  stepMatch(m); stepMatch(m);
+  m.teams[1].ctrl.shoot = false;
+  stepTo(m, (x) => x.state !== ST.PENALTY, 900);
+  relay(m, g, hs, gs, 3);
+  check('fouls: the kick struck - PLAY with the flight flag and the shot\'s id on the guest (the penalty commentary reads them)',
+    m.state === ST.PLAY && m.pk.flight && g.pk.flight && g.ball.shotId === m.ball.shotId && m.ball.shotId === m.pk.shot,
+    `flight ${m.pk.flight}/${g.pk.flight} shot ${g.ball.shotId}/${m.pk.shot}`);
+}
+
+// ---- 5. an untrusted snapshot -------------------------------------------------------------------
+{
+  const errs = [];
+  let guarded = true, ranges = true;
+  let seed = 99;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const junk = () => { const r = rnd(); return r < 0.1 ? NaN : r < 0.2 ? -1 : r < 0.3 ? 1e9 : r < 0.4 ? -1e9 : r < 0.5 ? 3.7 : (rnd() * 40 - 10) | 0; };
+  for (let k = 0; k < 400; k++) {
+    const coop = (k & 1) === 0, withPk = (k & 2) === 0;
+    const g = hostMatch(coop, withPk ? { pens: true, fouls: true } : {});
+    const R = new Float32Array(SNAP_FLOATS);
+    for (let i = 0; i < R.length; i++) R[i] = junk();
+    R[S_KIND] = K_SNAP;
+    // half the time a state that needs m.pk
+    g.state = (k & 4) === 0 ? ST.PENS : ST.PENALTY;
+    try { applyExtra(g, R, 0); } catch (e) { errs.push(e.message); continue; }
+    const pk = g.pk;
+    if ((g.state === ST.PENS || g.state === ST.PENALTY) && (pk === null || pk.taker === null)) guarded = false;
+    if (pk !== null && pk.taker !== null) {
+      if (!(pk.kt === 0 || pk.kt === 1) || !(pk.whoT === 0 || pk.whoT === 1) || !(pk.whoK === 0 || pk.whoK === 1)) ranges = false;
+      if (!(pk.taken[0] >= 0 && pk.taken[0] <= 255) || !(pk.aimY >= -1 && pk.aimY <= 1) || g.players.indexOf(pk.taker) < 0 || g.players.indexOf(pk.keeper) < 0) ranges = false;
+    }
+    const h2 = g.teams[0].h2.selected;
+    if (!(h2 >= 0 && h2 < 5) || !(g.restart.kind >= 0 && g.restart.kind <= 2)) ranges = false;
+    if (g.ball.owner !== null && g.players.indexOf(g.ball.owner) < 0) ranges = false;
+    if (!g.pens && (g.pensDue || g.pensDone)) ranges = false;
+  }
+  check('an untrusted snapshot (400 of junk: NaN, huge, negative, fractional): applied without a throw', errs.length === 0, errs.slice(0, 2).join(' | '));
+  check('...a PENS / PENALTY state is never left on a match with no usable m.pk (it shows as a dead ball)', guarded);
+  check('...indexes and counts stay in range (kicking side, P1/P2, taken, aim, taker / keeper / owner are the match\'s players, the restart kind, pensDue only with pens)', ranges);
+  // a short message is refused by push (as before)
+  const gs = createGuestSnaps();
+  gs.reset(5);
+  const short = new Float32Array(X_EV - 1); short[S_KIND] = K_SNAP; short[S_MID] = 5;
+  const lying = new Float32Array(X_EV); lying[S_KIND] = K_SNAP; lying[S_MID] = 5; lying[X_EVN] = 3;   // claims 3 events, has none
+  const other = new Float32Array(X_EV); other[S_KIND] = K_SNAP; other[S_MID] = 4;
+  check('push: a snapshot shorter than the extras, one claiming events it lacks, or another match\'s, is dropped',
+    !gs.push(short) && !gs.push(lying) && !gs.push(other) && gs.n === 0);
+}
+
+// ---- 6. the protocol check (net.js, a fake WebSocket) --------------------------------------------
+{
+  class FakeWS {
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; this.closed = false; FakeWS.last = this; }
+    send(d) { this.sent.push(d); }
+    close() { this.closed = true; this.readyState = 3; }
+    open() { this.readyState = 1; this.onopen && this.onopen(); }
+    msg(o) { this.onmessage && this.onmessage({ data: typeof o === 'string' || o instanceof ArrayBuffer ? o : JSON.stringify(o) }); }
+  }
+  const sentJson = (ws) => ws.sent.filter((d) => typeof d === 'string').map((d) => JSON.parse(d));
+  const mk = () => createNet({ WebSocket: FakeWS, url: 'ws://127.0.0.1:1/ws' });
+  const snapBin = () => { const a = new Float32Array(X_EV); a[S_KIND] = K_SNAP; a[S_MID] = 1; a[S_HT] = 0.5; return a.buffer; };
+
+  // a guest and a host of the same build
+  {
+    const n = mk();
+    n.join('ABCD');
+    const ws = FakeWS.last;
+    ws.open();
+    ws.msg({ t: 'joined', code: 'ABCD' });
+    const hi = sentJson(ws).find((m) => m.t === 'hi');
+    n.snaps.reset(1);
+    ws.msg(snapBin());                       // before the host's hi: not read
+    const before = n.snaps.got;
+    ws.msg({ t: 'hi', v: PROTOCOL });
+    ws.msg({ t: 'hello', v: PROTOCOL, edits: 'x', diff: 2 });
+    ws.msg(snapBin());
+    check('guest: says hi with its protocol as soon as it is paired; the host\'s hi (the same number) passes the check; lobby messages then reach the inbox',
+      hi && hi.v === PROTOCOL && n.status === 'paired' && n.peerV === PROTOCOL && n.inbox.length === 1 && n.inbox[0].t === 'hello' && !ws.closed, JSON.stringify(n.inbox));
+    check('guest: a snapshot before the check is not read, one after it is', before === 0 && n.snaps.got === 1, `${before} ${n.snaps.got}`);
+  }
+  // another protocol number
+  {
+    const n = mk();
+    n.join('ABCD');
+    const ws = FakeWS.last;
+    ws.open();
+    ws.msg({ t: 'joined', code: 'ABCD' });
+    ws.msg({ t: 'hi', v: PROTOCOL + 1 });
+    ws.msg({ t: 'hello', v: PROTOCOL + 1, edits: 'x', diff: 2 });
+    check('another protocol (the host\'s hi says 3): status version, peerV 3, the socket closed, nothing in the inbox',
+      n.status === 'version' && n.peerV === PROTOCOL + 1 && ws.closed && n.inbox.length === 0, `${n.status} ${n.peerV}`);
+    n.leave();
+    check('...leave() clears it (idle, peerV -1)', n.status === 'idle' && n.peerV === -1);
+  }
+  // an older build: no hi, its first message is hello (a guest) or pick (a host's guest)
+  {
+    const n = mk();
+    n.join('ABCD');
+    const ws = FakeWS.last;
+    ws.open();
+    ws.msg({ t: 'joined', code: 'ABCD' });
+    ws.msg({ t: 'hello', edits: 'x', diff: 2 });
+    const g = { s: n.status, v: n.peerV, closed: ws.closed };
+    const h = mk();
+    h.host();
+    const hw = FakeWS.last;
+    hw.open();
+    hw.msg({ t: 'room', code: 'WXYZ', urls: [] });
+    hw.msg({ t: 'guest' });
+    const hhi = sentJson(hw).find((m) => m.t === 'hi');
+    hw.msg({ t: 'pick', id: 3 });
+    check('an older build (no hi; protocol 1): a guest whose host\'s first message is hello, a host whose guest\'s first is pick - both version, peerV 0, the room left',
+      g.s === 'version' && g.v === 0 && g.closed && h.role === ROLE.HOST && hhi && hhi.v === PROTOCOL && h.status === 'version' && h.peerV === 0 && hw.closed,
+      JSON.stringify({ g, h: [h.status, h.peerV] }));
+    // a hi with a bad number, a later hi ignored
+    const b = mk();
+    b.join('ABCD');
+    const bw = FakeWS.last;
+    bw.open();
+    bw.msg({ t: 'joined', code: 'ABCD' });
+    bw.msg({ t: 'hi', v: '2' });
+    const c = mk();
+    c.join('ABCD');
+    const cw = FakeWS.last;
+    cw.open();
+    cw.msg({ t: 'joined', code: 'ABCD' });
+    cw.msg({ t: 'hi', v: PROTOCOL });
+    cw.msg({ t: 'hi', v: 9 });
+    check('a hi whose number is not an integer is a mismatch (peerV 0); a second hi after the check is ignored',
+      b.status === 'version' && b.peerV === 0 && c.status === 'paired' && c.peerV === PROTOCOL && c.inbox.length === 0);
+  }
+}
+
+console.log(`\n${passed}/${passed + failed} checks passed${failed ? `, ${failed} FAILED` : ''}.`);
+process.exit(failed ? 1 : 0);
