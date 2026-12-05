@@ -596,9 +596,9 @@ try {
       mh.info === mg.info && mh.halfSeconds === 20 && mg.halfSeconds === 20 && mh.cond === mg.cond && mh.cond.startsWith('RAIN'),
       `host ${mh.info} ${mh.cond}, guest ${mg.info} ${mg.cond}`);
     const lanH = await hp.evaluate(() => ({ via: __pf.net.viaCloud, lan: __pf.net.triedLan, cloud: __pf.net.triedCloud, inMatch: __pf.net.inMatch }));
-    const lanG = await gp.evaluate(() => ({ via: __pf.net.viaCloud, cloud: __pf.net.triedCloud, delay: __pf.net.snaps.delay, rtt: __pf.net.rtt }));
-    check('the LAN server\'s pages: their own /ws, first (viaCloud false, the cloud never tried though __pfRelay is set); the guest shows the match 0.1 s behind; inMatch on',
-      lanH.via === false && lanH.lan && !lanH.cloud && lanH.inMatch && lanG.via === false && !lanG.cloud && lanG.delay === 0.1, JSON.stringify({ lanH, lanG }));
+    const lanG = await gp.evaluate(() => ({ via: __pf.net.viaCloud, cloud: __pf.net.triedCloud, delay: __pf.net.snaps.delay, adapt: __pf.net.snaps.adapt, rtt: __pf.net.rtt }));
+    check('the LAN server\'s pages: their own /ws, first (viaCloud false, the cloud never tried though __pfRelay is set); the guest\'s delay starts at 0.1 s and adapts (no higher on a calm link); inMatch on',
+      lanH.via === false && lanH.lan && !lanH.cloud && lanH.inMatch && lanG.via === false && !lanG.cloud && lanG.adapt === true && lanG.delay <= 0.1 && lanG.delay >= 0.035, JSON.stringify({ lanH, lanG }));
   }
 
   // the guest's input moves team 1's player on the host
@@ -978,7 +978,7 @@ try {
       await new Promise((r) => setTimeout(r, 2000));
       return { snaps: (__pf.hostSnap.sent - s0) / ((performance.now() - t0) / 1000), fps: (__pf.app.frames - f0) / ((performance.now() - t0) / 1000) };
     });
-    check('the host sends about 30 snapshots a second', rate.snaps > 25 && rate.snaps < 34, `${f1(rate.snaps)} snapshots/s at ${f1(rate.fps)} fps`);
+    check('the host sends a snapshot every frame up to 60 a second', rate.snaps > 0.85 * Math.min(rate.fps, 60) && rate.snaps < 64, `${f1(rate.snaps)} snapshots/s at ${f1(rate.fps)} fps`);
     await cdp.detach();
   }
 
@@ -1317,13 +1317,13 @@ try {
     await CG.page.keyboard.up('KeyD');
     await sleep(300);
     const s1 = await CG.page.evaluate(() => __pf.net.snaps.got), i1 = await CH.page.evaluate(() => __pf.net.remote.got);
-    const gd = await CG.page.evaluate(() => ({ delay: __pf.net.snaps.delay, via: __pf.net.viaCloud, inMatch: __pf.net.inMatch, mode: __pf.app.mode }));
+    const gd = await CG.page.evaluate(() => ({ delay: __pf.net.snaps.delay, adapt: __pf.net.snaps.adapt, jitter: __pf.net.snaps.jitter, via: __pf.net.viaCloud, inMatch: __pf.net.inMatch, mode: __pf.app.mode }));
     const mh = await matchState(CH.page), mg = await matchState(CG.page);
     await RCG.pal('match');
-    check('static site + relay: a short match - snapshots reach the guest (about 30 a second) and its input the host (RIGHT held moves team 1: mx 1); same clubs and clock',
-      okK && s1 - s0 > 20 && i1 - i0 > 5 && held === 1 && mh.info === mg.info && Math.abs(mh.time - mg.time) < 1, `snapshots +${s1 - s0}, inputs +${i1 - i0}, mx ${held}, ${mh.info} / ${mg.info}`);
-    check('static site + relay: the guest shows the match 0.15 s behind (gs.delay DELAY_CLOUD, set at its kick-off through the cloud)',
-      gd.delay === 0.15 && gd.via === true && gd.inMatch === true && gd.mode === 'guest', JSON.stringify(gd));
+    check('static site + relay: a short match - snapshots reach the guest (about 60 a second) and its input the host (RIGHT held moves team 1: mx 1); same clubs and clock',
+      okK && s1 - s0 > 50 && i1 - i0 > 5 && held === 1 && mh.info === mg.info && Math.abs(mh.time - mg.time) < 1, `snapshots +${s1 - s0}, inputs +${i1 - i0}, mx ${held}, ${mh.info} / ${mg.info}`);
+    check('static site + relay: the guest\'s delay starts at 0.15 s through the cloud and adapts to the measured jitter (lower on a calm link, never under 35 ms)',
+      gd.adapt === true && gd.delay < 0.15 && gd.delay >= 0.035 && gd.jitter >= 0 && gd.via === true && gd.inMatch === true && gd.mode === 'guest', JSON.stringify(gd));
     // the guest leaves: OPPONENT LEFT on the host
     await RCG.press('Escape');
     await RCG.press('KeyQ');

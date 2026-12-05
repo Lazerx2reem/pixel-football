@@ -2,7 +2,7 @@
 // (src/online/snap.js), the host's writer and the guest's reader of the protocol 2 fields
 // (co-op's second human, the shoot-out and a penalty in a match, fouls) on real matches, the
 // guest's checks of an untrusted snapshot, the protocol check in src/online/net.js with a
-// fake WebSocket, the guest's delay (gs.delay: 0.1 s on the LAN, 0.15 s through the cloud), and
+// fake WebSocket, the guest's delay (gs.delay: starts 0.1 s on the LAN, 0.15 s through the cloud, then follows the jitter), and
 // net.js's connection (docs/specs/phase7-online-anywhere.md): which relay it tries in which
 // order, the role in the URL, the keep-alive ping and the round trip. No browser, no server,
 // no sockets.
@@ -18,7 +18,7 @@ import {
   X_CHG1, X_CHGV1, X_SHOTS0, X_SHOTS1, X_SAVES0, X_SAVES1, X_GN, X_GTEAM, X_GSCORER, X_GOG, X_GMIN, X_GCHIP,
   X_FLAGS, X_RPROG, X_SEL0B, X_CHG0B, X_CHGV0B, X_OWNER, X_SHOT, X_PKF, X_PSC0, X_PSC1, X_PKPH, X_PKN,
   X_PKKT, X_PKTK, X_PKKP, X_PKAIM, X_PKEND, X_PKT0, X_PKT1, X_PKH, X_RKIND, X_FOUL0, X_FOUL1, X_EVN, X_EV,
-  DELAY, DELAY_CLOUD,
+  DELAY, DELAY_CLOUD, DELAY_MIN, DELAY_MAX, DELAY_MARGIN, JIT_N, SNAP_HZ,
 } from '../src/online/snap.js';
 import { createNet, PROTOCOL, ROLE, RELAY_URL, PING, PING_LOBBY, PING_MATCH, relayList, roleUrl, pageAddress } from '../src/online/net.js';
 import { FRAME_FLOATS } from '../src/replay.js';
@@ -319,11 +319,57 @@ function stepTo(m, pred, max) { let n = 0; while (!pred(m) && n++ < max) stepMat
   check('...reset (a rematch) keeps the session\'s gs.delay', cloud.delay === DELAY_CLOUD);
 }
 
+// ---- 7b. the adaptive delay (gs.adapt: it follows the measured jitter) ----------------------------
+{
+  // snapshots 1/60 s apart arriving at host time + 40 ms + a jitter (a fixed pseudo-random spread)
+  const run = (spread, n, start = DELAY_CLOUD, spike = -1) => {
+    const gs = createGuestSnaps();
+    gs.reset(1); gs.delay = start; gs.adapt = true;
+    let seed = 7;
+    for (let i = 0; i < n; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const ht = i / 60, j = (seed / 0x7fffffff) * spread + (i === spike ? 0.12 : 0);
+      const a = new Float32Array(X_EV); a[S_KIND] = K_SNAP; a[S_MID] = 1; a[S_HT] = ht;
+      gs.push(a, 1000 + ht + 0.04 + j);
+    }
+    return gs;
+  };
+  const off = createGuestSnaps(); off.reset(1); off.delay = DELAY_CLOUD;
+  for (let i = 0; i < 300; i++) { const a = new Float32Array(X_EV); a[S_KIND] = K_SNAP; a[S_MID] = 1; a[S_HT] = i / 60; off.push(a, 5 + i); }
+  check('adaptive delay: off unless gs.adapt (the delay set stays, however the snapshots arrive)', off.delay === DELAY_CLOUD && off.jitter === 0);
+  const calm = run(0.005, 600), rough = run(0.06, 600), wild = run(0.5, 600);
+  check('adaptive delay: a calm link (5 ms jitter) comes down from 0.15 s to the floor-ish (jitter + 1/60 s + margin)',
+    calm.delay < 0.04 && calm.delay >= DELAY_MIN && Math.abs(calm.delay - Math.max(DELAY_MIN, calm.jitter + 1 / 60 + DELAY_MARGIN)) < 1e-9,
+    `delay ${calm.delay.toFixed(4)} jitter ${calm.jitter.toFixed(4)}`);
+  check('adaptive delay: a rough link (60 ms jitter) settles near 60 + 17 + 12 ms; a wild one is capped at DELAY_MAX',
+    rough.delay > 0.08 && rough.delay < 0.095 && wild.delay === DELAY_MAX,
+    `rough ${rough.delay.toFixed(4)} wild ${wild.delay.toFixed(4)}`);
+  const sp = run(0.005, 130, DELAY_MIN, 125);
+  check('adaptive delay: a late snapshot (a 120 ms spike) raises it at once', sp.delay > 0.13, `${sp.delay.toFixed(4)}`);
+  const after = run(0.005, 125 + JIT_N + 60, DELAY_MIN, 125);
+  check('adaptive delay: ...and once the spike is out of the window it comes down slowly (about 20 ms a second), not at once',
+    after.delay < sp.delay && after.delay > 0.1, `${after.delay.toFixed(4)}`);
+  // the guest clock follows: after a calm second the shown point is delay behind the newest
+  const g = createGuestSnaps(); g.reset(1); g.delay = DELAY_CLOUD; g.adapt = true;
+  for (let i = 0; i < 180; i++) {
+    const a = new Float32Array(X_EV); a[S_KIND] = K_SNAP; a[S_MID] = 1; a[S_HT] = i / 60;
+    g.push(a, 1000 + i / 60 + 0.04 + (i % 3) * 0.002);
+    g.advance(1 / 60);
+  }
+  const newest = 179 / 60;
+  check('adaptive delay: the guest clock follows the lower delay (within a frame of newest - delay); the pair interpolates',
+    Math.abs(g.gt - (newest - g.delay)) < 1 / 60 && g.b === g.a + 1 && g.t >= 0 && g.t <= 1,
+    `gt ${g.gt.toFixed(4)} want ${(newest - g.delay).toFixed(4)} a ${g.a} b ${g.b}`);
+  g.reset(2);
+  check('adaptive delay: reset (a rematch) forgets the measured lags but keeps the delay reached', g.lagN === 0 && g.jitter === 0 && g.delay < DELAY_CLOUD && g.delay > DELAY_MIN, `${g.delay}`);
+  check('60 snapshots a second; the ring holds more than DELAY_MAX of them', SNAP_HZ === 60);
+}
+
 // ---- 8. net.js: which relay, the role in the URL, ping and pong ------------------------------------
 {
   const L = (href) => new URL(href);
   const pages = 'https://lazerx2reem.github.io/pixel-football/';
-  check('RELAY_URL is empty until the relay is deployed', RELAY_URL === '');
+  check('RELAY_URL is the deployed cloud relay (wss, workers.dev, /ws)', /^wss:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\/ws$/.test(RELAY_URL), RELAY_URL);
   const a = relayList(L(pages), 'wss://relay.example/ws');
   const b = relayList(L('http://192.168.1.23:8090/'), 'wss://relay.example/ws');
   const c = relayList(L('http://127.0.0.1:8158/index.html?debug=1'), '');

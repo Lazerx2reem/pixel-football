@@ -46,7 +46,7 @@ const RESULT_OK = RESULT_DELAY + OK_GUARD;   // ... and before it takes OK (ENTE
 const TOAST_TIME = 2;           // seconds each ACHIEVEMENT! toast stays up
 const NO_TOASTS = [];
 const FT_RING = 256;
-const SNAP_DT = 1 / SNAP_HZ - 0.004;   // s between the online host's snapshots (every 2nd frame at 60 fps)
+const SNAP_DT = 1 / SNAP_HZ - 0.004;   // s between the online host's snapshots (every frame at 60 fps)
 
 const canvas = document.getElementById('game');
 const msgEl = document.getElementById('msg');
@@ -753,7 +753,8 @@ async function boot() {
     app.match = createMatch(o);
     kickoff(app.match);
     net.snaps.reset(s.mid);
-    net.snaps.delay = net.viaCloud ? DELAY_CLOUD : DELAY;   // more of a buffer over the internet
+    net.snaps.delay = net.viaCloud ? DELAY_CLOUD : DELAY;   // a start; then it follows the measured jitter
+    net.snaps.adapt = true;
     guestIn.reset();
     app.guestEvPending = false;
     scene.snap(app.match, focusOf(app.match));
@@ -781,7 +782,7 @@ async function boot() {
     net.sendBin(hostSnap.write(m, app.replay ? replay.view : m));
   }
 
-  // Guest, once per frame: the shadow match from the snapshots (DELAY behind the newest), their
+  // Guest, once per frame: the shadow match from the snapshots (gs.delay behind the newest), their
   // events (sounds, the goal flash, the commentary), the camera, and the guest's input to the
   // host (a 60 Hz tick of its own: input.tick() and the camera, never the sim).
   function guestFrame() {
