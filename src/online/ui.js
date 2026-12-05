@@ -17,7 +17,8 @@
 //     edits                 the clubs both players pick from (the host's own edits)
 //   }
 //
-// Lobby messages (JSON, passed on by the server; net.js sends and checks { t: 'hi', v } first):
+// Lobby messages (JSON, passed on by the relay - the LAN server or the cloud one; net.js sends
+// and checks { t: 'hi', v } first):
 //   host -> guest  { t: 'hello', v, edits, diff }   the host's protocol, clubs (src/teams/teams.js
 //                                                   text) and title difficulty (the CPU's level)
 //                  { t: 'mode', coop, done }        VERSUS (coop false) / TOGETHER VS CPU, on every

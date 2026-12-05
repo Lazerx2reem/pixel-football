@@ -144,6 +144,12 @@ for (const n of [0, 1, 125, 126, 127, 65535, 65536, 70000]) {
   check('handshake: a missing key is refused (400)', checkHandshake(req({ 'sec-websocket-key': undefined })).status === 400);
   check('handshake: a key that is not 16 bytes is refused (400)', checkHandshake(req({ 'sec-websocket-key': 'c2hvcnQ=' })).status === 400);
   check('handshake: another site\'s Origin is refused (403)', checkHandshake(req({ origin: 'http://evil.example' })).status === 403);
+  // --allow-origin: the game served by another server on this computer (tests' python page)
+  const allow = ['http://127.0.0.1:8158'];
+  check('handshake: an Origin on the allow list is accepted (server.mjs --allow-origin)', checkHandshake(req({ origin: 'http://127.0.0.1:8158' }), allow).ok);
+  check('handshake: ...only that exact one: another port, another site still 403; no list: 403',
+    checkHandshake(req({ origin: 'http://127.0.0.1:8159' }), allow).status === 403 && checkHandshake(req({ origin: 'http://evil.example' }), allow).status === 403 &&
+    checkHandshake(req({ origin: 'http://127.0.0.1:8158' })).status === 403);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

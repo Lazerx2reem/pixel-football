@@ -12,8 +12,8 @@ python3 -m http.server 8080
 ```
 
 Any static file server works. Opening `index.html` straight from disk does not, because
-browsers block ES modules on `file://`. To play a friend on another computer, start it with
-`npm run server` instead (see Online).
+browsers block ES modules on `file://`. To play a friend on another computer, use **EXTRAS →
+ONLINE** (see Online).
 
 ## Controls
 
@@ -592,27 +592,15 @@ NEW CUP asks before replacing it.
   re-rolled; such a score shows in orange. Cup matches count in the records like any
   other (1 PLAYER, CO-OP or 2 PLAYERS).
 
-## Online (two players on the same Wi-Fi)
+## Online (two players, anywhere)
 
-Two computers (or a computer and a tablet or phone) on the same Wi-Fi can play each other.
-One of you hosts: that computer runs the game's own small server, which needs Node 18 or
-later and nothing else (no `npm install`; it is `server/server.mjs`, Node's built-ins only).
+Two people on two devices (computers, tablets or phones) can play each other from the
+website, with nothing to install or run: in different homes, or on the same Wi-Fi. The two
+games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay)).
 
-```sh
-npm run server
-```
-
-It prints the addresses to open, for example:
-
-```
-Floodlight Fives server listening on 0.0.0.0:8090
-  On this computer:    http://localhost:8090
-  Friend on your Wi-Fi: http://192.168.1.23:8090
-```
-
-1. The host opens the first address, picks **EXTRAS → ONLINE → HOST A MATCH** and gets a
-   four-letter code.
-2. The friend opens the second address on their own device, picks **EXTRAS → ONLINE → JOIN A
+1. One of you opens the game and picks **EXTRAS → ONLINE → HOST A MATCH**, and gets a
+   four-letter code. The screen also shows the game's address, for the friend.
+2. The friend opens the same game on their own device, picks **EXTRAS → ONLINE → JOIN A
    MATCH** and types the code.
 3. The host chooses the mode, and the friend's screen follows the choice:
    - **VERSUS**: the host picks a club, then the friend picks one, and you play each other.
@@ -621,11 +609,13 @@ Floodlight Fives server listening on 0.0.0.0:8090
 4. Both see the match-up; the host chooses the weather, the time of day and the pitch (grass
    or the cage) and kicks off.
 
-- **Playing.** The host's computer runs the match. The friend's screen shows it about a tenth
-  of a second behind and sends the friend's keys back, so each of you plays with player 1's
-  controls on your own device: the keyboard (WASD or the arrows), a pad, or touch. The host's
-  goal replays play on both screens. Together, the host is P1 (the WHITE marker with a 1) and
-  the friend P2 (YELLOW, with a 2), as when two play together on one computer.
+- **Playing.** The host's computer runs the match. The friend's screen shows it a moment
+  behind (a tenth of a second on the same Wi-Fi, 0.15 s through the relay) and sends the
+  friend's keys back, so each of you plays with player 1's controls on your own device: the
+  keyboard (WASD or the arrows), a pad, or touch. The lobby shows the connection's round trip
+  (PING 48 MS). The host's goal replays play on both screens. Together, the host is P1 (the
+  WHITE marker with a 1) and the friend P2 (YELLOW, with a 2), as when two play together on
+  one computer.
 - **Shoot-outs and fouls** follow the host's settings (**SHOOT-OUTS**, **FOULS**). A level
   match goes to penalties on both screens, and each of you takes your own kicks and keeps your
   own goal with your keys (together, you share your side's kicks and saves as on one
@@ -641,8 +631,31 @@ Floodlight Fives server listening on 0.0.0.0:8090
   If one has an older copy (a page or an installed app cached from before an update), both say
   UPDATE THE GAME ON BOTH COMPUTERS and leave the room: reload the page on both (close and
   reopen an installed app), then host and join again.
-- **The server is needed.** Served any other way (`python3 -m http.server`, GitHub Pages),
-  ONLINE says START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE.
+- **No connection.** If the relay cannot be reached (no internet, or its free daily allowance
+  used up, see below), ONLINE says CAN'T REACH THE GAME SERVER.
+
+### Same Wi-Fi with no internet: `npm run server` (optional)
+
+The game also has its own small server for playing over a Wi-Fi with no internet (or with no
+relay set up). One computer runs it; it needs Node 18 or later and nothing else (no
+`npm install`; it is `server/server.mjs`, Node's built-ins only).
+
+```sh
+npm run server
+```
+
+It prints the addresses to open, for example:
+
+```
+Floodlight Fives server listening on 0.0.0.0:8090
+  On this computer:    http://localhost:8090
+  Friend on your Wi-Fi: http://192.168.1.23:8090
+```
+
+The host opens the first address and the friend the second; then HOST and JOIN as above (the
+host's screen shows the address for the friend). A page this server served uses it first and
+the relay only if it does not answer, so both players must open the server's addresses.
+
 - **macOS** may ask, the first time, whether Node may accept incoming network connections.
   Your friend can only connect if you allow it. That is your choice; you can change the
   answer later in the macOS firewall settings.
@@ -650,9 +663,42 @@ Floodlight Fives server listening on 0.0.0.0:8090
   only the game's own files, logs nothing about the players and stores nothing.
   `npm run server -- --port 9000` picks another port; `npm run server -- --host 127.0.0.1`
   keeps it to this computer only.
-- **A friend somewhere else** (not on your Wi-Fi) cannot reach it as it is. That needs port
-  forwarding on your router, or the server hosted somewhere public. Both open a computer to
-  the internet, so it is your call; nothing in the project does either for you.
+- **A friend somewhere else** cannot reach this server as it is (that would need port
+  forwarding on your router); use the website and the relay instead.
+
+### The relay (`relay/`)
+
+`relay/` is the cloud relay: a Cloudflare Worker with one Durable Object per room (the
+WebSocket Hibernation API). It only passes the two players' messages to each other; it serves
+no files, logs nothing about the players and stores nothing (a room's only storage is a
+30-minute timer that closes a room nobody joined). It speaks the same protocol as
+`npm run server`, and only accepts pages from the game's site and from `localhost` /
+`127.0.0.1` (development). It is not part of the game's cached files.
+
+```sh
+cd relay
+npm install          # wrangler, into relay/node_modules only
+npm run dev          # the relay on http://127.0.0.1:8787 (this computer only)
+```
+
+To try the game against it locally, open the game on `http://localhost:...` and set
+`window.__pfRelay = 'ws://127.0.0.1:8787/ws'` in the console before hosting. `node
+tools/relay_test.mjs --live ws://127.0.0.1:8787/ws` runs the pairing, relaying, ping and
+leaving checks against it.
+
+**Deploying** (once, by the owner of a Cloudflare account; the free plan is enough):
+
+1. `cd relay`, then `npx wrangler login` (opens the browser to sign in), then `npm run deploy`.
+2. Wrangler prints the Worker's address, for example
+   `https://floodlight-fives-relay.<account>.workers.dev`.
+3. Put that address in `RELAY_URL` in `src/online/net.js`, as
+   `wss://floodlight-fives-relay.<account>.workers.dev/ws`, bump `VERSION` in `sw.js`, and
+   push: the website then plays online with nothing to run.
+
+**The free plan's limits** (Workers Free: 100,000 Durable Object requests and 13,000 GB-s a
+day) come to about 10 hours of online matches a day in total, across everyone using the
+relay. Past that, new connections fail until 00:00 UTC and the game says CAN'T REACH THE GAME
+SERVER; `npm run server` still works on a Wi-Fi.
 
 ## Deploy to GitHub Pages
 
@@ -696,8 +742,9 @@ src/
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
-  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to the game server and
-                 the protocol check, snap.js the host's snapshots (the replay frame layout + HUD
+  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to a relay (the page's
+                 own server, else the cloud relay) and the protocol check, snap.js the host's
+                 snapshots (the replay frame layout + HUD
                  + co-op, shoot-out, penalty and foul fields + events, 30 a second, binary) and
                  the guest's input, ui.js / screens.js the lobby (VERSUS / TOGETHER VS CPU)
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
@@ -743,6 +790,10 @@ src/
 server/          online play's server (npm run server; not part of the cached app)
   server.mjs     serves the game's files and pairs two players in rooms of 2 (4-letter codes)
   ws.mjs         a minimal WebSocket (RFC 6455): handshake, frames, masking, ping, close
+relay/           the cloud relay: a Cloudflare Worker (not part of the cached app; see Online)
+  room.js        the Worker's fetch and the Room Durable Object (pure: runs under Node in tests)
+  worker.js      the Worker's entry: room.js with the Workers runtime's classes
+  wrangler.jsonc its Cloudflare configuration (the ROOM binding, the SQLite migration)
 assets/
   atlas.json     art override: where the generated players sit in atlas.png
   atlas.png      the generated players, eight kits
@@ -762,7 +813,8 @@ tools/
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
   career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
   ws_test.mjs          the online server's WebSocket framing (npm run test:ws)
-  snap_test.mjs        online play's snapshot layout and the protocol check, under Node (npm run test:snap)
+  snap_test.mjs        online play's snapshot layout, the protocol check and net.js's connection, under Node (npm run test:snap)
+  relay_test.mjs       the cloud relay under Node with fakes of the Workers runtime (npm run test:relay; --live <ws url>)
   online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
@@ -846,7 +898,8 @@ npm run test:controls            # the key bindings: CONTROLS screen, rebound ke
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
 npm run test:music               # the title and menu music; writes .playtest/music/title.wav and menus.wav
 npm run test:ws                  # the online server's WebSocket framing, under a second
-npm run test:snap                # online play's snapshots (co-op, shoot-outs, fouls) and the protocol check
+npm run test:snap                # online play's snapshots (co-op, shoot-outs, fouls), the protocol check, net.js's relays and ping
+npm run test:relay               # the cloud relay (relay/) under Node, no network, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
 ```
@@ -893,8 +946,9 @@ prompts, costs and the log of every generation.
 
 - Needs WebGL2. Without it the page shows a message instead of the game.
 - No fouls or offside, and restarts are simple resets, by design.
-- Online play is for two players, and needs the host's computer running `npm run server`; a
-  friend outside your Wi-Fi needs port forwarding or hosting (see Online).
+- Online play is for two players. It goes through the cloud relay once it is deployed (its
+  free plan allows about 10 hours of matches a day in total); until then, and on a Wi-Fi with
+  no internet, the host's computer runs `npm run server` (see Online).
 - Career mode has injuries, suspensions (from bookings drawn after each match, not shown
   as cards on the pitch), contracts and a youth academy, but no loans and no substitutions
   during a match. One save slot.

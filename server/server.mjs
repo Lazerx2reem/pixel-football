@@ -6,16 +6,24 @@
 //   node server/server.mjs --host 127.0.0.1 --port 8157     (tests: this computer only)
 //
 // It serves the game's own files (index.html, sw.js, the manifest, icons, the atlas and src/**.js;
-// nothing else in the folder) and one WebSocket endpoint, /ws, that pairs two players:
-//   client -> server  {"t":"host"}                    -> {"t":"room","code":"ABCD","urls":[...]}
-//   client -> server  {"t":"join","code":"ABCD"}      -> {"t":"joined"} (the host gets {"t":"guest"})
-//                                                       or {"t":"nojoin","why":"NO ROOM"|"FULL"}
+// nothing else in the folder) and one WebSocket endpoint, /ws, that pairs two players. The role
+// is in the URL (docs/specs/phase7-online-anywhere.md; the cloud relay, relay/, speaks the same):
+//   GET /ws?host                                    -> {"t":"room","code":"ABCD","urls":[...]}
+//   GET /ws?join=ABCD                               -> {"t":"joined"} (the host gets {"t":"guest"})
+//                                                     or {"t":"nojoin","why":"NO ROOM"|"FULL"|"BUSY"},
+//                                                     then the socket closes
+// or, for copies of the game cached before that, in the first message on a plain GET /ws:
+//   client -> server  {"t":"host"}                    -> {"t":"room",...} as above
+//   client -> server  {"t":"join","code":"ABCD"}      -> {"t":"joined"} / {"t":"nojoin",...} (stays open)
 //   once paired, every message (text or binary) is passed on to the other player unchanged;
 //   when either leaves, the other gets {"t":"left"} and the room closes.
+//   {"t":"ping"} (exactly) is answered {"t":"pong"} at any time and never passed on.
+// --allow-origin <origin> also accepts sockets from pages at that origin (tests: the game served
+// by another server on this computer); by default only pages this server served.
 // Rooms have 4-letter codes from letters with no lookalikes. Nothing about the players is
 // logged or stored: the only output is the start-up banner and fatal errors.
 //
-// Exports startServer({ host, port, root, quiet }) -> Promise<{ server, close(), port, urls }>.
+// Exports startServer({ host, port, root, quiet, origins }) -> Promise<{ server, close(), port, urls }>.
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -33,6 +41,7 @@ const MAX_MESSAGE = 256 * 1024;
 const MAX_CONNS = 64;
 const LOBBY_MS = 30000;          // a socket must host or join within this
 const PING_MS = 15000;           // keep-alive ping; no reply by the next one: gone
+const PING_TEXT = '{"t":"ping"}', PONG_TEXT = '{"t":"pong"}';   // the game's own ping (net.js)
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
@@ -58,6 +67,7 @@ function lanUrls(host, port) {
 export function startServer(opts) {
   const o = opts || {};
   const host = o.host || DEFAULT_HOST, root = o.root || ROOT;
+  const origins = Array.isArray(o.origins) ? o.origins.filter((x) => typeof x === 'string' && x) : [];
   const conns = new Set();
   const rooms = new Map();          // code -> { code, host: Conn, guest: Conn | null }
   let urls = [];
@@ -94,6 +104,7 @@ export function startServer(opts) {
       this.room = null;
       this.alive = true;
       this.closed = false;
+      this.fixed = false;          // the role came in the URL: a refusal closes the socket
       this.lobby = setTimeout(() => { if (this.room === null) this.close(CLOSE.POLICY); }, LOBBY_MS);
       socket.setNoDelay(true);
       socket.on('data', (d) => this.onData(d));
@@ -134,6 +145,8 @@ export function startServer(opts) {
       }
     }
     onMessage(m) {
+      // the game's ping: answered here, never passed on (paired or not)
+      if (m.op === OP.TEXT && m.text === PING_TEXT) { this.send(OP.TEXT, PONG_TEXT); return; }
       const r = this.room;
       if (r !== null && r.guest !== null) {
         // paired: pass it on unchanged
@@ -144,12 +157,17 @@ export function startServer(opts) {
       if (m.op !== OP.TEXT || r !== null) return;     // a waiting host has nothing to say yet
       let msg = null;
       try { msg = JSON.parse(m.text); } catch (e) { msg = null; }
-      if (!msg || typeof msg !== 'object') return;
+      if (!msg || typeof msg !== 'object' || this.fixed) return;
       if (msg.t === 'host') this.host();
       else if (msg.t === 'join') this.join(typeof msg.code === 'string' ? msg.code.toUpperCase() : '');
     }
+    // A refusal: with the role in the URL the socket has nothing more to do, so it closes.
+    refuse(why) {
+      this.json({ t: 'nojoin', why });
+      if (this.fixed) this.close(CLOSE.NORMAL);
+    }
     host() {
-      if (rooms.size >= MAX_CONNS) { this.json({ t: 'nojoin', why: 'BUSY' }); return; }
+      if (rooms.size >= MAX_CONNS) { this.refuse('BUSY'); return; }
       let code = '';
       do {
         code = '';
@@ -163,8 +181,8 @@ export function startServer(opts) {
     }
     join(code) {
       const room = /^[A-Z]{4}$/.test(code) ? rooms.get(code) : undefined;
-      if (!room) { this.json({ t: 'nojoin', why: 'NO ROOM' }); return; }
-      if (room.guest !== null) { this.json({ t: 'nojoin', why: 'FULL' }); return; }
+      if (!room) { this.refuse('NO ROOM'); return; }
+      if (room.guest !== null) { this.refuse('FULL'); return; }
       room.guest = this;
       this.room = room;
       clearTimeout(this.lobby);
@@ -194,9 +212,9 @@ export function startServer(opts) {
   const server = createServer((req, res) => { serveFile(req, res).catch(() => { try { res.destroy(); } catch (e) { /* gone */ } }); });
   server.on('upgrade', (req, socket) => {
     socket.on('error', () => {});
-    let path = '';
-    try { path = new URL(req.url, 'http://x').pathname; } catch (e) { path = ''; }
-    const hs = path === '/ws' ? checkHandshake(req) : { ok: false, status: 404, reason: 'Not Found' };
+    let path = '', q = null;
+    try { const u = new URL(req.url, 'http://x'); path = u.pathname; q = u.searchParams; } catch (e) { path = ''; }
+    const hs = path === '/ws' ? checkHandshake(req, origins) : { ok: false, status: 404, reason: 'Not Found' };
     if (hs.ok && conns.size >= MAX_CONNS) { hs.ok = false; hs.status = 503; hs.reason = 'Service Unavailable'; }
     if (!hs.ok) {
       const extra = hs.headers ? Object.entries(hs.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') : '';
@@ -205,7 +223,10 @@ export function startServer(opts) {
     }
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
       `Sec-WebSocket-Accept: ${hs.accept}\r\n\r\n`);
-    new Conn(socket);
+    const c = new Conn(socket);
+    // the role in the URL (?host / ?join=CODE): paired on upgrade, as the first message would
+    if (q !== null && q.has('host')) { c.fixed = true; c.host(); }
+    else if (q !== null && q.has('join')) { c.fixed = true; c.join(String(q.get('join') || '').toUpperCase()); }
   });
   server.on('clientError', (e, socket) => { try { socket.destroy(); } catch (err) { /* gone */ } });
 
@@ -250,11 +271,12 @@ function argValue(args, name) {
 async function main() {
   const args = process.argv.slice(2);
   const host = argValue(args, '--host') || DEFAULT_HOST;
+  const origins = (argValue(args, '--allow-origin') || '').split(',').map((x) => x.trim()).filter(Boolean);
   const portArg = argValue(args, '--port');
   const port = portArg === undefined ? DEFAULT_PORT : Number(portArg);
   if (!Number.isInteger(port) || port < 0 || port > 65535) { console.error('--port: a number 0..65535'); process.exit(2); }
   let srv;
-  try { srv = await startServer({ host, port }); } catch (e) {
+  try { srv = await startServer({ host, port, origins }); } catch (e) {
     console.error(e && e.code === 'EADDRINUSE' ? `Port ${port} is already in use. Try --port with another number.` : 'Could not start: ' + (e && e.message));
     process.exit(1);
   }
@@ -267,6 +289,7 @@ async function main() {
     lines.push('  Open: ' + srv.urls[0]);
     lines.push('  Only this address can connect (--host ' + host + ').');
   }
+  if (origins.length) lines.push('  Also takes players from pages at: ' + origins.join(', '));
   lines.push('  EXTRAS -> ONLINE in the game. Press Ctrl+C to stop.');
   console.log(lines.join('\n'));
   let stopping = false;

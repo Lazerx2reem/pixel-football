@@ -2,23 +2,44 @@
 // team screens' helpers and layout (header strip y 1..16, footer rule at FOOT 206, prompt at
 // 211). The picks and the match-up are the team screens' own (drawPick / drawVs, kind
 // 'online'). Also the guest's in-match panels (320x180): HOST PAUSED and its own LEAVE panel.
+// Through the cloud relay (docs/specs/phase7-online-anywhere.md) the host's lobby shows the
+// game's own address for the friend, and the lobby screens the round trip (PING 48 MS).
 // Menus may allocate (strings); the in-match panels do not.
 
-import { rect, label, labelC, labelFit, hline, panel, hitText, hitKey, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
+import { rect, label, labelC, labelR, labelFit, hline, panel, hitText, hitKey, touchUi, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { VIEW_W } from '../config.js';
-import { frame, footer, crow, box, bar, kitIcon, SW, CX, ML, FOOT } from '../career/screens.js';
+import { frame, footer, crow, box, bar, kitIcon, SW, CX, ML, MR, FOOT, BACK_X } from '../career/screens.js';
 import { drawPick, drawVs } from '../teams/screens.js';
 import * as T from '../teams/teams.js';
 import { keyLabel, arrowsToo } from '../keys.js';
+import { cloudUrl, pageAddress } from './net.js';
 
+// No relay reachable (net.status 'noserver'): [text, tint, y in the box] per line.
+// No cloud relay set up (RELAY_URL empty): today's advice, the LAN server.
 const NO_SERVER = [
-  'START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE',
-  'IN A TERMINAL, IN THE GAME\'S FOLDER, TYPE',
-  'NPM RUN SERVER',
-  'THEN OPEN THE ADDRESS IT PRINTS ON THIS COMPUTER',
+  ['START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE', C.SALMON, 8],
+  ['IN A TERMINAL, IN THE GAME\'S FOLDER, TYPE', C.PALE, 24],
+  ['NPM RUN SERVER', C.WHITE, 36],
+  ['THEN OPEN THE ADDRESS IT PRINTS ON THIS COMPUTER', C.PALE, 50],
 ];
+// The cloud relay did not answer (the internet, or its free daily allowance used up).
+const NO_CLOUD = [
+  ['CAN\'T REACH THE GAME SERVER', C.SALMON, 8],
+  ['CHECK YOUR INTERNET CONNECTION', C.WHITE, 26],
+  ['IF IT STILL FAILS, THE SERVER MAY BE BUSY - TRY LATER', C.PALE, 42],
+];
+// A page with its own server tried (npm run server's, or another local one) and the cloud too.
+const NO_BOTH = [
+  ['CAN\'T REACH THE GAME SERVER', C.SALMON, 8],
+  ['CHECK YOUR INTERNET CONNECTION', C.WHITE, 24],
+  ['OR, ON THE SAME WI-FI, START THE GAME WITH NPM RUN SERVER', C.PALE, 38],
+  ['AND OPEN THE ADDRESS IT PRINTS', C.PALE, 50],
+];
+export function noServerLines(net) {
+  return !net.triedCloud ? NO_SERVER : net.triedLan ? NO_BOTH : NO_CLOUD;
+}
 const REFUSED = {
   'NO ROOM': 'NO MATCH WITH THAT CODE - CHECK IT AND TRY AGAIN',
   FULL: 'THAT MATCH ALREADY HAS TWO PLAYERS',
@@ -27,26 +48,49 @@ const REFUSED = {
 
 function dots(t) { return '...'.slice(0, 1 + (Math.floor(t * 3) % 3)); }
 
+// PING 48 MS (net.rtt, once known) in the header strip, quiet, right-aligned left of the
+// header's own right-hand text (frame's: title, right), when there is room for it.
+let pingMs = -2, pingStr = '';
+function pingTag(r, u, title, right) {
+  const ms = u.net.rtt;
+  if (!(ms >= 0)) return;
+  if (ms !== pingMs) { pingMs = ms; pingStr = 'PING ' + Math.min(9999, ms) + ' MS'; }
+  const mr = touchUi() ? BACK_X - 6 : MR;
+  const tw = ML + title.length * 6 + 12;
+  const shown = right && (mr === MR || tw <= mr - right.length * 6);
+  const x = shown ? mr - right.length * 6 - 12 : mr;
+  if (x - pingStr.length * 6 < tw) return;
+  labelR(r, pingStr, x, 5, C.STEEL);
+}
+
+// The game's address for the friend through the cloud (from location; never hard-coded).
+let addr = null;
+function address() { if (addr === null) addr = pageAddress(); return addr; }
+
 // ---- menu -----------------------------------------------------------------------------------
 function drawMenu(r, u) {
-  frame(r, 'ONLINE', 'TWO PLAYERS, ONE WI-FI');
+  const cloud = cloudUrl() !== '';      // a cloud relay set up: friends anywhere
+  frame(r, 'ONLINE', cloud ? 'TWO PLAYERS, TWO SCREENS' : 'TWO PLAYERS, ONE WI-FI');
   const rows = u.rows;
   for (let i = 0; i < rows.length; i++) crow(r, rows[i].label, CX, 46 + i * 24, u.sel === i, C.PALE, 180);
   hline(r, 80, 122, SW - 160, C.NAVY);
   const sel = rows[u.sel];
   if (sel) labelC(r, sel.help, CX, 132, C.PALE, 1);
-  labelC(r, 'BOTH PLAYERS ON THE SAME WI-FI, THE HOST\'S', CX, 156, C.STEEL, 1);
-  labelC(r, 'COMPUTER RUNNING THE GAME WITH NPM RUN SERVER', CX, 167, C.STEEL, 1);
+  if (cloud) {
+    labelC(r, 'IN DIFFERENT HOMES OR ON THE SAME WI-FI:', CX, 156, C.STEEL, 1);
+    labelC(r, 'EACH OPENS THE GAME, ONE HOSTS, ONE JOINS', CX, 167, C.STEEL, 1);
+  } else {
+    labelC(r, 'BOTH PLAYERS ON THE SAME WI-FI, THE HOST\'S', CX, 156, C.STEEL, 1);
+    labelC(r, 'COMPUTER RUNNING THE GAME WITH NPM RUN SERVER', CX, 167, C.STEEL, 1);
+  }
   labelC(r, 'ONLINE MATCHES ARE NOT RECORDED', CX, 184, C.STEEL, 1);
   footer(r, u, 'ENTER - CHOOSE   UP/DOWN - MOVE', 'ESC - EXTRAS');
 }
 
-function noServer(r, y) {
-  box(r, 20, y, SW - 40, 66, null);
-  labelC(r, NO_SERVER[0], CX, y + 8, C.SALMON, 1);
-  labelC(r, NO_SERVER[1], CX, y + 24, C.PALE, 1);
-  labelC(r, NO_SERVER[2], CX, y + 36, C.WHITE, 1);
-  labelC(r, NO_SERVER[3], CX, y + 50, C.PALE, 1);
+function noServer(r, u, y) {
+  const L = noServerLines(u.net);
+  box(r, 20, y, SW - 40, L[L.length - 1][2] + 16, null);      // 66 for four lines
+  for (let i = 0; i < L.length; i++) labelC(r, L[i][0], CX, y + L[i][2], L[i][1], 1);
 }
 
 // ---- host -----------------------------------------------------------------------------------
@@ -54,6 +98,7 @@ function drawHost(r, u, t) {
   const net = u.net, st = net.status;
   frame(r, 'ONLINE - HOST A MATCH', '');
   if (st === 'room') {
+    pingTag(r, u, 'ONLINE - HOST A MATCH', '');
     labelC(r, 'YOUR CODE', CX, 30, C.PALE, 1);
     const code = net.code, w = code.length * 24 + 24, x = Math.round(CX - w / 2);
     rect(r, x, 42, w, 42, C.YELLOW, 1);
@@ -61,19 +106,27 @@ function drawHost(r, u, t) {
     label(r, code, x + 12, 47, C.WHITE, 4);
     labelC(r, 'WAITING FOR A FRIEND' + dots(t), CX, 96, Math.floor(t * 2) & 1 ? C.WHITE : C.CHALK, 1);
     hline(r, 60, 112, SW - 120, C.NAVY);
-    labelC(r, 'ON THE SAME WI-FI, YOUR FRIEND OPENS', CX, 120, C.PALE, 1);
-    const urls = net.urls.length ? net.urls : [''];
-    const n = Math.min(2, urls.length);
-    for (let i = 0; i < n; i++) labelC(r, urls[i] || '(THE ADDRESS THE SERVER PRINTED)', CX, 133 + i * 11, C.WHITE, 1);
+    let n = 1;
+    if (net.viaCloud) {
+      // through the cloud: the friend opens this same game, wherever they are
+      labelC(r, 'YOUR FRIEND OPENS', CX, 120, C.PALE, 1);
+      labelFit(r, address() || '(THIS GAME\'S ADDRESS)', 10, 133, SW - 20, C.WHITE, 1);
+    } else {
+      labelC(r, 'ON THE SAME WI-FI, YOUR FRIEND OPENS', CX, 120, C.PALE, 1);
+      const urls = net.urls.length ? net.urls : [''];
+      n = Math.min(2, urls.length);
+      for (let i = 0; i < n; i++) labelC(r, urls[i] || '(THE ADDRESS THE SERVER PRINTED)', CX, 133 + i * 11, C.WHITE, 1);
+    }
     labelC(r, 'THEN EXTRAS - ONLINE - JOIN A MATCH', CX, 137 + n * 11, C.PALE, 1);
     labelC(r, 'AND TYPES THE CODE', CX, 148 + n * 11, C.PALE, 1);
     footer(r, u, 'ESC - CANCEL');
     return;
   }
-  if (st === 'noserver') { noServer(r, 50); footer(r, u, 'ENTER/ESC - BACK'); return; }
+  if (st === 'noserver') { noServer(r, u, 50); footer(r, u, 'ENTER/ESC - BACK'); return; }
   if (st === 'closed' || st === 'refused') {
     labelC(r, st === 'refused' ? REFUSED[net.why] || REFUSED.BUSY : 'CONNECTION LOST', CX, 90, C.SALMON, 1);
-    labelC(r, 'IS THE SERVER STILL RUNNING?', CX, 104, C.PALE, 1);
+    if (!net.viaCloud) labelC(r, 'IS THE SERVER STILL RUNNING?', CX, 104, C.PALE, 1);
+    else if (st === 'closed') labelC(r, 'CHECK YOUR INTERNET CONNECTION', CX, 104, C.PALE, 1);
     footer(r, u, 'ENTER/ESC - BACK');
     return;
   }
@@ -94,15 +147,12 @@ function drawJoin(r, u, t) {
   label(r, u.code, x + 12, 65, C.WHITE, 4);
   const busy = st === 'connecting' || st === 'paired';
   if (!busy && Math.floor(t * 3) & 1 && u.code.length < 4) rect(r, x + 12 + u.code.length * 24, 97, 20, 2, C.YELLOW, 1);
-  if (st === 'noserver') noServer(r, 116);
+  if (st === 'noserver') noServer(r, u, 116);
   else if (st === 'connecting') labelC(r, 'CONNECTING' + dots(t), CX, 122, C.CHALK, 1);
   else if (st === 'refused') labelC(r, REFUSED[u.net.why] || REFUSED['NO ROOM'], CX, 122, C.SALMON, 1);
   else if (st === 'closed') labelC(r, 'CONNECTION LOST', CX, 122, C.SALMON, 1);
   else labelC(r, u.code.length < 4 ? 'TYPE ON THE KEYBOARD - BACKSPACE DELETES' : 'PRESS ENTER TO JOIN', CX, 122, C.PALE, 1);
-  if (st !== 'noserver') {
-    labelC(r, 'YOUR FRIEND HOSTS: EXTRAS - ONLINE - HOST A MATCH', CX, 150, C.STEEL, 1);
-    labelC(r, 'BOTH OF YOU ON THE SAME WI-FI', CX, 161, C.STEEL, 1);
-  }
+  if (st !== 'noserver') labelC(r, 'YOUR FRIEND HOSTS: EXTRAS - ONLINE - HOST A MATCH', CX, 150, C.STEEL, 1);
   footer(r, u, busy ? 'ESC - CANCEL' : 'ENTER - JOIN   ESC - BACK');
 }
 
@@ -122,8 +172,9 @@ export function ownKeys() {
 }
 
 function drawMode(r, u, t) {
-  const g = u.guest === true;
-  frame(r, 'ONLINE - CHOOSE A MODE', g ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST');
+  const g = u.guest === true, who = g ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST';
+  frame(r, 'ONLINE - CHOOSE A MODE', who);
+  pingTag(r, u, 'ONLINE - CHOOSE A MODE', who);
   for (let i = 0; i < MODES.length; i++) {
     const md = MODES[i], on = u.coop === (i === 1), y = MODE_Y[i];
     if (!g) crow(r, md.label, CX, y, on, C.PALE, 220);
@@ -161,8 +212,9 @@ function drawMode(r, u, t) {
 // guest: u.wait 'hello' (just connected), 'pick' (the host picks: its club, then your turn; or
 // in TOGETHER your club and the CPU's, each shown as it comes); host: VERSUS, the guest picks.
 function drawWait(r, u, t) {
-  const g = u.guest === true;
-  frame(r, 'ONLINE', g ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST');
+  const g = u.guest === true, who = g ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST';
+  frame(r, 'ONLINE', who);
+  pingTag(r, u, 'ONLINE', who);
   if (g && u.wait === 'hello') {
     labelC(r, 'CONNECTED', CX, 70, C.G5, 2);
     labelC(r, 'THE HOST IS GETTING READY' + dots(t), CX, 100, C.CHALK, 1);
@@ -195,7 +247,7 @@ function clubLine(r, u, tag, id, y, t) {
 function drawLeft(r, u) {
   frame(r, 'ONLINE', '');
   labelC(r, u.lost ? 'CONNECTION LOST' : 'OPPONENT LEFT', CX, 80, C.SALMON, 2);
-  labelC(r, u.lost ? 'THE GAME SERVER STOPPED ANSWERING' : 'THE MATCH IS OVER', CX, 108, C.PALE, 1);
+  labelC(r, !u.lost ? 'THE MATCH IS OVER' : u.net.viaCloud ? 'CHECK YOUR INTERNET CONNECTION' : 'THE GAME SERVER STOPPED ANSWERING', CX, 108, C.PALE, 1);
   labelC(r, 'BACK TO THE TITLE IN A MOMENT', CX, 120, C.STEEL, 1);
   footer(r, u, 'ENTER - TITLE');
 }
@@ -215,7 +267,13 @@ function drawVersion(r, u) {
   footer(r, u, 'ENTER - BACK');
 }
 
-const DRAW = { menu: drawMenu, host: drawHost, join: drawJoin, mode: drawMode, pick: drawPick, wait: drawWait, vs: drawVs, left: drawLeft, version: drawVersion };
+// The match-up is the team screens' (drawVs), with the ping in its header.
+function drawOnlineVs(r, u, t) {
+  drawVs(r, u, t);
+  pingTag(r, u, (u.coop === true ? 'ONLINE TOGETHER' : 'ONLINE') + ' - MATCH-UP', 'STEP 3 OF 3');
+}
+
+const DRAW = { menu: drawMenu, host: drawHost, join: drawJoin, mode: drawMode, pick: drawPick, wait: drawWait, vs: drawOnlineVs, left: drawLeft, version: drawVersion };
 
 export function drawOnline(r, u, t) {
   const fn = DRAW[u.screen];

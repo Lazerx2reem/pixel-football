@@ -3,3 +3,6 @@ assets/raw/
 .playtest/
 .DS_Store
 __pycache__/
+relay/node_modules/
+relay/.wrangler/
+.wrangler/
