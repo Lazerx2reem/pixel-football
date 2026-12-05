@@ -70,7 +70,8 @@ export function pkFirst(t0, t1) {
 }
 
 export const SNAP_HZ = 30;                 // snapshots a second
-export const DELAY = 0.1;                  // s: the guest shows the match this far behind the newest snapshot
+export const DELAY = 0.1;                  // s: the guest shows the match this far behind the newest snapshot (LAN)
+export const DELAY_CLOUD = 0.15;           // s: the same through the cloud relay (more jitter on the internet)
 
 export const I_KIND = 0, I_MX = 1, I_MY = 2, I_BTN = 3, I_PASSN = 4, I_SHOOTN = 5, I_SPRINTN = 6, I_SKILLN = 7;
 export const INPUT_FLOATS = 8;
@@ -235,8 +236,10 @@ export function createGuestInput() {
 // The guest's buffer of received snapshots (a ring of RING) and its clock.
 //   gs.reset(mid)       a new match: forget every snapshot
 //   gs.push(a)          a received snapshot (a Float32Array): kept when it is this match's
-//   gs.advance(dt)      the guest clock moves on by dt (s), following the newest snapshot DELAY
+//   gs.advance(dt)      the guest clock moves on by dt (s), following the newest snapshot gs.delay
 //                       behind; then gs.a / gs.b are the pair to show and gs.t how far between
+//   gs.delay            s behind the newest snapshot: DELAY, or DELAY_CLOUD through the cloud
+//                       relay (main.js sets it when the guest's match starts)
 //   gs.apply(m)         that point into the shadow match m (positions interpolated, the rest from
 //                       the later snapshot); px = x, so the scene needs no alpha for them
 //   gs.off(i)           snapshot i's offset in gs.ring
@@ -246,7 +249,7 @@ const RING = 32;
 export function createGuestSnaps() {
   const ring = new Float32Array(RING * SNAP_FLOATS);
   const gs = {
-    ring, n: 0, mid: -1, a: -1, b: -1, t: 0.5, gt: 0.5, evDone: -1, started: false, got: 0,
+    ring, n: 0, mid: -1, a: -1, b: -1, t: 0.5, gt: 0.5, evDone: -1, started: false, got: 0, delay: DELAY,
     reset, push, advance, apply, off,
   };
   gs.t = 0; gs.gt = 0;
@@ -271,7 +274,7 @@ export function createGuestSnaps() {
     const n = gs.n;
     if (n === 0) return;
     const newest = ring[off(n - 1) + S_HT];
-    const target = newest - DELAY;
+    const target = newest - gs.delay;
     if (!gs.started) { gs.started = true; gs.gt = target; }
     else {
       gs.gt += dt;

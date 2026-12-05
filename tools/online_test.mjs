@@ -22,6 +22,21 @@
 //     marker), the co-op result on both;
 //   - the protocol check: a page with another number, an older build hosting (a raw client:
 //     no hi, its hello first) and one joining (silent): UPDATE THE GAME ON BOTH COMPUTERS.
+//   (7.1, docs/specs/phase7-online-anywhere.md:)
+//   - every page gets window.__pfRelay (an init script), so no test ever reaches the real cloud
+//     relay: by default a closed port on 127.0.0.1;
+//   - the server's role in the URL (/ws?host, /ws?join=CODE: refusals close the socket) next to
+//     the in-band form, and the game's ping answered {"t":"pong"}, never passed on;
+//   - the LAN server's pages: their own /ws first (viaCloud false, the guest 0.1 s behind);
+//   - the static site + a separate relay: both pages on python's server (8158), __pfRelay the
+//     test's server (8157): the cloud host lobby (YOUR FRIEND OPENS + the page's address), PING,
+//     the version check, VERSUS to a short match (snapshots and input flowing, the guest 0.15 s
+//     behind), OPPONENT LEFT;
+//   - a page at https://lazerx2reem.github.io/pixel-football/ (served from this folder by a
+//     Playwright route, nothing leaves the computer): its own /ws never tried, the address line
+//     LAZERX2REEM.GITHUB.IO/PIXEL-FOOTBALL, and with the relay unreachable CAN'T REACH THE GAME SERVER;
+//   - no relay reachable on a python page: CAN'T REACH (and npm run server); no cloud set at all
+//     (__pfRelay ''): START THE GAME WITH NPM RUN SERVER as before.
 // Replays and weather are off (init scripts) except where a check is about them.
 //
 //   node tools/online_test.mjs [outDir]        (default .playtest/online)
@@ -30,8 +45,8 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { dirname, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frameRecord, frameSummary } from './frame_check.mjs';
 import { OP, encodeFrame, FrameParser, acceptKey } from '../server/ws.mjs';
@@ -46,6 +61,16 @@ if (HOST !== '127.0.0.1') throw new Error('the online test binds to 127.0.0.1 on
 const ORIGIN = `http://${HOST}:${PORT}`;
 const URL = `${ORIGIN}/index.html?debug=1`;
 const CODE_RE = /^[ACDEFGHJKMNPRTWXYZ]{4}$/;
+// The cloud relay in tests: never the real one. CLOSED_PORT has nothing listening (checked at
+// the start); RELAY is the test's own server, used as a separate relay by pages served elsewhere.
+const CLOSED_PORT = 8156;
+const NO_RELAY = `ws://${HOST}:${CLOSED_PORT}/ws`;
+const RELAY = `ws://${HOST}:${PORT}/ws`;
+const PY_ORIGIN = `http://${HOST}:${PY_PORT}`;
+const PY_URL = `${PY_ORIGIN}/index.html?debug=1`;
+const PAGES_ORIGIN = 'https://lazerx2reem.github.io';
+const PAGES_URL = `${PAGES_ORIGIN}/pixel-football/?debug=1`;
+const PING_RE = /PING \d+ MS/;
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
@@ -61,7 +86,8 @@ const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 // ---- the server ----------------------------------------------------------------------------------
 let server = null, serverOut = '', bannerEnd = -1, serverExit = null;
 function startServer() {
-  const args = ['server/server.mjs', '--host', HOST, '--port', String(PORT)];
+  // pages served by python (8158) and the routed GitHub Pages copy use this server as their relay
+  const args = ['server/server.mjs', '--host', HOST, '--port', String(PORT), '--allow-origin', `${PY_ORIGIN},${PAGES_ORIGIN}`];
   if (args[args.indexOf('--host') + 1] !== '127.0.0.1') throw new Error('refusing a non-loopback host');
   server = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stdout.on('data', (d) => { serverOut += d.toString(); });
@@ -93,8 +119,9 @@ function raw(text) {
 }
 const status = (resp) => { const m = /^HTTP\/1\.1 (\d+)/.exec(resp); return m ? Number(m[1]) : 0; };
 
-// A raw WebSocket client (masked frames from server/ws.mjs), for the room checks.
-function wsClient() {
+// A raw WebSocket client (masked frames from server/ws.mjs), for the room checks. path: '/ws'
+// (the in-band form: host / join in the first message), '/ws?host' or '/ws?join=CODE'.
+function wsClient(path = '/ws') {
   return new Promise((done, fail) => {
     const s = connect(PORT, HOST);
     const key = randomBytes(16).toString('base64');
@@ -132,7 +159,7 @@ function wsClient() {
       while (Date.now() - t0 < ms) { const m = c.msgs.find(pred); if (m) return m; await sleep(20); }
       return null;
     };
-    s.write(`GET /ws HTTP/1.1\r\nHost: ${HOST}:${PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+    s.write(`GET ${path} HTTP/1.1\r\nHost: ${HOST}:${PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
       `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nOrigin: ${ORIGIN}\r\n\r\n`);
   });
 }
@@ -210,14 +237,38 @@ function makeRun(page, tag) {
   return R;
 }
 
+// A page in its own context. opts.relay: window.__pfRelay (default NO_RELAY, a closed port: no
+// test ever reaches the real cloud relay); opts.pages: serve this folder as GitHub Pages would.
 async function newPage(browser, opts) {
-  const ctx = await browser.newContext(Object.assign({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }, opts || {}));
-  await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });
+  const o = Object.assign({}, opts || {});
+  const relay = o.relay === undefined ? NO_RELAY : o.relay, pages = o.pages === true;
+  delete o.relay; delete o.pages;
+  const ctx = await browser.newContext(Object.assign({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }, o));
+  await ctx.addInitScript((r) => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; window.__pfRelay = r; }, relay);
+  if (pages) await routePages(ctx);
   const page = await ctx.newPage();
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   return { ctx, page, errors };
+}
+
+// https://lazerx2reem.github.io/pixel-football/* answered from this folder (a Playwright route:
+// nothing goes to the network); any other non-local request is refused.
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+async function routePages(ctx) {
+  await ctx.route('**/*', (route) => {
+    const u = new globalThis.URL(route.request().url());
+    if (u.origin === PAGES_ORIGIN && u.pathname.startsWith('/pixel-football/')) {
+      let p = u.pathname.slice('/pixel-football/'.length) || 'index.html';
+      const file = resolve(ROOT, p);
+      if (!file.startsWith(ROOT + sep) || p.includes('..') || !existsSync(file) || !statSync(file).isFile()) return route.fulfill({ status: 404, body: 'Not found' });
+      return route.fulfill({ status: 200, headers: { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' }, body: readFileSync(file) });
+    }
+    if (u.hostname === HOST) return route.continue();
+    return route.abort();
+  });
 }
 
 // The match state on a page: the host's real match, or the guest's shadow.
@@ -254,6 +305,12 @@ try {
   const banner = serverOut.slice(0, bannerEnd);
   check('the server starts on 127.0.0.1:8157 and says only this address can connect (never the LAN in tests)',
     banner.includes('listening on 127.0.0.1:8157') && banner.includes('Only this address can connect') && !banner.includes('0.0.0.0'), banner.split('\n')[0]);
+  const closed = await new Promise((done) => {
+    const c = connect(CLOSED_PORT, HOST);
+    c.on('connect', () => { c.destroy(); done(false); });
+    c.on('error', () => done(true));
+  });
+  check(`nothing listens on 127.0.0.1:${CLOSED_PORT} (the pages' default __pfRelay: no relay there)`, closed);
 
   // ---- static serving --------------------------------------------------------------------------------
   {
@@ -325,6 +382,57 @@ try {
     C.s.write(encodeFrame(OP.TEXT, '{"t":"host"}'));
     await sleep(300);
     check('an unmasked client frame closes the socket with 1002', C.closed && C.closeCode === 1002, `closed ${C.closed} code ${C.closeCode}`);
+  }
+
+  // ---- the role in the URL (net.js and the cloud relay's form) and the game's ping ----------------
+  {
+    const PING = '{"t":"ping"}';
+    const A = await wsClient('/ws?host');
+    const room = await A.wait((m) => m.t === 'room');
+    A.send(OP.TEXT, PING);
+    const pong0 = await A.wait((m) => m.t === 'pong');
+    const code = room ? room.code : 'ZZZZ';
+    const B = await wsClient('/ws?join=' + code.toLowerCase());
+    const joined = await B.wait((m) => m.t === 'joined');
+    const guest = await A.wait((m) => m.t === 'guest');
+    check('the role in the URL: /ws?host gets a room at once (no message sent); /ws?join=code (any case) joins it, the host gets guest; a ping before pairing gets {"t":"pong"}',
+      room && CODE_RE.test(room.code) && room.urls[0] === ORIGIN && joined && guest && pong0, JSON.stringify({ room, joined }));
+    const nA = A.msgs.length, nB = B.msgs.length;
+    A.send(OP.TEXT, PING); B.send(OP.TEXT, PING);
+    A.json({ t: 'hi', v: 2 }); B.send(OP.BINARY, Buffer.from(new Float32Array([2, 1, 0, 0, 0, 0, 0, 0]).buffer));
+    await sleep(400);
+    const newA = A.msgs.slice(nA), newB = B.msgs.slice(nB);
+    check('paired: a ping is answered {"t":"pong"} to its sender and never passed on; other messages still pass both ways',
+      newA.filter((m) => m.t === 'pong').length === 1 && newB.filter((m) => m.t === 'pong').length === 1 &&
+      !newA.some((m) => m.t === 'ping') && !newB.some((m) => m.t === 'ping') && newB.some((m) => m.t === 'hi') && newA.some((m) => Buffer.isBuffer(m)),
+      `host got ${JSON.stringify(newA.map((m) => m.t || 'bin'))}, guest got ${JSON.stringify(newB.map((m) => m.t || 'bin'))}`);
+    const C = await wsClient('/ws?join=' + code);
+    const full = await C.wait((m) => m.t === 'nojoin');
+    await sleep(300);
+    const D = await wsClient('/ws?join=' + (code === 'ZZZZ' ? 'YYYY' : 'ZZZZ'));
+    const none = await D.wait((m) => m.t === 'nojoin');
+    await sleep(300);
+    check('the role in the URL: a refusal (FULL, NO ROOM) is sent, then the socket closes (1000)',
+      full && full.why === 'FULL' && C.closed && C.closeCode === 1000 && none && none.why === 'NO ROOM' && D.closed, `${JSON.stringify(full)} ${C.closeCode} ${JSON.stringify(none)}`);
+    B.send(OP.CLOSE, Buffer.from([0x03, 0xe8]));
+    const left = await A.wait((m) => m.t === 'left');
+    await sleep(300);
+    check('the role in the URL: the guest leaves -> the host gets left and is closed', left && A.closed, '');
+    // the in-band form still works next to it (copies of the game cached before 7.1)
+    const E = await wsClient();
+    E.json({ t: 'host' });
+    const r2 = await E.wait((m) => m.t === 'room');
+    E.send(OP.TEXT, PING);
+    const pongE = await E.wait((m) => m.t === 'pong');
+    const F = await wsClient();
+    F.json({ t: 'join', code: 'ZZZZ' === (r2 && r2.code) ? 'YYYY' : 'ZZZZ' });
+    const nj = await F.wait((m) => m.t === 'nojoin');
+    await sleep(200);
+    F.json({ t: 'join', code: r2 ? r2.code : '' });
+    const j2 = await F.wait((m) => m.t === 'joined');
+    check('the in-band form ({t:host} / {t:join} first, older cached copies) still pairs, answers pings, and stays open after an in-band NO ROOM to try again',
+      r2 && pongE && nj && nj.why === 'NO ROOM' && j2 && !F.closed, `${JSON.stringify(r2)} ${!!pongE} ${!!j2}`);
+    E.s.destroy(); F.s.destroy();
   }
 
   // ---- two pages: host and guest ----------------------------------------------------------------
@@ -487,6 +595,10 @@ try {
       ok && mh.mode === 'online' && mh.online === 1 && mg.mode === 'guest' && mg.online === 2 && two.c1 && two.c0 && !two.two &&
       mh.info === mg.info && mh.halfSeconds === 20 && mg.halfSeconds === 20 && mh.cond === mg.cond && mh.cond.startsWith('RAIN'),
       `host ${mh.info} ${mh.cond}, guest ${mg.info} ${mg.cond}`);
+    const lanH = await hp.evaluate(() => ({ via: __pf.net.viaCloud, lan: __pf.net.triedLan, cloud: __pf.net.triedCloud, inMatch: __pf.net.inMatch }));
+    const lanG = await gp.evaluate(() => ({ via: __pf.net.viaCloud, cloud: __pf.net.triedCloud, delay: __pf.net.snaps.delay, rtt: __pf.net.rtt }));
+    check('the LAN server\'s pages: their own /ws, first (viaCloud false, the cloud never tried though __pfRelay is set); the guest shows the match 0.1 s behind; inMatch on',
+      lanH.via === false && lanH.lan && !lanH.cloud && lanH.inMatch && lanG.via === false && !lanG.cloud && lanG.delay === 0.1, JSON.stringify({ lanH, lanG }));
   }
 
   // the guest's input moves team 1's player on the host
@@ -1136,35 +1248,186 @@ try {
     check('the host\'s tab closes mid-match: the guest sees OPPONENT LEFT, then the title', ok && /OPPONENT LEFT/.test(t) && okT, `left ${ok} title ${okT}`);
   }
 
-  // a page not served by the game server
+  // ---- the static site + a separate relay: the cloud's way, with the test's server as the relay ----
+  const extraErrors = [];
   {
     py = spawn('python3', ['-m', 'http.server', String(PY_PORT), '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
-    for (let i = 0; i < 50; i++) { try { const r = await fetch(`http://127.0.0.1:${PY_PORT}/index.html`); if (r.ok) break; } catch (e) { /* not yet */ } await sleep(100); }
-    const P = await newPage(browser);
-    const RP = makeRun(P.page, 'noserver');
-    await P.page.goto(`http://127.0.0.1:${PY_PORT}/index.html?debug=1`);
+    for (let i = 0; i < 50; i++) { try { const r = await fetch(`${PY_ORIGIN}/index.html`); if (r.ok) break; } catch (e) { /* not yet */ } await sleep(100); }
+    const CH = await newPage(browser, { relay: RELAY });
+    const CG = await newPage(browser, { relay: RELAY });
+    const RCH = makeRun(CH.page, 'cloud-host'), RCG = makeRun(CG.page, 'cloud-guest');
+    await CH.page.goto(PY_URL); await CG.page.goto(PY_URL);
+    await RCH.boot(); await RCG.boot();
+    await RCH.toOnline();
+    const menuT = await RCH.texts();
+    await RCH.pal('online-menu');
+    await RCH.press('Enter');                      // HOST A MATCH
+    const okRoom = await RCH.waitFor(() => __pf.net.status === 'room', null, 8000);
+    const okPing = await RCH.waitFor(() => __pf.net.rtt >= 0, null, 8000);
+    await RCH.frames(3);
+    const hn = await CH.page.evaluate(() => ({ via: __pf.net.viaCloud, lan: __pf.net.triedLan, cloud: __pf.net.triedCloud, code: __pf.net.code, rtt: __pf.net.rtt }));
+    const th = await RCH.litTexts();
+    await RCH.pal('host-lobby');
+    check('static site + relay: the ONLINE menu says friends can be in different homes or on the same Wi-Fi (a cloud relay is set)',
+      /IN DIFFERENT HOMES OR ON THE SAME WI-FI/.test(menuT) && !/NPM RUN SERVER/.test(menuT), menuT.slice(0, 160));
+    check('static site + relay: HOST - python\'s /ws fails, the relay (__pfRelay) is next: a code, viaCloud; YOUR FRIEND OPENS and this page\'s address (127.0.0.1:8158), no Wi-Fi line; PING n MS',
+      okRoom && okPing && hn.via === true && hn.lan && hn.cloud && CODE_RE.test(hn.code) && th.includes(hn.code) && /YOUR FRIEND OPENS/.test(th) &&
+      th.includes('127.0.0.1:8158') && !/SAME WI-FI/.test(th) && /THEN EXTRAS - ONLINE - JOIN A MATCH/.test(th) && PING_RE.test(th), `${JSON.stringify(hn)}; ${th.slice(0, 220)}`);
+    // the guest joins
+    await RCG.toOnline();
+    await RCG.onlineRow(1);
+    await RCG.press('Enter');
+    await RCG.frames(3);
+    const tj = await RCG.litTexts();
+    await RCG.pal('join');
+    check('the join screen: TYPE THE CODE..., YOUR FRIEND HOSTS: ...; no "BOTH OF YOU ON THE SAME WI-FI" (the friend can be anywhere)',
+      /TYPE THE CODE ON YOUR FRIEND'S SCREEN/.test(tj) && /YOUR FRIEND HOSTS/.test(tj) && !/BOTH OF YOU ON THE SAME WI-FI/.test(tj), tj.slice(0, 200));
+    await CG.page.keyboard.type(hn.code);
+    await RCG.press('Enter');
+    const okM = await RCH.waitFor(() => __pf.online.screen === 'mode', null, 8000) && await RCG.waitFor(() => __pf.online.screen === 'mode', null, 8000);
+    await RCG.waitFor(() => __pf.net.rtt >= 0, null, 8000);
+    await RCG.frames(3);
+    const vH = await CH.page.evaluate(() => ({ st: __pf.net.status, v: __pf.net.peerV, p: __pf.net.protocol }));
+    const vG = await CG.page.evaluate(() => ({ st: __pf.net.status, v: __pf.net.peerV, p: __pf.net.protocol, via: __pf.net.viaCloud }));
+    const tmh = await RCH.litTexts(), tmg = await RCG.litTexts();
+    await RCH.pal('host-mode');
+    await RCG.pal('guest-mode');
+    check('static site + relay: the guest joins through the relay; the version check passes on both (paired, the other side\'s protocol 2); the mode screens show PING n MS',
+      okM && vH.st === 'paired' && vH.v === vH.p && vG.st === 'paired' && vG.v === vG.p && vG.via === true && PING_RE.test(tmh) && PING_RE.test(tmg),
+      JSON.stringify({ vH, vG, ping: [PING_RE.exec(tmh), PING_RE.exec(tmg)].map((m) => m && m[0]) }));
+    // VERSUS: picks, the match-up, a short match
+    await RCH.press('Enter');
+    await RCH.waitFor(() => __pf.online.screen === 'pick');
+    await RCH.press('Enter');
+    await RCG.waitFor(() => __pf.online.screen === 'pick', null, 8000);
+    await RCG.press('Enter');
+    const okVs = await RCH.waitFor(() => __pf.online.screen === 'vs', null, 8000) && await RCG.waitFor(() => __pf.online.screen === 'vs', null, 8000);
+    await RCG.frames(3);
+    const tvs = await RCG.litTexts();
+    await RCG.pal('guest-vs');
+    check('static site + relay: VERSUS, both pick, the match-up on both (PING on it)', okVs && PING_RE.test(tvs), tvs.slice(0, 120));
+    await CH.page.evaluate(() => { __pf.app.onlineHalf = 20; });
+    await RCH.press('Enter');
+    const okK = await RCG.waitFor(() => __pf.app.screen === 1 && __pf.app.online === 2, null, 8000);
+    await RCH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 10000);
+    const s0 = await CG.page.evaluate(() => __pf.net.snaps.got), i0 = await CH.page.evaluate(() => __pf.net.remote.got);
+    await CG.page.keyboard.down('KeyD');
+    await sleep(1200);
+    const held = await CH.page.evaluate(() => __pf.input.slots[1].mx);
+    await CG.page.keyboard.up('KeyD');
+    await sleep(300);
+    const s1 = await CG.page.evaluate(() => __pf.net.snaps.got), i1 = await CH.page.evaluate(() => __pf.net.remote.got);
+    const gd = await CG.page.evaluate(() => ({ delay: __pf.net.snaps.delay, via: __pf.net.viaCloud, inMatch: __pf.net.inMatch, mode: __pf.app.mode }));
+    const mh = await matchState(CH.page), mg = await matchState(CG.page);
+    await RCG.pal('match');
+    check('static site + relay: a short match - snapshots reach the guest (about 30 a second) and its input the host (RIGHT held moves team 1: mx 1); same clubs and clock',
+      okK && s1 - s0 > 20 && i1 - i0 > 5 && held === 1 && mh.info === mg.info && Math.abs(mh.time - mg.time) < 1, `snapshots +${s1 - s0}, inputs +${i1 - i0}, mx ${held}, ${mh.info} / ${mg.info}`);
+    check('static site + relay: the guest shows the match 0.15 s behind (gs.delay DELAY_CLOUD, set at its kick-off through the cloud)',
+      gd.delay === 0.15 && gd.via === true && gd.inMatch === true && gd.mode === 'guest', JSON.stringify(gd));
+    // the guest leaves: OPPONENT LEFT on the host
+    await RCG.press('Escape');
+    await RCG.press('KeyQ');
+    const okL = await RCH.waitFor(() => __pf.app.screen === 7 && __pf.online.screen === 'left', null, 6000);
+    const tl = await RCH.texts();
+    await RCH.pal('opponent-left');
+    check('static site + relay: the guest leaves (ESC, Q): the host sees OPPONENT LEFT', okL && /OPPONENT LEFT/.test(tl), tl.slice(0, 100));
+    RH.pals.push(...RCH.pals, ...RCG.pals);
+    extraErrors.push(...CH.errors, ...CG.errors);
+    await CH.ctx.close(); await CG.ctx.close();
+  }
+
+  // ---- the game on GitHub Pages (routed from this folder): no own /ws, the address line --------
+  {
+    // (local-network-access: Chromium blocks a public site's page from reaching 127.0.0.1 unless
+    // allowed; the real relay is on the internet, so only this test needs it)
+    const P = await newPage(browser, { relay: RELAY, pages: true, permissions: ['local-network-access'] });
+    const RP = makeRun(P.page, 'pages');
+    await P.page.goto(PAGES_URL);
     await RP.boot();
     await RP.toOnline();
     await RP.press('Enter');
-    const ok = await RP.waitFor(() => __pf.net.status === 'noserver', null, 5000);
+    const ok = await RP.waitFor(() => __pf.net.status === 'room', null, 8000);
+    await RP.waitFor(() => __pf.net.rtt >= 0, null, 8000);
     await RP.frames(3);
+    const n = await P.page.evaluate(() => ({ via: __pf.net.viaCloud, lan: __pf.net.triedLan, href: location.href }));
+    const t = await RP.litTexts();
+    await RP.pal('host-lobby');
+    check('GitHub Pages: its own /ws is never tried, the cloud relay is; the host lobby shows YOUR FRIEND OPENS and LAZERX2REEM.GITHUB.IO/PIXEL-FOOTBALL (from location)',
+      ok && n.via === true && n.lan === false && /YOUR FRIEND OPENS/.test(t) && t.includes('LAZERX2REEM.GITHUB.IO/PIXEL-FOOTBALL') && PING_RE.test(t), `${JSON.stringify(n)} ${t.slice(0, 200)}`);
+    await RP.press('Escape');
+    // the relay unreachable: CAN'T REACH THE GAME SERVER, check your internet (no npm advice)
+    await P.page.evaluate((u) => { window.__pfRelay = u; }, NO_RELAY);
+    await RP.press('Enter');
+    const ok2 = await RP.waitFor(() => __pf.net.status === 'noserver', null, 8000);
+    await RP.frames(3);
+    const n2 = await P.page.evaluate(() => ({ lan: __pf.net.triedLan, cloud: __pf.net.triedCloud }));
+    const t2 = await RP.texts();
+    await RP.pal('cant-reach');
+    check('GitHub Pages, the relay unreachable: CAN\'T REACH THE GAME SERVER, CHECK YOUR INTERNET CONNECTION, a third line; no npm run server advice',
+      ok2 && !n2.lan && n2.cloud && /CAN'T REACH THE GAME SERVER/.test(t2) && /CHECK YOUR INTERNET CONNECTION/.test(t2) && /TRY LATER/.test(t2) && !/NPM RUN SERVER/.test(t2),
+      `${JSON.stringify(n2)} ${t2.slice(0, 200)}`);
+    RH.pals.push(...RP.pals);
+    extraErrors.push(...P.errors);
+    await P.ctx.close();
+  }
+
+  // ---- no relay reachable on a page with its own (failing) /ws; and no cloud relay at all ------
+  {
+    // python's page, __pfRelay a closed port: both tried, both fail
+    const P = await newPage(browser);
+    const RP = makeRun(P.page, 'noserver');
+    await P.page.goto(PY_URL);
+    await RP.boot();
+    await RP.toOnline();
+    await RP.press('Enter');
+    const ok = await RP.waitFor(() => __pf.net.status === 'noserver', null, 8000);
+    await RP.frames(3);
+    const n = await P.page.evaluate(() => ({ lan: __pf.net.triedLan, cloud: __pf.net.triedCloud }));
     const t = await RP.texts();
-    await RP.pal('host');
+    await RP.pal('host-cant-reach');
     await RP.press('Enter');
     const back = await RP.ui();
     await RP.press('ArrowDown');
     await RP.press('Enter');
     await P.page.keyboard.type('ACDE');
     await RP.press('Enter');
-    const ok2 = await RP.waitFor(() => __pf.net.status === 'noserver', null, 5000);
+    const ok2 = await RP.waitFor(() => __pf.net.status === 'noserver', null, 8000);
     await RP.frames(3);
     const t2 = await RP.texts();
-    await RP.pal('join');
-    check('served by another server (python http.server): HOST and JOIN say START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE',
-      ok && /START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE/.test(t) && /NPM RUN SERVER/.test(t) && back.screen === 'menu' &&
-      ok2 && /START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE/.test(t2), `${ok} ${ok2}`);
+    await RP.pal('join-cant-reach');
+    check('no relay reachable (python\'s page: its own /ws, then the cloud, both fail): HOST and JOIN say CAN\'T REACH THE GAME SERVER, CHECK YOUR INTERNET CONNECTION, and NPM RUN SERVER for the same Wi-Fi',
+      ok && n.lan && n.cloud && /CAN'T REACH THE GAME SERVER/.test(t) && /CHECK YOUR INTERNET CONNECTION/.test(t) && /NPM RUN SERVER/.test(t) && back.screen === 'menu' &&
+      ok2 && /CAN'T REACH THE GAME SERVER/.test(t2) && /NPM RUN SERVER/.test(t2), `${ok} ${ok2} ${JSON.stringify(n)}`);
     RH.pals.push(...RP.pals);
+    extraErrors.push(...P.errors);
     await P.ctx.close();
+    // no cloud relay set at all (RELAY_URL empty; __pfRelay ''): today's advice
+    const Q = await newPage(browser, { relay: '' });
+    const RQ = makeRun(Q.page, 'nocloud');
+    await Q.page.goto(PY_URL);
+    await RQ.boot();
+    await RQ.toOnline();
+    const tm = await RQ.texts();
+    await RQ.press('Enter');
+    const okQ = await RQ.waitFor(() => __pf.net.status === 'noserver', null, 8000);
+    await RQ.frames(3);
+    const tq = await RQ.texts();
+    await RQ.pal('host');
+    await RQ.press('Enter');
+    await RQ.press('ArrowDown');
+    await RQ.press('Enter');
+    await Q.page.keyboard.type('ACDE');
+    await RQ.press('Enter');
+    const okQ2 = await RQ.waitFor(() => __pf.net.status === 'noserver', null, 8000);
+    await RQ.frames(3);
+    const tq2 = await RQ.texts();
+    await RQ.pal('join');
+    check('no cloud relay set (RELAY_URL empty) on another server\'s page: the menu and HOST / JOIN say START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE, as before',
+      /NPM RUN SERVER/.test(tm) && /ONE WI-FI/.test(tm) && okQ && /START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE/.test(tq) && /NPM RUN SERVER/.test(tq) &&
+      okQ2 && /START THE GAME WITH NPM RUN SERVER TO PLAY ONLINE/.test(tq2), `${okQ} ${okQ2}`);
+    RH.pals.push(...RQ.pals);
+    extraErrors.push(...Q.errors);
+    await Q.ctx.close();
     py.kill('SIGTERM'); py = null;
   }
 
@@ -1174,7 +1437,7 @@ try {
     const bad = pals.filter((p) => p.off > 0);
     check(`every online frame is palette-exact (${pals.length} frames)`, bad.length === 0, bad.map((p) => `${p.label} ${p.off}`).join(', '));
     frameSummary(pals, check);
-    const errs = [...H.errors, ...G.errors].filter((e) => !/WebSocket|ERR_CONNECTION|404/.test(e));
+    const errs = [...H.errors, ...G.errors, ...extraErrors].filter((e) => !/WebSocket|ERR_CONNECTION|404/.test(e));
     check('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
   }
 

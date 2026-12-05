@@ -37,7 +37,7 @@ import { conditions, cageConditions, pickWeather, pitchKey, WEATHER, TIMES, INDO
 import { createNet, ROLE } from './online/net.js';
 import { createOnlineUi } from './online/ui.js';
 import { drawHostPaused, drawGuestMenu } from './online/screens.js';
-import { createHostSnap, createGuestInput, SNAP_HZ, X_FLAGS, X_RPROG, X_EVN, X_EV, EV_F, F_PAUSED, F_REPLAY, F_SLOW } from './online/snap.js';
+import { createHostSnap, createGuestInput, SNAP_HZ, DELAY, DELAY_CLOUD, X_FLAGS, X_RPROG, X_EVN, X_EV, EV_F, F_PAUSED, F_REPLAY, F_SLOW } from './online/snap.js';
 
 const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7, CHALLENGE: 8 };
 const MENU_ROWS = 7;            // 1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TOURNAMENT, TEAMS, EXTRAS
@@ -670,6 +670,7 @@ async function boot() {
     app.screen = SCREEN.MATCH;
     app.paused = false; app.pauseIdx = 0;
     app.guestMenu = false; app.hostPaused = false; guestRp.active = false;
+    net.inMatch = true;                 // the keep-alive ping every 20 s now (net.js)
   }
 
   // The host kicks off (setup: the match-up's { home, away, weather, time, diff, cage, coop }). The
@@ -752,6 +753,7 @@ async function boot() {
     app.match = createMatch(o);
     kickoff(app.match);
     net.snaps.reset(s.mid);
+    net.snaps.delay = net.viaCloud ? DELAY_CLOUD : DELAY;   // more of a buffer over the internet
     guestIn.reset();
     app.guestEvPending = false;
     scene.snap(app.match, focusOf(app.match));

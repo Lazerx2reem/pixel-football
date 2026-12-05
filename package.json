@@ -38,6 +38,7 @@
     "test:online": "node tools/online_test.mjs",
     "test:ws": "node tools/ws_test.mjs",
     "test:snap": "node tools/snap_test.mjs",
+    "test:relay": "node tools/relay_test.mjs",
     "icons": "node tools/make_icons.mjs"
   },
   "devDependencies": {

@@ -1,8 +1,11 @@
 // Unit test of online play's pure parts (docs/specs/phase6-9-online.md): the snapshot layout
 // (src/online/snap.js), the host's writer and the guest's reader of the protocol 2 fields
 // (co-op's second human, the shoot-out and a penalty in a match, fouls) on real matches, the
-// guest's checks of an untrusted snapshot, and the protocol check in src/online/net.js with a
-// fake WebSocket. No browser, no server, no sockets.
+// guest's checks of an untrusted snapshot, the protocol check in src/online/net.js with a
+// fake WebSocket, the guest's delay (gs.delay: 0.1 s on the LAN, 0.15 s through the cloud), and
+// net.js's connection (docs/specs/phase7-online-anywhere.md): which relay it tries in which
+// order, the role in the URL, the keep-alive ping and the round trip. No browser, no server,
+// no sockets.
 //
 //   node tools/snap_test.mjs          (npm run test:snap)
 
@@ -15,8 +18,9 @@ import {
   X_CHG1, X_CHGV1, X_SHOTS0, X_SHOTS1, X_SAVES0, X_SAVES1, X_GN, X_GTEAM, X_GSCORER, X_GOG, X_GMIN, X_GCHIP,
   X_FLAGS, X_RPROG, X_SEL0B, X_CHG0B, X_CHGV0B, X_OWNER, X_SHOT, X_PKF, X_PSC0, X_PSC1, X_PKPH, X_PKN,
   X_PKKT, X_PKTK, X_PKKP, X_PKAIM, X_PKEND, X_PKT0, X_PKT1, X_PKH, X_RKIND, X_FOUL0, X_FOUL1, X_EVN, X_EV,
+  DELAY, DELAY_CLOUD,
 } from '../src/online/snap.js';
-import { createNet, PROTOCOL, ROLE } from '../src/online/net.js';
+import { createNet, PROTOCOL, ROLE, RELAY_URL, PING, PING_LOBBY, PING_MATCH, relayList, roleUrl, pageAddress } from '../src/online/net.js';
 import { FRAME_FLOATS } from '../src/replay.js';
 
 let failed = 0, passed = 0;
@@ -291,6 +295,167 @@ function stepTo(m, pred, max) { let n = 0; while (!pred(m) && n++ < max) stepMat
     cw.msg({ t: 'hi', v: 9 });
     check('a hi whose number is not an integer is a mismatch (peerV 0); a second hi after the check is ignored',
       b.status === 'version' && b.peerV === 0 && c.status === 'paired' && c.peerV === PROTOCOL && c.inbox.length === 0);
+  }
+}
+
+// ---- 7. the guest's delay (gs.delay drives advance) ---------------------------------------------
+{
+  // snapshots 1/30 s apart, host times 0 .. 1; after advance the guest clock is gs.delay behind
+  const feed = (delay) => {
+    const gs = createGuestSnaps();
+    gs.reset(1);
+    if (delay !== undefined) gs.delay = delay;
+    for (let i = 0; i <= 30; i++) { const a = new Float32Array(X_EV); a[S_KIND] = K_SNAP; a[S_MID] = 1; a[S_HT] = i / 30; gs.push(a); }
+    gs.advance(1 / 60);
+    return gs;
+  };
+  const lan = feed(), cloud = feed(DELAY_CLOUD);
+  check('the guest\'s delay: DELAY 0.1 s is the default (LAN), DELAY_CLOUD 0.15 s; gs.delay drives advance (the clock that far behind the newest snapshot)',
+    DELAY === 0.1 && DELAY_CLOUD === 0.15 && lan.delay === 0.1 && Math.abs(lan.gt - 0.9) < 1e-6 && Math.abs(cloud.gt - 0.85) < 1e-6 &&
+    cloud.a === Math.floor(0.85 * 30) && lan.a === Math.floor(0.9 * 30 + 1e-9),
+    `lan gt ${lan.gt.toFixed(4)} a ${lan.a}, cloud gt ${cloud.gt.toFixed(4)} a ${cloud.a}`);
+  // reset keeps the session's delay (it is set once when the guest's match starts)
+  cloud.reset(2);
+  check('...reset (a rematch) keeps the session\'s gs.delay', cloud.delay === DELAY_CLOUD);
+}
+
+// ---- 8. net.js: which relay, the role in the URL, ping and pong ------------------------------------
+{
+  const L = (href) => new URL(href);
+  const pages = 'https://lazerx2reem.github.io/pixel-football/';
+  check('RELAY_URL is empty until the relay is deployed', RELAY_URL === '');
+  const a = relayList(L(pages), 'wss://relay.example/ws');
+  const b = relayList(L('http://192.168.1.23:8090/'), 'wss://relay.example/ws');
+  const c = relayList(L('http://127.0.0.1:8158/index.html?debug=1'), '');
+  const d = relayList(L(pages), '');
+  const f = relayList(L('file:///game/index.html'), 'wss://relay.example/ws');
+  check('which relay: GitHub Pages - the cloud only (no own /ws); the LAN server\'s page - its own /ws first, then the cloud; no cloud set - the own /ws only; a file page - the cloud',
+    a.length === 1 && a[0].cloud && a[0].url === 'wss://relay.example/ws' &&
+    b.length === 2 && !b[0].cloud && b[0].url === 'ws://192.168.1.23:8090/ws' && b[1].cloud &&
+    c.length === 1 && c[0].url === 'ws://127.0.0.1:8158/ws' && d.length === 0 && f.length === 1 && f[0].cloud,
+    JSON.stringify({ a, b, c, d, f }));
+  globalThis.__pfRelay = 'ws://127.0.0.1:9/ws';
+  const t1 = relayList(L(pages));
+  globalThis.__pfRelay = '';
+  const t2 = relayList(L(pages));
+  delete globalThis.__pfRelay;
+  check('the cloud is window.__pfRelay when it is a string (tests; \'\' means none), else RELAY_URL',
+    t1.length === 1 && t1[0].url === 'ws://127.0.0.1:9/ws' && t2.length === 0 && relayList(L(pages)).length === (RELAY_URL ? 1 : 0));
+  check('the role in the URL: ?host, ?join=CODE',
+    roleUrl('wss://r.example/ws', ROLE.HOST, '') === 'wss://r.example/ws?host' && roleUrl('ws://h:1/ws', ROLE.GUEST, 'ACDE') === 'ws://h:1/ws?join=ACDE');
+  check('the address the host\'s friend opens (cloud): host + path, upper case, index.html and the trailing / dropped',
+    pageAddress(L(pages)) === 'LAZERX2REEM.GITHUB.IO/PIXEL-FOOTBALL' && pageAddress(L(pages + 'index.html')) === 'LAZERX2REEM.GITHUB.IO/PIXEL-FOOTBALL' &&
+    pageAddress(L('http://127.0.0.1:8158/index.html?debug=1')) === '127.0.0.1:8158', pageAddress(L(pages)));
+
+  // a fake WebSocket that records every socket; a fake clock and fake timers
+  const made = [];
+  class WS {
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; this.closed = false; made.push(this); }
+    send(d) { this.sent.push(d); }
+    close() { this.closed = true; this.readyState = 3; }
+    open() { this.readyState = 1; this.onopen && this.onopen(); }
+    fail() { this.readyState = 3; this.onclose && this.onclose({ code: 1006 }); }
+    msg(o) { this.onmessage && this.onmessage({ data: typeof o === 'string' || o instanceof ArrayBuffer ? o : JSON.stringify(o) }); }
+  }
+  let clock = 1000;
+  const timers = [];
+  const realST = globalThis.setTimeout, realCT = globalThis.clearTimeout;
+  globalThis.setTimeout = (fn, ms) => { const t = { fn, at: clock + ms, on: true }; timers.push(t); return t; };
+  globalThis.clearTimeout = (t) => { if (t) t.on = false; };
+  const tick = (ms) => {
+    clock += ms;
+    for (let k = 0; k < 100; k++) {
+      const due = timers.filter((t) => t.on && t.at <= clock).sort((x, y) => x.at - y.at)[0];
+      if (!due) break;
+      due.on = false; due.fn();
+    }
+  };
+  const live = () => timers.filter((t) => t.on).length;
+  const mk = (loc, cloud) => createNet({ WebSocket: WS, location: L(loc), cloudUrl: cloud, now: () => clock });
+  try {
+    // the LAN server's page: its own /ws first, the role in the URL, no in-band role message
+    made.length = 0;
+    const n = mk('http://192.168.1.23:8090/', 'wss://relay.example/ws');
+    n.host();
+    const w0 = made[0];
+    w0.open();
+    check('the LAN server\'s page: HOST opens its own /ws?host (the role in the URL); the first message is exactly {"t":"ping"}; no in-band role message; viaCloud false',
+      made.length === 1 && w0.url === 'ws://192.168.1.23:8090/ws?host' && w0.sent.length === 1 && w0.sent[0] === PING &&
+      !w0.sent.some((x) => /"t":"(host|join)"/.test(x)) && n.viaCloud === false && n.triedLan && !n.triedCloud, JSON.stringify(w0.sent));
+    // the pong: the round trip, never the peer's first message
+    tick(48);
+    w0.msg({ t: 'room', code: 'WXYZ', urls: ['http://192.168.1.23:8090'] });
+    w0.msg('{"t":"pong"}');
+    const rtt = n.rtt;
+    w0.msg({ t: 'guest' });
+    w0.msg('{"t":"pong"}');                        // a pong now (no ping out): ignored
+    w0.msg({ t: 'hi', v: PROTOCOL });
+    check('pong: net.rtt is the round trip (48 ms; -1 before); a pong after pairing is not the other side\'s first message - its hi still passes the check',
+      rtt === 48 && n.status === 'paired' && n.peerV === PROTOCOL && n.inbox.length === 1 && n.inbox[0].t === 'guest', `rtt ${rtt} peerV ${n.peerV}`);
+    // the cadence: every 5 s in the lobby, every 20 s in a match
+    const p0 = w0.sent.filter((x) => x === PING).length;
+    tick(PING_LOBBY);
+    const p1 = w0.sent.filter((x) => x === PING).length;
+    tick(PING_LOBBY);
+    const p2 = w0.sent.filter((x) => x === PING).length;
+    n.inMatch = true;
+    tick(PING_LOBBY);                              // the lobby's timer ends; the next is 20 s off
+    const p3 = w0.sent.filter((x) => x === PING).length;
+    tick(PING_MATCH - 1);
+    const p4 = w0.sent.filter((x) => x === PING).length;
+    tick(1);
+    const p5 = w0.sent.filter((x) => x === PING).length;
+    check('pings: one on opening, then every 5 s in the lobby, every 20 s in a match (timers, nothing per frame)',
+      PING_LOBBY === 5000 && PING_MATCH === 20000 && p0 === 1 && p1 === 2 && p2 === 3 && p3 === 4 && p4 === 4 && p5 === 5, `${p0} ${p1} ${p2} ${p3} ${p4} ${p5}`);
+    n.leave();
+    tick(60000);
+    check('leaving stops the ping timer (no ping after leave, no timer left); inMatch and rtt cleared',
+      w0.sent.filter((x) => x === PING).length === 5 && live() === 0 && n.inMatch === false && n.rtt === -1 && n.status === 'idle');
+
+    // a python page (own /ws fails) with a cloud: the cloud next, the guest's code in its URL
+    made.length = 0;
+    const g = mk('http://127.0.0.1:8158/index.html', 'ws://127.0.0.1:8157/ws');
+    g.join('ACDE');
+    made[0].fail();                                // closed before it opened: the next relay
+    const w1 = made[1];
+    w1 && w1.open();
+    w1 && w1.msg({ t: 'joined', code: 'ACDE' });
+    check('a socket that closes before it opened moves on: the page\'s own /ws, then the cloud (/ws?join=ACDE); viaCloud true; the guest says hi once paired',
+      made.length === 2 && made[0].url === 'ws://127.0.0.1:8158/ws?join=ACDE' && w1.url === 'ws://127.0.0.1:8157/ws?join=ACDE' &&
+      g.viaCloud === true && g.triedLan && g.triedCloud && g.status === 'paired' && w1.sent[0] === PING && JSON.parse(w1.sent[1]).t === 'hi',
+      made.map((w) => w.url).join(' '));
+    g.leave();
+    // the cloud's refusal: nojoin, then the socket closes - status stays refused (no next relay)
+    made.length = 0;
+    const r = mk('https://lazerx2reem.github.io/pixel-football/', 'wss://relay.example/ws');
+    r.join('ZZZZ');
+    made[0].open();
+    made[0].msg({ t: 'nojoin', why: 'NO ROOM' });
+    made[0].fail();
+    check('GitHub Pages: only the cloud is tried; its nojoin then close leaves status refused (NO ROOM), nothing else tried',
+      made.length === 1 && made[0].url === 'wss://relay.example/ws?join=ZZZZ' && r.status === 'refused' && r.why === 'NO ROOM' && !r.triedLan && r.triedCloud);
+    // none reachable
+    made.length = 0;
+    const z = mk('http://127.0.0.1:8158/', 'ws://127.0.0.1:9/ws');
+    z.host();
+    made[0].fail();
+    made[1].fail();
+    const z2 = mk('https://lazerx2reem.github.io/pixel-football/', '');
+    z2.host();
+    check('no relay reachable: noserver once every relay closed unopened (both tried); GitHub Pages with no cloud set: noserver at once, nothing tried',
+      z.status === 'noserver' && z.triedLan && z.triedCloud && made.length === 2 && z2.status === 'noserver' && !z2.triedLan && !z2.triedCloud && live() === 0,
+      `${z.status} ${z2.status}`);
+    // connected through the cloud and then lost: closed (the screens say check your internet)
+    made.length = 0;
+    const q = mk('https://lazerx2reem.github.io/pixel-football/', 'wss://relay.example/ws');
+    q.host();
+    made[0].open();
+    made[0].msg({ t: 'room', code: 'ACDE', urls: [] });
+    made[0].fail();
+    check('through the cloud, then the connection drops: closed (viaCloud stays true for the screens), the ping timer stopped',
+      q.status === 'closed' && q.viaCloud === true && q.code === 'ACDE' && live() === 0);
+  } finally {
+    globalThis.setTimeout = realST; globalThis.clearTimeout = realCT;
   }
 }
 
