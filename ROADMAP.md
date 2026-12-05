@@ -173,7 +173,8 @@ How the lanes work:
    - **Deployed (with the user's yes)** to the user's Cloudflare account (free plan): `wss://floodlight-fives-relay.floodlight-fives.workers.dev/ws` (workers.dev subdomain `floodlight-fives`). Live checks 11/11 (34 ms round trip from here); two local game pages paired through it. wrangler's login token is kept inside the project, in the git-ignored `relay/.wrangler/` (wrangler run with `XDG_CONFIG_HOME=relay/.wrangler/config`), never in the home folder.
    - **Pushed (5 Dec, with the user's OK):** Pages serves v23; a live Playwright test on https://lazerx2reem.github.io/pixel-football/ (two browsers, real menus, the real relay) passed 7/7: room code, join, version check, VERSUS picks, a match with snapshots (~30/s) and the guest's input flowing, OPPONENT LEFT, no console errors.
    - **Fix (11 Dec): stale copies.** The user's friend joined from an old cached copy (its ONLINE screen still said npm run server): sw.js was cache-first, so a returning player ran the old version until a second load. sw.js is now network-first (revalidated past Pages' max-age; the cache only offline or after 4 s), v24; test:pwa checks one reload runs a published update (13; fails with the old worker). Players with v23 or older still need one reload, once.
-   - **Free-plan limits:** about 10 hours of online matches a day in total; past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
+   - **Latency, quick fix (11 Dec).** The user: the friend (the guest) sees passes and slide tackles late; asked, they chose "rollback, quick fix first". The guest's press went ~35 ms to the host, waited for the next tick and a snapshot (30/s), ~35 ms back, then 150 ms of buffer: about 250 ms. Now the host sends a snapshot every tick (SNAP_HZ 60) and the guest's buffer adapts (src/online/snap.js `gs.adapt`): the spread of arrival lags over the last 2 s + one snapshot gap + 12 ms, 35-250 ms, rising at once and falling ~20 ms/s; it starts at 0.1 (LAN) / 0.15 (cloud). Expected ~110-150 ms in all on a good link. RING 32 -> 48. test:snap 44 (the RELAY_URL check, stale since the deploy, now checks the deployed URL), test:online 78. sw v25.
+   - **Free-plan limits:** about 6 hours of online matches a day in total (10 before snapshots went to 60 a second); past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
    - **For the play-test:** the guest's lag through the cloud (DELAY_CLOUD 0.15 s in src/online/snap.js), ideally from two different homes.
 
 ## Working rules (apply to every phase)
@@ -233,7 +234,7 @@ How the lanes work:
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |
 | `npm run test:challenge` | challenge rules, stars, daily seed | 19 |
 | `npm run test:challenge-ui` (8163) | challenge screens and matches | 28 |
-| `npm run test:snap` | online snapshot format, net.js relay choice | 36 |
+| `npm run test:snap` | online snapshot format, adaptive guest delay, net.js relay choice | 44 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |

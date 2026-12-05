@@ -3,7 +3,7 @@
 // No DOM; runs under Node. Everything is allocated once (createHostSnap / createGuestSnaps /
 // createGuestInput); nothing here allocates per frame.
 //
-// ---- a snapshot (host -> guest, about 30 a second) ----
+// ---- a snapshot (host -> guest, about 60 a second) ----
 //   S_KIND      K_SNAP
 //   S_MID       the match number (the 'start' message's mid): older matches' snapshots are dropped
 //   S_HT        host time (s) since that kick-off: the guest's clock follows it, DELAY behind
@@ -69,9 +69,12 @@ export function pkFirst(t0, t1) {
   return rounds > PKH_N ? rounds - PKH_N : 0;
 }
 
-export const SNAP_HZ = 30;                 // snapshots a second
-export const DELAY = 0.1;                  // s: the guest shows the match this far behind the newest snapshot (LAN)
+export const SNAP_HZ = 60;                 // snapshots a second (one a tick)
+export const DELAY = 0.1;                  // s: the guest's starting delay behind the newest snapshot (LAN)
 export const DELAY_CLOUD = 0.15;           // s: the same through the cloud relay (more jitter on the internet)
+export const DELAY_MIN = 0.035, DELAY_MAX = 0.25;   // s: the adaptive delay stays between these
+export const DELAY_MARGIN = 0.012;         // s: on top of the jitter and one snapshot's gap
+export const JIT_N = 120;                  // arrivals (2 s) the adaptive delay looks back over
 
 export const I_KIND = 0, I_MX = 1, I_MY = 2, I_BTN = 3, I_PASSN = 4, I_SHOOTN = 5, I_SPRINTN = 6, I_SKILLN = 7;
 export const INPUT_FLOATS = 8;
@@ -238,26 +241,50 @@ export function createGuestInput() {
 //   gs.push(a)          a received snapshot (a Float32Array): kept when it is this match's
 //   gs.advance(dt)      the guest clock moves on by dt (s), following the newest snapshot gs.delay
 //                       behind; then gs.a / gs.b are the pair to show and gs.t how far between
-//   gs.delay            s behind the newest snapshot: DELAY, or DELAY_CLOUD through the cloud
-//                       relay (main.js sets it when the guest's match starts)
+//   gs.delay            s behind the newest snapshot: starts at DELAY, or DELAY_CLOUD through the
+//                       cloud relay (main.js sets it when the guest's match starts)
+//   gs.adapt            when true (main.js), gs.delay follows the measured jitter: the spread of
+//                       (arrival time - host time) over the last JIT_N snapshots, plus one
+//                       snapshot's gap and DELAY_MARGIN, kept in DELAY_MIN .. DELAY_MAX. It rises
+//                       at once and falls slowly (about 20 ms a second). gs.jitter: that spread.
+//   gs.push(a, at)      at: the arrival time in s (default performance.now() / 1000)
 //   gs.apply(m)         that point into the shadow match m (positions interpolated, the rest from
 //                       the later snapshot); px = x, so the scene needs no alpha for them
 //   gs.off(i)           snapshot i's offset in gs.ring
 //   events: snapshots evDone + 1 .. a have passed and their events are due (the caller reads
 //   them from gs.ring and sets evDone = a)
-const RING = 32;
+const RING = 48;                           // 0.8 s at 60 a second: more than DELAY_MAX + a stall
+const DELAY_FALL = 0.00035;                // s: the delay comes down by this much a snapshot at most
 export function createGuestSnaps() {
   const ring = new Float32Array(RING * SNAP_FLOATS);
+  const lag = new Float64Array(JIT_N);      // arrival time - host time of the last JIT_N snapshots
   const gs = {
     ring, n: 0, mid: -1, a: -1, b: -1, t: 0.5, gt: 0.5, evDone: -1, started: false, got: 0, delay: DELAY,
+    adapt: false, jitter: 0, lagN: 0,
     reset, push, advance, apply, off,
   };
   gs.t = 0; gs.gt = 0;
 
   function off(i) { return (i % RING) * SNAP_FLOATS; }
-  function reset(mid) { gs.mid = mid; gs.n = 0; gs.a = -1; gs.b = -1; gs.t = 0; gs.gt = 0; gs.evDone = -1; gs.started = false; }
+  function reset(mid) { gs.mid = mid; gs.n = 0; gs.a = -1; gs.b = -1; gs.t = 0; gs.gt = 0; gs.evDone = -1; gs.started = false; gs.lagN = 0; gs.jitter = 0; }
 
-  function push(v) {
+  // The delay from the spread of arrival lags: the snapshot to show next must have arrived even
+  // when it came as late as any of the last JIT_N did.
+  function adaptDelay(at, ht) {
+    lag[gs.lagN % JIT_N] = at - ht;
+    gs.lagN++;
+    const k = gs.lagN < JIT_N ? gs.lagN : JIT_N;
+    if (k < 10) return;
+    let lo = lag[0], hi = lag[0];
+    for (let i = 1; i < k; i++) { const l = lag[i]; if (l < lo) lo = l; else if (l > hi) hi = l; }
+    gs.jitter = hi - lo;
+    let want = gs.jitter + 1 / SNAP_HZ + DELAY_MARGIN;
+    if (want < DELAY_MIN) want = DELAY_MIN; else if (want > DELAY_MAX) want = DELAY_MAX;
+    if (want >= gs.delay) gs.delay = want;
+    else gs.delay = gs.delay - DELAY_FALL > want ? gs.delay - DELAY_FALL : want;
+  }
+
+  function push(v, at) {
     if (v.length < X_EV || v[S_KIND] !== K_SNAP || v[S_MID] !== gs.mid) return false;
     let n = v[X_EVN] | 0;
     if (n < 0) n = 0; else if (n > EV_MAX) n = EV_MAX;
@@ -267,6 +294,7 @@ export function createGuestSnaps() {
     for (let i = 0; i < len; i++) ring[o + i] = v[i];
     ring[o + X_EVN] = n;
     gs.n++; gs.got++;
+    if (gs.adapt) adaptDelay(at !== undefined ? at : performance.now() / 1000, v[S_HT]);
     return true;
   }
 

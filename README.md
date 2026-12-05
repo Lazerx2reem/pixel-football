@@ -610,7 +610,9 @@ games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay
    or the cage) and kicks off.
 
 - **Playing.** The host's computer runs the match. The friend's screen shows it a moment
-  behind (a tenth of a second on the same Wi-Fi, 0.15 s through the relay) and sends the
+  behind: it starts at a tenth of a second on the same Wi-Fi (0.15 s through the relay), then
+  measures how evenly the updates arrive and keeps just enough buffer for that (35-250 ms;
+  usually 50-100 ms on a good connection). The friend's screen sends the
   friend's keys back, so each of you plays with player 1's controls on your own device: the
   keyboard (WASD or the arrows), a pad, or touch. The lobby shows the connection's round trip
   (PING 48 MS). The host's goal replays play on both screens. Together, the host is P1 (the
@@ -696,7 +698,7 @@ leaving checks against it.
    push: the website then plays online with nothing to run.
 
 **The free plan's limits** (Workers Free: 100,000 Durable Object requests and 13,000 GB-s a
-day) come to about 10 hours of online matches a day in total, across everyone using the
+day) come to about 6 hours of online matches a day in total, across everyone using the
 relay. Past that, new connections fail until 00:00 UTC and the game says CAN'T REACH THE GAME
 SERVER; `npm run server` still works on a Wi-Fi.
 
@@ -745,7 +747,7 @@ src/
   online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to a relay (the page's
                  own server, else the cloud relay) and the protocol check, snap.js the host's
                  snapshots (the replay frame layout + HUD
-                 + co-op, shoot-out, penalty and foul fields + events, 30 a second, binary) and
+                 + co-op, shoot-out, penalty and foul fields + events, 60 a second, binary) and
                  the guest's input, ui.js / screens.js the lobby (VERSUS / TOGETHER VS CPU)
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
     match.js     rules, players, ball physics
@@ -947,7 +949,7 @@ prompts, costs and the log of every generation.
 - Needs WebGL2. Without it the page shows a message instead of the game.
 - No fouls or offside, and restarts are simple resets, by design.
 - Online play is for two players. It goes through the cloud relay once it is deployed (its
-  free plan allows about 10 hours of matches a day in total); until then, and on a Wi-Fi with
+  free plan allows about 6 hours of matches a day in total); until then, and on a Wi-Fi with
   no internet, the host's computer runs `npm run server` (see Online).
 - Career mode has injuries, suspensions (from bookings drawn after each match, not shown
   as cards on the pitch), contracts and a youth academy, but no loans and no substitutions
