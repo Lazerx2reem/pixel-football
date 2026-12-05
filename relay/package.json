@@ -1,0 +1,13 @@
+{
+  "name": "floodlight-fives-relay",
+  "private": true,
+  "type": "module",
+  "description": "Floodlight Fives online relay: a Cloudflare Worker and one Durable Object per room (see the README's relay section).",
+  "scripts": {
+    "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}

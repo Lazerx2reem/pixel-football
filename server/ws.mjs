@@ -3,7 +3,8 @@
 // fragmentation, masking, ping / pong and close; no extensions, no subprotocols. node:crypto
 // only. tools/ws_test.mjs tests it (npm run test:ws).
 //
-//   checkHandshake(req) -> { ok: true, accept } | { ok: false, status, reason, headers? }
+//   checkHandshake(req, allow?) -> { ok: true, accept } | { ok: false, status, reason, headers? }
+//                                                   allow: more Origins accepted (exact strings)
 //   encodeFrame(op, payload, mask?) -> Buffer       one whole (FIN) frame; `mask` (4 bytes) for a
 //                                                   client's frames (tests), none for the server's
 //   closePayload(code, reason?) -> Buffer           the body of a close frame
@@ -32,7 +33,8 @@ export function acceptKey(key) {
 // The upgrade request's checks: GET, Upgrade: websocket, Connection: upgrade, version 13, a key
 // of 16 base64 bytes, and (when the browser sends one) an Origin whose host is this server's
 // Host, so another web page cannot open a socket to the game server through the browser.
-export function checkHandshake(req) {
+// allow: Origins accepted as well (server.mjs --allow-origin: the game served elsewhere).
+export function checkHandshake(req, allow) {
   const h = req.headers;
   if (req.method !== 'GET') return { ok: false, status: 405, reason: 'Method Not Allowed' };
   if (String(h.upgrade || '').toLowerCase() !== 'websocket') return { ok: false, status: 400, reason: 'Bad Request' };
@@ -46,7 +48,7 @@ export function checkHandshake(req) {
     return { ok: false, status: 400, reason: 'Bad Request' };
   }
   const origin = h.origin;
-  if (origin !== undefined) {
+  if (origin !== undefined && !(Array.isArray(allow) && allow.indexOf(String(origin)) >= 0)) {
     let oh = '';
     try { oh = new URL(String(origin)).host; } catch (e) { oh = ''; }
     if (!oh || oh !== String(h.host || '')) return { ok: false, status: 403, reason: 'Forbidden' };

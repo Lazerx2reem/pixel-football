@@ -9,10 +9,10 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
 ## Where we are (4 Dec 2026)
-**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet).** Phase 6 (the user's picks, 4 Dec; see "Phase 6" below) was built in parallel lanes, each step verified, merged into main and verified again as a whole. Next: the user confirms the GitHub push, then the play-test.
+**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified and the relay deployed; next the user confirms the push, then a play-test from two homes.
 
-- **Git:** everything through Phase 5 is committed and pushed (`main` = `origin/main` at bb424f3; the user committed it). From Phase 6 on: a local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 73 cases; sw.js VERSION v22 on main (v14 is live on Pages until the push); 22 achievements; 26 test suites (table below).
+- **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
+- **Current numbers:** fingerprint 73 cases; sw.js VERSION v23 (v22 is live on Pages until the push); 22 achievements; 27 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ### Phase 1 and the first play-test fixes
@@ -167,6 +167,13 @@ How the lanes work:
 - **The shared `AI[...]` profile objects must never be mutated** (match.js:231).
 - **GitHub Pages publishes everything in the repo root,** including docs/, tools/, server/ and ROADMAP.md. Keep local paths and personal details out of tracked files.
 
+## Phase 7: online from anywhere (5 Dec 2026)
+7.1. **Online play from the website, with nothing to run.** The user asked that nobody has to run `npm run server`; asked where and how, they chose players at home AND on the same Wi-Fi, and a free Cloudflare relay. Spec docs/specs/phase7-online-anywhere.md.
+   - **DONE and verified.** `relay/` (own package.json with wrangler; not cached by sw.js): a Worker plus one Durable Object per room on the WebSocket Hibernation API, the same pairing protocol as server/server.mjs with the role in the URL (`/ws?host`, `/ws?join=CODE`); an Origin allowlist (the Pages site and local pages); pings answered by the runtime's auto-response; a host alone closes after 30 minutes; nothing logged or stored. src/online/net.js tries the page's own `/ws` (the LAN server; never on *.github.io), then `RELAY_URL`; `net.rtt` (PING n MS in the lobbies), `net.viaCloud`; the guest's delay is 0.15 s through the cloud (0.1 on the LAN). The game-to-game protocol is unchanged (2). New `npm run test:relay` (29; `--live <url>` runs 11 checks against a running relay).
+   - **Deployed (with the user's yes)** to the user's Cloudflare account (free plan): `wss://floodlight-fives-relay.floodlight-fives.workers.dev/ws` (workers.dev subdomain `floodlight-fives`). Live checks 11/11 (34 ms round trip from here); two local game pages paired through it. wrangler's login token is kept inside the project, in the git-ignored `relay/.wrangler/` (wrangler run with `XDG_CONFIG_HOME=relay/.wrangler/config`), never in the home folder.
+   - **Free-plan limits:** about 10 hours of online matches a day in total; past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
+   - **For the play-test:** the guest's lag through the cloud (DELAY_CLOUD 0.15 s in src/online/snap.js), ideally from two different homes.
+
 ## Working rules (apply to every phase)
 - **Process:**
   - Deliver phase by phase. At the end of each phase:
@@ -209,7 +216,8 @@ How the lanes work:
 | `npm run test:records` | records/achievements | 52 |
 | `npm run test:tournament` | cup logic | 15 |
 | `npm run test:training` | drill and tutorial logic | 11 |
-| `npm run test:ws` | WebSocket framing | 39 |
+| `npm run test:ws` | WebSocket framing | 41 |
+| `npm run test:relay` | the cloud relay (`--live <url>`: against a running one) | 29 |
 | `npm run test:career-ui` (8139) | career screens | 162 |
 | `npm run test:teams-ui` (8145) | club screens, co-op menus, PITCH | 110 |
 | `npm run test:extras` (8149) | extras, stats, commentary, settings | 110 |
@@ -217,13 +225,13 @@ How the lanes work:
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
-| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only | 60 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow | 78 |
 | `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |
 | `npm run test:challenge` | challenge rules, stars, daily seed | 19 |
 | `npm run test:challenge-ui` (8163) | challenge screens and matches | 28 |
-| `npm run test:snap` | online snapshot format | 21 |
+| `npm run test:snap` | online snapshot format, net.js relay choice | 36 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |
