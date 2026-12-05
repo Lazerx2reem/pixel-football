@@ -1,7 +1,8 @@
 // Installable app (PWA) playtest: serves the folder with `python3 -m http.server`, then in
 // headless Chromium checks the manifest and its icons, that sw.js registers (?debug=1&sw=1)
 // and precaches, that the game boots to the title offline, that the precache list in sw.js
-// is exactly the game's files, and that ?debug without sw=1 registers nothing.
+// is exactly the game's files, that ?debug without sw=1 registers nothing, and that a published
+// update is what the next load runs (a second server on 127.0.0.1:8146 that can change files).
 //
 //   node tools/playtest_pwa.mjs [outDir]       (default .playtest/pwa)
 
@@ -9,7 +10,8 @@ import { chromium } from 'playwright';
 import { frameRecord, MATCH_VIEW } from './frame_check.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, resolve, relative, sep } from 'node:path';
+import { createServer } from 'node:http';
+import { dirname, resolve, relative, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -190,6 +192,52 @@ try {
     await ctx.setOffline(false);
     check('zero console errors (online and offline)', errors.length === 0, errors.slice(0, 5).join(' | '));
     await ctx.close();
+  }
+
+  // ---- a published update is what the next load runs -----------------------------------------------
+  // Until v23 sw.js was cache-first: a returning player ran the cached copy until a SECOND load,
+  // so a friend's old copy could not reach the online relay. Now network-first: one ordinary
+  // reload after an update runs it. The server here sends GitHub Pages' max-age=600, which the
+  // worker must see past.
+  {
+    const PORT2 = 8146, BASE2 = `http://127.0.0.1:${PORT2}/`;
+    const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
+      '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+    let updated = false;
+    const srv = createServer((req, res) => {
+      let p = '/';
+      try { p = decodeURIComponent(new URL(req.url, BASE2).pathname); } catch (e) { p = ''; }
+      if (p === '/') p = '/index.html';
+      const f = resolve(ROOT, '.' + p);
+      let body = null;
+      if (f.startsWith(ROOT + sep)) { try { body = readFileSync(f); } catch (e) { body = null; } }
+      if (body === null) { res.writeHead(404); res.end(); return; }
+      if (updated && p === '/src/main.js') body = Buffer.concat([body, Buffer.from('\nwindow.__pfUpdated = 1;\n')]);
+      if (updated && p === '/index.html') body = Buffer.from(body.toString().replace('</head>', '<meta name="pf-updated" content="1"></head>'));
+      res.writeHead(200, { 'Content-Type': TYPES[extname(f)] || 'application/octet-stream', 'Cache-Control': 'max-age=600' });
+      res.end(body);
+    });
+    await new Promise((r) => srv.listen(PORT2, '127.0.0.1', r));
+    const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+    await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+    await page.goto(BASE2 + 'index.html?debug=1&sw=1');
+    await page.waitForFunction(() => window.__pf && __pf.app.frames > 2, null, { timeout: 15000 });
+    const ctl = await page.evaluate(async () => {
+      await Promise.race([navigator.serviceWorker.ready, new Promise((res) => setTimeout(res, 15000))]);
+      for (let i = 0; i < 100 && !navigator.serviceWorker.controller; i++) await new Promise((res) => setTimeout(res, 100));
+      return !!navigator.serviceWorker.controller;
+    });
+    updated = true;                                   // publish an update
+    await page.reload();                              // one ordinary reload
+    await page.waitForFunction(() => window.__pf && __pf.app.frames > 2, null, { timeout: 15000 }).catch(() => {});
+    const got = await page.evaluate(() => ({ js: window.__pfUpdated === 1, html: !!document.querySelector('meta[name="pf-updated"]'), ctl: !!navigator.serviceWorker.controller }));
+    check('an update is what the next load runs: installed and controlled, the server changes index.html and src/main.js, ONE reload runs both (network-first past max-age=600)',
+      ctl && got.ctl && got.js && got.html && errors.length === 0, `${JSON.stringify(got)}${errors.length ? '; ' + errors[0] : ''}`);
+    await ctx.close();
+    srv.close();
   }
 } catch (e) {
   failed++;

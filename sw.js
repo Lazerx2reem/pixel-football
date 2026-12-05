@@ -1,13 +1,17 @@
-// Service worker: the installable app plays offline. Cache-first from a versioned cache
-// that holds every file the game needs (FILES). Registered by src/main.js (not with ?debug
-// or ?nosw unless ?sw=1, never on file://).
+// Service worker: the installable app plays offline. Network-first: online, every game file
+// comes fresh from the site (revalidated, so an unchanged file is a cheap 304) and refreshes
+// its cached copy, so a published update is what the next page load runs; offline, or when the
+// network takes longer than NET_WAIT, the copy in the versioned cache (FILES, all of it
+// cached at install) is used. (Until v23 it was cache-first, so a returning player ran the
+// old version until a second load: a friend's stale copy could not reach the online relay.)
+// Registered by src/main.js (not with ?debug or ?nosw unless ?sw=1, never on file://).
 //
 // Releasing a change: bump VERSION. The new worker caches the files again and, once it
 // takes over, deletes every older floodlight-fives cache. tools/playtest_pwa.mjs checks that
 // FILES is exactly the game's files (index.html, src/**/*.js, the atlas, manifest, icons). The
 // online server (server/) is not a game file and is not cached.
 
-const VERSION = 'v23';
+const VERSION = 'v24';
 const CACHE = 'floodlight-fives-' + VERSION;
 
 const FILES = [
@@ -90,7 +94,27 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   // A page load (with any query, or the folder itself) is index.html.
   const key = req.mode === 'navigate' ? new URL('index.html', self.registration.scope).href : req;
-  e.respondWith(caches.open(CACHE)
+  e.respondWith(fresh(req, key).catch(() => caches.open(CACHE)
     .then((c) => c.match(key, { ignoreSearch: true }))
-    .then((hit) => hit || fetch(req)));
+    .then((hit) => hit || fetch(req))));
 });
+
+// The file from the network (revalidated past the browser's HTTP cache), its cached copy
+// refreshed when it is one of the game's files; rejects when offline, on an error status, or
+// after NET_WAIT ms (then the cache answers).
+const NET_WAIT = 4000;
+function fresh(req, key) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('slow')), NET_WAIT);
+    // (a navigation Request cannot be copied with options: fetch its URL)
+    fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache' }).then((res) => {
+      clearTimeout(t);
+      if (!res.ok) { reject(new Error('status ' + res.status)); return; }
+      const copy = res.clone();
+      caches.open(CACHE)
+        .then((c) => c.match(key, { ignoreSearch: true }).then((had) => (had ? c.put(key, copy) : null)))
+        .catch(() => {});
+      resolve(res);
+    }, (err) => { clearTimeout(t); reject(err); });
+  });
+}

@@ -172,6 +172,7 @@ How the lanes work:
    - **DONE and verified.** `relay/` (own package.json with wrangler; not cached by sw.js): a Worker plus one Durable Object per room on the WebSocket Hibernation API, the same pairing protocol as server/server.mjs with the role in the URL (`/ws?host`, `/ws?join=CODE`); an Origin allowlist (the Pages site and local pages); pings answered by the runtime's auto-response; a host alone closes after 30 minutes; nothing logged or stored. src/online/net.js tries the page's own `/ws` (the LAN server; never on *.github.io), then `RELAY_URL`; `net.rtt` (PING n MS in the lobbies), `net.viaCloud`; the guest's delay is 0.15 s through the cloud (0.1 on the LAN). The game-to-game protocol is unchanged (2). New `npm run test:relay` (29; `--live <url>` runs 11 checks against a running relay).
    - **Deployed (with the user's yes)** to the user's Cloudflare account (free plan): `wss://floodlight-fives-relay.floodlight-fives.workers.dev/ws` (workers.dev subdomain `floodlight-fives`). Live checks 11/11 (34 ms round trip from here); two local game pages paired through it. wrangler's login token is kept inside the project, in the git-ignored `relay/.wrangler/` (wrangler run with `XDG_CONFIG_HOME=relay/.wrangler/config`), never in the home folder.
    - **Pushed (5 Dec, with the user's OK):** Pages serves v23; a live Playwright test on https://lazerx2reem.github.io/pixel-football/ (two browsers, real menus, the real relay) passed 7/7: room code, join, version check, VERSUS picks, a match with snapshots (~30/s) and the guest's input flowing, OPPONENT LEFT, no console errors.
+   - **Fix (11 Dec): stale copies.** The user's friend joined from an old cached copy (its ONLINE screen still said npm run server): sw.js was cache-first, so a returning player ran the old version until a second load. sw.js is now network-first (revalidated past Pages' max-age; the cache only offline or after 4 s), v24; test:pwa checks one reload runs a published update (13; fails with the old worker). Players with v23 or older still need one reload, once.
    - **Free-plan limits:** about 10 hours of online matches a day in total; past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
    - **For the play-test:** the guest's lag through the cloud (DELAY_CLOUD 0.15 s in src/online/snap.js), ideally from two different homes.
 
@@ -222,7 +223,7 @@ How the lanes work:
 | `npm run test:career-ui` (8139) | career screens | 162 |
 | `npm run test:teams-ui` (8145) | club screens, co-op menus, PITCH | 110 |
 | `npm run test:extras` (8149) | extras, stats, commentary, settings | 110 |
-| `npm run test:pwa` (8147) | installable app, offline | 12 |
+| `npm run test:pwa` (8147, plus 8146) | installable app, offline, updates on the next load | 13 |
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
