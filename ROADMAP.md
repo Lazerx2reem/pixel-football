@@ -9,7 +9,7 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
 ## Where we are (4 Dec 2026)
-**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified and the relay deployed; next the user confirms the push, then a play-test from two homes.
+**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes.
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
 - **Current numbers:** fingerprint 73 cases; sw.js VERSION v23 (v22 is live on Pages until the push); 22 achievements; 27 test suites (table below).
@@ -171,6 +171,7 @@ How the lanes work:
 7.1. **Online play from the website, with nothing to run.** The user asked that nobody has to run `npm run server`; asked where and how, they chose players at home AND on the same Wi-Fi, and a free Cloudflare relay. Spec docs/specs/phase7-online-anywhere.md.
    - **DONE and verified.** `relay/` (own package.json with wrangler; not cached by sw.js): a Worker plus one Durable Object per room on the WebSocket Hibernation API, the same pairing protocol as server/server.mjs with the role in the URL (`/ws?host`, `/ws?join=CODE`); an Origin allowlist (the Pages site and local pages); pings answered by the runtime's auto-response; a host alone closes after 30 minutes; nothing logged or stored. src/online/net.js tries the page's own `/ws` (the LAN server; never on *.github.io), then `RELAY_URL`; `net.rtt` (PING n MS in the lobbies), `net.viaCloud`; the guest's delay is 0.15 s through the cloud (0.1 on the LAN). The game-to-game protocol is unchanged (2). New `npm run test:relay` (29; `--live <url>` runs 11 checks against a running relay).
    - **Deployed (with the user's yes)** to the user's Cloudflare account (free plan): `wss://floodlight-fives-relay.floodlight-fives.workers.dev/ws` (workers.dev subdomain `floodlight-fives`). Live checks 11/11 (34 ms round trip from here); two local game pages paired through it. wrangler's login token is kept inside the project, in the git-ignored `relay/.wrangler/` (wrangler run with `XDG_CONFIG_HOME=relay/.wrangler/config`), never in the home folder.
+   - **Pushed (5 Dec, with the user's OK):** Pages serves v23; a live Playwright test on https://lazerx2reem.github.io/pixel-football/ (two browsers, real menus, the real relay) passed 7/7: room code, join, version check, VERSUS picks, a match with snapshots (~30/s) and the guest's input flowing, OPPONENT LEFT, no console errors.
    - **Free-plan limits:** about 10 hours of online matches a day in total; past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
    - **For the play-test:** the guest's lag through the cloud (DELAY_CLOUD 0.15 s in src/online/snap.js), ideally from two different homes.
 
