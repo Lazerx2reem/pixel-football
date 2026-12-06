@@ -454,12 +454,13 @@ export function drawPossession(r, m, scene, pt) {
   // the ring, under everything else of the HUD's (drawn first)
   if (el < POSS.ring && !p.off) {
     const alpha = scene.alpha;
-    const x = Math.round(p.px + (p.x - p.px) * alpha) - scene.camX;
-    const y = Math.round(p.py + (p.y - p.py) * alpha) - scene.camY;
-    const k = el / POSS.ring, rx = 6 + Math.round(5 * k), ry = 2 + Math.round(2 * k);
+    // (| 0: whole numbers passed to rect / logMark go as small integers, never boxed)
+    const x = (Math.round(p.px + (p.x - p.px) * alpha) - scene.camX) | 0;
+    const y = (Math.round(p.py + (p.y - p.py) * alpha) - scene.camY) | 0;
+    const k = el / POSS.ring, rx = (6 + Math.round(5 * k)) | 0, ry = (2 + Math.round(2 * k)) | 0;
     if ((Math.floor(el * 20) & 1) === 0 || k < 0.5) {
       for (let i = 0; i < RING_N; i++) {
-        const px = x + Math.round(RING_COS[i] * rx), py = y + Math.round(RING_SIN[i] * ry);
+        const px = (x + Math.round(RING_COS[i] * rx)) | 0, py = (y + Math.round(RING_SIN[i] * ry)) | 0;
         rect(r, px, py + 1, 2, 1, C.INK, 1);
         rect(r, px, py, 2, 1, tint, 1);
       }
@@ -491,7 +492,7 @@ const KP_HOOF = 190, KP_GAP = 4;
 // keeperBar's fill and full strength (0..1) go in KB (a fractional argument is boxed per call)
 const KB = new Float64Array(2);
 function keeperBar(r, x, y) {
-  const w = Math.round(12 * KB[0]), full = KB[1];
+  const w = Math.round(12 * KB[0]) | 0, full = KB[1];
   rect(r, x - 7, y + 3, 14, 4, C.INK, 1);
   if (w > 0) rect(r, x - 6, y + 4, w, 2, full > 0.8 ? C.RED : full > 0.45 ? C.ORANGE : C.YELLOW, 1);
   logMark(x - 6, y + 4, w, 2, 'keeper-power');
@@ -503,10 +504,10 @@ export function drawKeeper(r, m, scene, kw) {
       const k = m.teams[t].players[0];
       if (m.ball.owner !== k || !k.holding || k.off) continue;
       const q = k.ai.passTo;
-      const kx = Math.round(k.px + (k.x - k.px) * alpha) - camX, ky = Math.round(k.py + (k.y - k.py) * alpha) - camY;
+      const kx = (Math.round(k.px + (k.x - k.px) * alpha) - camX) | 0, ky = (Math.round(k.py + (k.y - k.py) * alpha) - camY) | 0;
       let tx = kx + m.teams[t].side * 44, ty = ky, f = KP_HOOF / KICK.passMax;
       if (q !== null) {
-        tx = Math.round(q.px + (q.x - q.px) * alpha) - camX; ty = Math.round(q.py + (q.y - q.py) * alpha) - camY;
+        tx = (Math.round(q.px + (q.x - q.px) * alpha) - camX) | 0; ty = (Math.round(q.py + (q.y - q.py) * alpha) - camY) | 0;
         const d = Math.sqrt((q.x - k.x) * (q.x - k.x) + (q.y - k.y) * (q.y - k.y));
         let spd = KICK.passBase + KICK.passPerPx * d;
         spd = spd < KICK.passMin ? KICK.passMin : spd > KICK.passMax ? KICK.passMax : spd;
@@ -519,11 +520,11 @@ export function drawKeeper(r, m, scene, kw) {
         const ux = dx / d, uy = dy / d;
         const ph = Math.floor(scene.clock * 12) % KP_GAP;
         for (let s = 7 + ph; s < d - 7; s += KP_GAP) {
-          const px = Math.round(kx + ux * s), py = Math.round(ky + uy * s);
+          const px = Math.round(kx + ux * s) | 0, py = Math.round(ky + uy * s) | 0;
           rect(r, px, py + 1, 1, 1, C.INK, 1);
           rect(r, px, py, 1, 1, C.CHALK, 1);
         }
-        const hx = Math.round(kx + ux * (d - 4)), hy = Math.round(ky + uy * (d - 4));
+        const hx = Math.round(kx + ux * (d - 4)) | 0, hy = Math.round(ky + uy * (d - 4)) | 0;
         const sx = ux > 0.38 ? 1 : ux < -0.38 ? -1 : 0, sy = uy > 0.38 ? 1 : uy < -0.38 ? -1 : 0;
         arrowHead(r, hx, hy + 1, sx, sy, C.INK);
         arrowHead(r, hx, hy, sx, sy, C.WHITE);
@@ -537,7 +538,7 @@ export function drawKeeper(r, m, scene, kw) {
   }
   const kr = kw.rel;
   if (kr !== null && !kr.off) {
-    const x = Math.round(kr.px + (kr.x - kr.px) * alpha) - camX, y = Math.round(kr.py + (kr.y - kr.py) * alpha) - camY;
+    const x = (Math.round(kr.px + (kr.x - kr.px) * alpha) - camX) | 0, y = (Math.round(kr.py + (kr.y - kr.py) * alpha) - camY) | 0;
     KB[0] = kw.t[2]; KB[1] = kw.t[2];
     keeperBar(r, x, y);
   }
