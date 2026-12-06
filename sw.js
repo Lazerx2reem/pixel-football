@@ -47,6 +47,7 @@ const FILES = [
   'src/online/net.js',
   'src/online/screens.js',
   'src/online/snap.js',
+  'src/online/state.js',
   'src/online/ui.js',
   'src/palette.js',
   'src/procgen.js',
