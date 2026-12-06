@@ -82,6 +82,9 @@ function makePlayer(team, idx) {
       // comT = time to his next commit (runs faster near goal / at a still carrier), comOn =
       // time left in a commit
       jkTick: -10, jkT: D, comT: D, comOn: D,
+      // keepers (ai.js keeperPlan): seconds since passTo, his planned receiver while he has the
+      // ball (the HUD's arrow), was picked
+      planT: D,
     },
   };
   const c = p.cmd, a = p.ai;
@@ -92,7 +95,7 @@ function makePlayer(team, idx) {
   c.mx = c.my = c.diveDir = c.aimX = c.aimY = c.err = 0;
   a.decT = a.aimY = a.wantCharge = a.err = a.dribX = a.dribY = a.supX = a.supY = a.supT = 0;
   a.slideCd = a.holdT = a.ix = a.iy = a.it = a.readOff = 0;
-  a.jkT = a.comT = a.comOn = 0;
+  a.jkT = a.comT = a.comOn = a.planT = 0;
   return p;
 }
 
@@ -872,6 +875,7 @@ export function resetPlayer(p, x, y) {
   p.state = PS.NORMAL; p.stateT = 0; p.cel = 0;
   p.kickCd = 0; p.stealCd = 0; p.kickAnim = 0; p.charge = 0; p.charging = false; p.holding = false;
   p.ai.act = ACT.NONE; p.ai.decT = 0; p.ai.supT = 0; p.ai.holdT = 0; p.ai.slideCd = 0;
+  p.ai.passTo = null; p.ai.planT = 0;      // (a keeper's plan, ai.js keeperPlan)
   p.ai.supX = x; p.ai.supY = y; p.ai.dribX = p.team.side; p.ai.dribY = 0;
   clearCmd(p.cmd);
 }

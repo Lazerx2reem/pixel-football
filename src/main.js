@@ -12,7 +12,8 @@ import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits
 import { createMatch, stepMatch, matchOver, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
 import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi,
-  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint } from './ui.js';
+  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint, drawPossession, drawKeeper } from './ui.js';
+import { createPossession, trackPossession, createKeeperWatch, trackKeeper } from './possession.js';
 import { Touch, TOUCH } from './touch.js';
 import { createCareerUi } from './career/ui.js';
 import { matchOpts } from './career/flow.js';
@@ -188,6 +189,11 @@ async function boot() {
     try { ro.observe(canvas, { box: 'device-pixel-content-box' }); } catch (e) { ro.observe(canvas); }
   }
   window.addEventListener('resize', measure);
+
+  // The 50-50 tag's tracker (src/possession.js): HUD state, never the sim's.
+  const poss = createPossession();
+  // The keeper's release watch (src/possession.js; the arrow reads his plan from the sim).
+  const keeperW = createKeeperWatch();
 
   // ---- app state -------------------------------------------------------------
   const app = {
@@ -1583,6 +1589,17 @@ async function boot() {
       // the kick-off's T - TACTIC AND SUBS line: where the pause menu has them, for the keyboard or
       // a pad (whichever was used last; none with the touch controls showing)
       setTeamHint(!chal && !touch.visible && (tacSide(cur) >= 0 || subSide(cur) >= 0) ? (input.lastPad ? 2 : 1) : 0);
+      // 50-50 feedback (src/possession.js): read from the match once a frame; drawn while play is on
+      poss.t[1] = T[FDT];
+      trackPossession(poss, cur, held || result, app.frames);
+      if (!held && !result) drawPossession(renderer, cur, scene, poss);
+      // the keeper's arrow and power (his plan is the AI's: not on the online guest, whose match
+      // only mirrors the snapshots)
+      if (!guest) {
+        keeperW.t[1] = T[FDT];
+        trackKeeper(keeperW, cur, held || result, app.frames);
+        if (!held && !result) drawKeeper(renderer, cur, scene, keeperW);
+      }
       drawHud(renderer, cur, scene, !held, career ? app.side : app.hudSide);
       if (result && chal) challengeUi.drawResult(renderer, cur, app.time);
       else if (result) {
@@ -1735,6 +1752,8 @@ async function boot() {
     if (window.__pfWeatherOff === true) app.noWeather = true;
     window.__pf = {
       app, renderer, scene, input, sfx, frameMs, workMs, ST,
+      poss,                           // the 50-50 tag's tracker (src/possession.js)
+      keeperW,                        // the keeper's release watch (src/possession.js)
       touch, TOUCH, touchMode,
       get match() { return app.match; },
       start: startMatch,

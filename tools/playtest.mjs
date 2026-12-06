@@ -602,6 +602,111 @@ try {
       b0.n === 1 && b0.fill === 7 && b1.n === 1 && b1.fill === b1.want && b1.fill <= 5 && b1.sta < 0.955,
       `start ${JSON.stringify(b0)}, after ${JSON.stringify(b1)} (${run.ticks} ticks), lowest outfielder ${run.low.toFixed(3)}`);
   }
+  // 50-50 feedback (prio item 3, src/possession.js). The tracker on this match, the ball and the
+  // players put in place by hand (the sim is not stepped): a pass to a team-mate with nobody near
+  // does not fire, nor one played with an opponent at the passer's side (the ball fast); a
+  // turnover does (the winner is the new owner); a slow loose ball with both sides at it, kept by
+  // the side that had it, does; a stoppage does not. Then live frames: the CPU's forward takes the
+  // ball off the human's man: the HUD shows "<TEAM> BALL" and his name in the team colour, and the
+  // ring at his feet, palette-exact; gone a second later.
+  {
+    const r = await page.evaluate(async () => {
+      const { createPossession, trackPossession } = await import('./src/possession.js');
+      const m = __pf.match, { ST } = __pf, b = m.ball;
+      let g = 0; while (m.state !== ST.PLAY && g++ < 900) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
+      const pt = createPossession(); let f = 0;
+      pt.t[1] = 1 / 60;
+      const tr = () => trackPossession(pt, m, false, ++f);
+      const A = m.teams[0].players[3], A2 = m.teams[0].players[4], O = m.teams[1].players[3];
+      for (const p of m.players) { p.x = p.px = 100 + p.gi * 30; p.y = p.py = 80; }
+      A.x = A.px = 200; A.y = A.py = 200; A2.x = A2.px = 290; A2.y = A2.py = 200; O.x = O.px = 250; O.y = O.py = 280;
+      const own = (p) => { b.owner = p; b.x = p.x + 4; b.y = p.y; b.z = 0; b.vx = 0; b.vy = 0; };
+      const loose = (x, y, vx) => { b.owner = null; b.x = x; b.y = y; b.z = 0; b.vx = vx; b.vy = 0; };
+      own(A); tr(); tr(); tr();
+      loose(A.x + 8, A.y, 150); tr(); loose(A2.x - 8, A2.y, 60); tr(); own(A2); tr();
+      const pass = { wins: pt.wins, who: pt.who };
+      O.x = O.px = A2.x + 6; O.y = O.py = A2.y + 2;                 // pressed as he passes
+      loose(A2.x + 7, A2.y, -170); tr();
+      O.x = O.px = 250; O.y = O.py = 280;
+      loose(A.x + 8, A.y, -50); tr(); own(A); tr();
+      const pressed = { wins: pt.wins, who: pt.who };
+      loose(A.x + 10, A.y, 80); tr(); own(O); tr();                  // a turnover
+      const turn = { wins: pt.wins, who: pt.who === O };
+      A.x = A.px = O.x - 6; A.y = A.py = O.y;                         // both at a slow loose ball
+      loose(O.x + 1, O.y, 30); tr(); own(O); tr();
+      const kept = { wins: pt.wins };
+      loose(O.x + 3, O.y, 30); tr(); A.x = A.px = 400; own(A); tr();  // won back by team 0
+      const back = { wins: pt.wins, who: pt.who === A };
+      // a stoppage hands the ball over: no tag
+      const st0 = m.state; m.state = ST.DEAD; own(O); tr(); m.state = st0; tr(); tr();
+      const stop = { wins: pt.wins, who: pt.who };
+      return { pass, pressed, turn, kept, back, stop };
+    });
+    check('50-50 tracker: no tag for a pass to a team-mate (nobody near, or pressed only as he kicked it); a turnover, a 50-50 kept and one won back each tag the new owner; a stoppage none',
+      r.pass.wins === 0 && r.pass.who === null && r.pressed.wins === 0 && r.turn.wins === 1 && r.turn.who && r.kept.wins === 2 && r.back.wins === 3 && r.back.who && r.stop.wins === 3,
+      JSON.stringify(r));
+    // the HUD, live: a real turnover in running frames
+    const live = await page.evaluate(async () => {
+      const { takeBall } = await import('./src/sim/match.js');
+      const m = __pf.match, { ST } = __pf, F = 1000 / 60;
+      let g = 0; while (m.state !== ST.PLAY && g++ < 900) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
+      const t = m.teams[0], A = t.players[t.selected], O = m.teams[1].players[3];
+      A.x = A.px = 260; A.y = A.py = 190; O.x = O.px = 300; O.y = O.py = 196;
+      for (const q of m.players) q.kickCd = 1;
+      takeBall(m, A);
+      __pf.drive(3, F);
+      const w0 = __pf.poss.wins;
+      takeBall(m, O);
+      __pf.drive(4, F);
+      __pf.scene.snap(m, O);
+      const L = __pf.layout();
+      return { w0, w1: __pf.poss.wins, who: __pf.poss.who === O, team: m.info[1].name, name: m.pname ? m.pname[O.gi] : '',
+        text: L.items.filter((i) => i.k === 't').map((i) => i.s), ring: L.items.some((i) => i.s === 'poss-ring'), plate: L.items.some((i) => i.k === 't' && i.s === 'BALL' && i.y === 6) };
+    });
+    const pal = await palCheck();
+    await page.screenshot({ path: resolve(OUT, '05h-fifty-fifty.png') });
+    const later = await page.evaluate(() => { __pf.drive(70, 1000 / 60); const L = __pf.layout(); return { who: __pf.poss.who, plate: L.items.some((i) => i.k === 't' && i.s === 'BALL' && i.y === 6) }; });
+    check('50-50 HUD: a turnover in live frames shows "<TEAM> BALL" and the winner\'s name top left with the ring at his feet, palette-exact; gone after a second',
+      live.w1 === live.w0 + 1 && live.who && live.text.includes(live.team) && live.text.includes('BALL') && (!live.name || live.text.includes(live.name)) &&
+      live.ring && live.plate && pal.off === 0 && later.who === null && !later.plate, JSON.stringify(Object.assign({}, live, { text: live.text.slice(0, 8), off: pal.off, later })));
+  }
+  // The keeper's distribution (prio item 5): the human side's keeper given the ball in his hands in
+  // live play. While he holds it the HUD draws the arrow to his planned receiver (its head by the
+  // receiver's feet) and a power bar that grows; he passes to the receiver the arrow showed last; the
+  // bar then shows the strength he gave it; palette-exact.
+  {
+    const r = await page.evaluate(async () => {
+      const { takeBall } = await import('./src/sim/match.js');
+      const m = __pf.match, { ST } = __pf, F = 1000 / 60;
+      let g = 0; while (m.state !== ST.PLAY && g++ < 900) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
+      const k = m.teams[0].players[0];
+      for (const q of m.teams[1].players) if (!q.keeper) { q.x = q.px = k.x + 200 * m.teams[0].side; }
+      k.holding = true; takeBall(m, k);
+      const marks = () => { const L = __pf.layout(); return { a: L.items.find((i) => i.s === 'keeper-arrow'), p: L.items.find((i) => i.s === 'keeper-power') }; };
+      __pf.drive(8, F);
+      const plan0 = k.ai.passTo, m0 = marks();
+      const q = plan0, cam = { x: __pf.scene.camX, y: __pf.scene.camY };
+      const tip = m0.a ? Math.hypot(m0.a.x - (Math.round(q.x) - cam.x), m0.a.y - (Math.round(q.y) - cam.y)) : -1;
+      __pf.drive(20, F);
+      const m1 = marks();
+      return { holding: m.ball.owner === k && k.holding, plan: plan0 ? plan0.gi : -1, tip, p0: m0.p ? m0.p.w : -1, p1: m1.p ? m1.p.w : -1, arrow1: !!m1.a };
+    });
+    const pal = await palCheck();
+    await page.screenshot({ path: resolve(OUT, '05i-keeper-arrow.png') });
+    const rel = await page.evaluate(() => {
+      const m = __pf.match, k = m.teams[0].players[0], { ST } = __pf, F = 1000 / 60;
+      let last = k.ai.passTo, n = 0, seq = m.passSeq;
+      while (m.ball.owner === k && m.state === ST.PLAY && n++ < 240) { last = k.ai.passTo; __pf.drive(1, F); }
+      const L = __pf.layout(), p = L.items.find((i) => i.s === 'keeper-power');
+      return { frames: n, passed: m.passSeq === seq + 1 && m.passFrom === k, to: m.passTarget ? m.passTarget.gi : -1, last: last ? last.gi : -1,
+        bar: p ? p.w : -1, rel: __pf.keeperW.rel === k, arrow: L.items.some((i) => i.s === 'keeper-arrow') };
+    });
+    await page.screenshot({ path: resolve(OUT, '05j-keeper-release.png') });
+    check('keeper distribution: holding the ball, an arrow to his planned receiver (head by his feet) and a power bar that grows; palette-exact; he passes to the receiver it showed; after the release the bar shows the strength, the arrow gone',
+      r.holding && r.plan >= 0 && r.tip >= 0 && r.tip <= 8 && r.p1 > r.p0 && r.p1 > 0 && r.arrow1 && pal.off === 0 &&
+      rel.passed && rel.to === rel.last && rel.bar > 0 && rel.rel && !rel.arrow,
+      JSON.stringify({ r, off: pal.off, rel }));
+  }
   // Mute toggles; T no longer toggles the scanlines (it is the team key in a match; the effect is
   // SETTINGS -> SCREEN EFFECTS, tools/playtest_extras.mjs).
   {

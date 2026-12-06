@@ -89,6 +89,17 @@ that confirms does not also shoot when play goes on.
   **free kick** where it happened; in the fouling side's own D it is a **penalty**, taken at
   that goal with the shoot-out's controls (the clock stops until it is struck, and the ball is
   live after a save). The match stats count each side's fouls.
+- **Who won it:** when the ball changes sides in play (a tackle, a steal, an interception, a
+  keeper's catch) or a 50-50 is won (a slow loose ball with players of both sides at it), a plate
+  top left says so for a second, `CAS BALL` and the player's name in his team's colour, and a ring
+  pulses round his feet. A pass to a team-mate shows nothing.
+- **The keeper's distribution:** while a keeper holds the ball, a dotted arrow runs from him to the
+  team-mate he will throw it to, and a bar under him fills as he gets ready, up to the strength of
+  that pass (yellow, orange, red as it gets harder); as he lets go it shows the strength he gave
+  it. He picks his man when he gathers the ball and changes his mind only if that man gets marked
+  (an opponent right on him) or, after a long wait, his lane stays shut; he never throws it sooner
+  than 0.3 s after the arrow moves. With nobody to throw to, the arrow points up the pitch: he
+  will kick it long.
 - **Goal celebrations** (every match you play, never online): the scorer races to the corner and knee-slides into it (every other goal he stops there and jumps with his arms up), his team-mates join him and the other side walks back for the kick-off.
 
 | Key | |

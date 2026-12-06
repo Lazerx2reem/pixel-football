@@ -16,7 +16,7 @@ import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
 // heap whenever it is stored to a module-level `let`, passed as an argument to a call it
 // did not inline, or returned from one - which would put garbage in the tick loop. So the
 // helpers that run every tick take their fractional inputs, and leave their results, here.
-const S = new Float64Array(27);
+const S = new Float64Array(30);
 const IX = 0, IY = 1;            // predicted ball position / intercept point
 const SEGT = 2;                  // param of closest point from segDist()
 const HX = 3, HY = 4;            // home position
@@ -34,6 +34,7 @@ const OUT = 23;                  // out: segDist() / nearestOpp() distance
 // Every runner speed here is match.js updatePlayer's product, p.sta (fatigue: exactly 1 without
 // the opt-in `stamina`) included, so the AI's predictions use a tired player's real pace.
 const GA = 24, GK = 25, WSPD = 26;
+const QSC = 27, QRISK = 28, QOPP = 29;   // out: passScore() - one receiver's score, lane risk, nearest opponent
 let _pass = null;
 
 const DR_N = 7;
@@ -148,17 +149,30 @@ function nearestOpp(opp) {
 // ---- passing ----------------------------------------------------------------
 // Scores every team-mate as a pass target for `p`. Result in _pass / S[PSCORE].
 function evalPass(team, opp, p) {
-  const side = team.side, own = ownGoalX(team), gx = oppGoalX(team), gy = FIELD.cy;
-  const adv = (p.x - own) * side / FIELD.w;
   _pass = null; S[PSCORE] = -1e9;
   for (let i = 0; i < 5; i++) {
     const q = team.players[i];
-    if (q === p || q.state !== PS.NORMAL) continue;
+    passScore(team, opp, p, q);
+    if (S[QSC] > S[PSCORE]) { S[PSCORE] = S[QSC]; _pass = q; }
+  }
+}
+
+// One team-mate q as a pass target for p: his score -> S[QSC] (-1e9: he cannot be passed to: p
+// himself, not on his feet, nearer than 22 or further than 235 px), the worst lane risk (0..1,
+// after the lofted pass's discount) -> S[QRISK] and the nearest opponent's distance to him ->
+// S[QOPP].
+function passScore(team, opp, p, q) {
+  S[QSC] = -1e9; S[QRISK] = 1; S[QOPP] = 0;
+  if (q === p || q.state !== PS.NORMAL) return;
+  const side = team.side, own = ownGoalX(team), gx = oppGoalX(team), gy = FIELD.cy;
+  const adv = (p.x - own) * side / FIELD.w;
+  {
     const d = Math.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
-    if (d < 22 || d > 235) continue;
+    if (d < 22 || d > 235) return;
     const qadv = (q.x - own) * side / FIELD.w;
     let sc = (qadv - adv) * 1.1;
     S[EX] = q.x; S[EY] = q.y; nearestOpp(opp);
+    S[QOPP] = S[OUT];
     sc += Math.min(Math.max(S[OUT], 0), 40) / 40 * 0.35;
     let risk = 0;
     for (let j = 0; j < 5; j++) {
@@ -175,7 +189,7 @@ function evalPass(team, opp, p) {
     if (q.keeper) sc -= 0.45;
     const qD = Math.sqrt((gx - q.x) * (gx - q.x) + (gy - q.y) * (gy - q.y));
     if (qD < 100) sc += 0.1 + 0.25 * (1 - qD / 100);
-    if (sc > S[PSCORE]) { S[PSCORE] = sc; _pass = q; }
+    S[QSC] = sc; S[QRISK] = risk;
   }
 }
 
@@ -327,6 +341,35 @@ function callPass(m, team, p) {
 }
 
 // ---- keeper -----------------------------------------------------------------
+// The keeper's receiver while he has the ball (a.passTo, read by the HUD's arrow; a.planT the
+// seconds since it was picked, or since he has had no one): picked (evalPass) when he has none or
+// the one he has can no longer take a pass. From KP_MIN s after a pick he changes it only when it
+// has gone bad, for a mate who scores KP_BAD more: an opponent within KP_MARK px of the receiver
+// (marked), or, from KP_LATE s into the hold (he has waited for a lane), lane risk KP_RISK or
+// more. (Changing for any better or any risky lane, as every tick's best did before, moved the
+// arrow in about half the holds: the lane risk flickers as runners cross it.) He plays it no
+// sooner than KP_SHOW s after the pick, so the arrow on screen is the pass. Leaves the plan's
+// score in S[PSCORE] (-1e9: no one). Deterministic, no random draw.
+const KP_MARK = 12, KP_RISK = 0.75, KP_LATE = 1.6, KP_MIN = 0.5, KP_BAD = 0.2, KP_SHOW = 0.35;
+function keeperPlan(team, opp, p, dt) {
+  const a = p.ai, q = a.passTo;
+  a.planT += dt;
+  if (q !== null) {
+    passScore(team, opp, p, q);
+    if (S[QSC] > -1e8) {
+      const keep = S[QSC];
+      if (a.planT >= KP_MIN && (S[QOPP] < KP_MARK || (a.holdT >= KP_LATE && S[QRISK] >= KP_RISK))) {
+        evalPass(team, opp, p);
+        if (_pass !== q && _pass !== null && S[PSCORE] > keep + KP_BAD) { a.passTo = _pass; a.planT = 0; return; }
+      }
+      S[PSCORE] = keep;
+      return;
+    }
+  }
+  evalPass(team, opp, p);
+  if (_pass !== q) { a.passTo = _pass; a.planT = 0; }
+}
+
 function keeperThink(m, team, opp, p, dt) {
   const b = m.ball, pc = team.perc, sk = team.skill, a = p.ai, c = p.cmd, rng = m.rng;
   const side = team.side, gx = ownGoalX(team), gy = FIELD.cy;
@@ -336,10 +379,12 @@ function keeperThink(m, team, opp, p, dt) {
     c.mx = side * 0.5;
     if (p.state !== PS.NORMAL) return;
     if (team.lock >= 0 && team.call > 0 && callPass(m, team, p)) return;
-    if (a.holdT >= MATCH.keeperHold || !p.holding) {
-      evalPass(team, opp, p);
-      if (_pass !== null && (S[PSCORE] > 0.15 || a.holdT > 2.0 || !p.holding)) {
-        c.passTo = _pass; c.passPressed = true; c.err = (rng.next() * 2 - 1) * (sk.passErr * p.pas);   // = rng.sym()
+    // The plan (the HUD's arrow, docs/specs/prio-1-ui.md item 5): his receiver, picked the first
+    // tick he can and kept in a.passTo; he plays it to him once he is ready.
+    keeperPlan(team, opp, p, dt);
+    if ((a.holdT >= MATCH.keeperHold && a.planT >= KP_SHOW) || !p.holding) {
+      if (a.passTo !== null && (S[PSCORE] > 0.15 || a.holdT > 2.0 || !p.holding)) {
+        c.passTo = a.passTo; c.passPressed = true; c.err = (rng.next() * 2 - 1) * (sk.passErr * p.pas);   // = rng.sym()
       } else if (a.holdT > 2.0 || !p.holding) {
         c.mx = side; c.my = 0; c.passPressed = true;      // hoof it
       }
@@ -347,6 +392,7 @@ function keeperThink(m, team, opp, p, dt) {
     return;
   }
   a.act = ACT.NONE;
+  a.passTo = null;                                        // the plan ends with the ball
   if (p.state !== PS.NORMAL) return;
 
   const loose = b.owner === null;
