@@ -602,14 +602,14 @@ try {
       b0.n === 1 && b0.fill === 7 && b1.n === 1 && b1.fill === b1.want && b1.fill <= 5 && b1.sta < 0.955,
       `start ${JSON.stringify(b0)}, after ${JSON.stringify(b1)} (${run.ticks} ticks), lowest outfielder ${run.low.toFixed(3)}`);
   }
-  // Mute / CRT toggles.
+  // Mute toggles; T no longer toggles the scanlines (it is the team key in a match; the effect is
+  // SETTINGS -> SCREEN EFFECTS, tools/playtest_extras.mjs).
   {
     await page.keyboard.press('KeyM'); await page.keyboard.press('KeyT'); await sleep(120);
     const a = await page.evaluate(() => ({ m: __pf.sfx.muted, fx: __pf.renderer.fx }));
-    await page.screenshot({ path: resolve(OUT, '06-crt-off.png') });
     await page.keyboard.press('KeyM'); await page.keyboard.press('KeyT'); await sleep(120);
     const b = await page.evaluate(() => ({ m: __pf.sfx.muted, fx: __pf.renderer.fx }));
-    check('mute and scanline toggles', a.m === true && a.fx === false && b.m === false && b.fx === true);
+    check('M toggles the sound; T leaves the scanlines alone', a.m === true && a.fx === true && b.m === false && b.fx === true, JSON.stringify([a, b]));
   }
 
   // ---- frame time + allocations during live play ------------------------------

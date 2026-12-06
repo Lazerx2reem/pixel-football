@@ -12,7 +12,7 @@ import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits
 import { createMatch, stepMatch, matchOver, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
 import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi,
-  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG } from './ui.js';
+  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint } from './ui.js';
 import { Touch, TOUCH } from './touch.js';
 import { createCareerUi } from './career/ui.js';
 import { matchOpts } from './career/flow.js';
@@ -129,6 +129,7 @@ async function boot() {
   function applySettings(s) {
     sfx.setVolumes(s.music, s.effects, s.crowd);
     input.vibration = s.vibration === true;
+    renderer.fx = s.screenFx !== false;     // SCREEN EFFECTS: scanlines and vignette
   }
   applySettings(settings);
   input.setBindings(loadKeys(storage));
@@ -212,6 +213,9 @@ async function boot() {
     // who comes on, 2 confirm), cursor, the picks (slot gi off, person on), and a message
     // (SUB_MSG index) shown until subMsgT (app.time); on the pause menu itself for the lock refusal
     subsOpen: false, subStep: 0, subIdx: 0, subOff: -1, subOn: -1, subMsg: 0, subMsgT: 0.5,
+    // T (the team key, a pad's BACK) where the pause menu has no TACTIC or SUBS: a line at the
+    // bottom (ui.js TEAM_MSG index teamMsg) until teamMsgT (app.time)
+    teamMsg: 0, teamMsgT: 0.5,
     pens0: -1, pens1: -1, // the shoot-out shown when level at full time (career: the report's;
                           // 1P / 2P: the one played, m.pensScore)
     committed: false,     // career: this match's result is in the career (playRound + save)
@@ -260,7 +264,7 @@ async function boot() {
     hostPaused: false,    // guest: the host has paused
     guestEvPending: false,  // guest: events in the shadow's m.ev not yet read by the commentary
   };
-  app.subMsgT = 0;
+  app.subMsgT = 0; app.teamMsgT = 0;
   const frameMs = new Float32Array(FT_RING);     // rAF-to-rAF interval
   const workMs = new Float32Array(FT_RING);      // time spent inside frame()
   let ftI = 0;
@@ -1145,6 +1149,26 @@ async function boot() {
     const t = tacSide(m);
     if (t >= 0 && app.tacPick !== m.tactics.cur[t]) setTactic(m, t, app.tacPick);
   }
+  // T (the team key): the pause menu with the cursor on TACTIC (on SUBS without it). A match whose
+  // menu has neither (2 PLAYERS, online, a shoot-out) says so at the bottom and does not pause.
+  function teamRow(m) {
+    const n = pauseMenu(m), rows = app.pRows;
+    for (let i = 0; i < n; i++) if (rows[i] === PAUSE_ROW.TACTIC) return i;
+    for (let i = 0; i < n; i++) if (rows[i] === PAUSE_ROW.SUBS) return i;
+    return -1;
+  }
+  function openTeam(m) {
+    const i = teamRow(m);
+    if (i < 0) {
+      app.teamMsg = m.state === ST.PENS || m.pensDue || m.state === ST.PENALTY ? TEAM_MSG.PENS : TEAM_MSG.NONE;
+      app.teamMsgT = app.time + 1.5;
+      sfx.blip(false);
+      return;
+    }
+    openPause(m);
+    app.pauseIdx = i;
+    sfx.blip(false);
+  }
   // A short message on the SUBS panel (or, for the lock refusal, the pause menu): SUB_MSG index k.
   function subSay(k) { app.subMsg = k; app.subMsgT = app.time + 2; }
   // Bench person pin can be picked to come on for slot gi now (not used, not queued, the right
@@ -1208,7 +1232,8 @@ async function boot() {
     if (input.capture && app.screen !== SCREEN.EXTRAS) input.capture = false;
     if (input.onActivate !== null && app.screen !== SCREEN.EXTRAS) input.onActivate = null;
     if (input.take(UI.MUTE)) sfx.toggleMute();
-    if (input.take(UI.FX)) renderer.fx = !renderer.fx;
+    // T / a pad's BACK: the team key (read in a match below; dropped everywhere else)
+    const teamKey = input.take(UI.TEAM);
     if (input.take(UI.DEBUG)) app.showDebug = !app.showDebug;
     if (input.take(UI.FULL)) {
       const d = document;
@@ -1409,7 +1434,8 @@ async function boot() {
       const row = rows[app.pauseIdx];
       const l = input.take(UI.LEFT), r = input.take(UI.RIGHT);
       if (row === PAUSE_ROW.TACTIC && (l || r)) { app.tacPick = (app.tacPick + (r ? 1 : 2)) % 3; sfx.blip(false); }
-      const ok = input.takeOk(), pz = input.take(UI.PAUSE), q = input.take(UI.QUIT);
+      // (T, the team key, closes the menu as P does)
+      const ok = input.takeOk(), pz = input.take(UI.PAUSE) || teamKey, q = input.take(UI.QUIT);
       const sim = career || cup;
       if (pz || (ok && row === PAUSE_ROW.RESUME)) { resume(m); sfx.blip(true); }
       else if (ok && row === PAUSE_ROW.TACTIC) { app.tacPick = (app.tacPick + 1) % 3; sfx.blip(false); }
@@ -1436,6 +1462,7 @@ async function boot() {
       return;
     }
     if (input.take(UI.PAUSE)) { openPause(m); sfx.blip(false); return; }
+    if (teamKey) { openTeam(m); return; }
     // Half time: OK skips the break from OK_GUARD into it (a shot pressed at the whistle does
     // not), and the press is dropped from the second half's kick-off.
     if (m.state === ST.HALFTIME && m.stateT >= OK_GUARD && input.takeOk()) m.skip = true;
@@ -1541,17 +1568,21 @@ async function boot() {
 
     scene.clock = app.time;
     scene.draw(cur, dim);
-    if (title) drawTitle(renderer, app.menu, app.diff, scene, sfx.muted, renderer.fx);
+    if (title) drawTitle(renderer, app.menu, app.diff, scene, sfx.muted);
     else {
       const career = app.mode === 'career';
       // the ticker first, so the HUD (markers, edge arrows) stays on top of it
       // (not under the touch buttons on the pitch's corners)
       // (not in a penalty's set piece either: the taker line and hints sit there)
-      app.ticker = !result && !pens && cur.state !== ST.PENALTY && !held && settings.commentary && commentary.active && !(touch.visible && !touch.bars);
+      // (nor while the team key's NO TACTICS OR SUBS line is up: it sits there)
+      app.ticker = !result && !pens && cur.state !== ST.PENALTY && !held && settings.commentary && commentary.active && !(touch.visible && !touch.bars) && app.time >= app.teamMsgT;
       if (app.ticker) commentary.draw(renderer);
       // a challenge: its target line under the scoreboard (under the markers too)
       const chal = app.challenge !== null;
       if (chal && !result) challengeUi.drawTarget(renderer, cur);
+      // the kick-off's T - TACTIC AND SUBS line: where the pause menu has them, for the keyboard or
+      // a pad (whichever was used last; none with the touch controls showing)
+      setTeamHint(!chal && !touch.visible && (tacSide(cur) >= 0 || subSide(cur) >= 0) ? (input.lastPad ? 2 : 1) : 0);
       drawHud(renderer, cur, scene, !held, career ? app.side : app.hudSide);
       if (result && chal) challengeUi.drawResult(renderer, cur, app.time);
       else if (result) {
@@ -1569,6 +1600,7 @@ async function boot() {
       } else if (app.paused) drawPause(renderer, app.pRows, pauseMenu(cur), app.pauseIdx, app.tacPick, pens, app.time < app.subMsgT ? app.subMsg : 0);
       else if (guest && app.guestMenu) drawGuestMenu(renderer);
       else if (guest && app.hostPaused) drawHostPaused(renderer);
+      else if (app.time < app.teamMsgT) drawToast(renderer, TEAM_TEXT[app.teamMsg]);
     }
     if (app.showDebug) drawDebug(renderer, stat.fps, stat.msAvg, stat.msMax);
     renderer.flush(atlas);
