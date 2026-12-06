@@ -52,8 +52,9 @@ function noop() {}
 const TEXT_KEY = /^[A-Za-z '-]$/;
 const TEXT_CODE = /^Key[A-Z]$/;
 
-// UI actions
-export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, FX: 8, FULL: 9, DEBUG: 10, QUIT: 11 };
+// UI actions. TEAM: T (and a pad's BACK) in a match opens the pause menu on TACTIC (src/main.js);
+// the scanlines and vignette it used to toggle are the SETTINGS row SCREEN EFFECTS.
+export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, TEAM: 8, FULL: 9, DEBUG: 10, QUIT: 11 };
 const NUI = 12;
 
 // Gamepad (standard mapping) buttons
@@ -219,7 +220,7 @@ export class Input {
       case K.BACKSPACE: u[UI.BACK] = 1; break;
       case K.P: u[UI.PAUSE] = 1; break;
       case K.M: u[UI.MUTE] = 1; break;
-      case K.T: u[UI.FX] = 1; break;
+      case K.T: u[UI.TEAM] = 1; break;
       case K.F: u[UI.FULL] = 1; break;
       case K.Q: u[UI.QUIT] = 1; break;
       case K.BACKQUOTE: u[UI.DEBUG] = 1; break;
@@ -274,7 +275,7 @@ export class Input {
       const a = b[GP.A].pressed ? 1 : 0, st = b[GP.START].pressed ? 1 : 0, bk = b[GP.BACK].pressed ? 1 : 0;
       if (a && !pv[GP.A]) { u[UI.OK] = 1; this._first(); }
       if (st && !pv[GP.START]) { u[UI.PAUSE] = 1; u[UI.OK] = 1; this._first(); }
-      if (bk && !pv[GP.BACK]) u[UI.BACK] = 1;
+      if (bk && !pv[GP.BACK]) { u[UI.BACK] = 1; u[UI.TEAM] = 1; }   // BACK / View: a step back; TEAM in a match
       pv[GP.A] = a; pv[GP.START] = st; pv[GP.BACK] = bk;
     }
   }

@@ -14,7 +14,7 @@ import { PK, PK_HIST } from './sim/pens.js';
 import { UI } from './input.js';
 import { titleHelp } from './keys.js';
 
-const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_MUTE = UI.MUTE, UI_FX = UI.FX;
+const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_MUTE = UI.MUTE;
 
 const FONT = SPR.FONT, WHITE = SPR.WHITE;
 export const DIFFS = ['easy', 'normal', 'hard'];       // the engine's difficulty strings
@@ -340,6 +340,17 @@ function edgeArrow(r, m, scene) {
   arrowHead(r, ax, ay, sx, sy, C.YELLOW);
 }
 
+// ---- the team key (T; a pad's BACK) ----------------------------------------------------------
+// main.js: T where the pause menu has no TACTIC or SUBS shows TEAM_TEXT[TEAM_MSG.*] (drawToast).
+export const TEAM_MSG = { NONE: 0, PENS: 1 };
+export const TEAM_TEXT = ['NO TACTICS OR SUBS IN THIS MATCH', 'NO TACTICS OR SUBS IN A SHOOT-OUT'];
+// The kick-off line naming the key (drawHud, at the first kick-off of each half): set by main.js
+// every frame before drawHud, 0 none (no TACTIC / SUBS in this match, or the touch controls),
+// 1 the keyboard, 2 a pad.
+const TEAM_HINT = ['', 'T - TACTIC AND SUBS', 'BACK - TACTIC AND SUBS'];
+let teamHint = 0;
+export function setTeamHint(k) { teamHint = k === 1 || k === 2 ? k : 0; }
+
 // ---- in-match HUD -----------------------------------------------------------
 // humanSide (career): the team index the human plays for; his marker is WHITE on
 // either team. Omitted or -1: team 0 WHITE, team 1 YELLOW, as in 1P/2P. Co-op (team.h2.ctrl,
@@ -404,6 +415,7 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
   // Big centre calls.
   if (m.state === ST.KICKOFF && m.stateT < 1.25) {
     labelC(r, m.half === 2 && m.time === m.halfSeconds ? 'SECOND HALF' : 'KICK OFF', VIEW_W / 2, 58, C.WHITE, 2);
+    if (teamHint !== 0 && m.time === m.halfSeconds) labelC(r, TEAM_HINT[teamHint], VIEW_W / 2, 78, C.CHALK, 1);
   } else if (m.state === ST.GOAL) {
     const blink = Math.floor(time * 8) & 1;
     labelC(r, 'GOAL!', VIEW_W / 2, 52, blink ? C.YELLOW : C.WHITE, 3);
@@ -785,8 +797,9 @@ export function drawToast(r, s) {
 // ---- title ------------------------------------------------------------------
 // Rows: 0 1 PLAYER, 1 2 PLAYERS, 2 DIFFICULTY (with the level), 3 CAREER, 4 TOURNAMENT, 5 TEAMS,
 // 6 EXTRAS, 8 px apart (91..147), then the rule at 148 and the two help lines (150, 159), all
-// inside the panel (88..168), above the SOUND / CRT corners (171).
-export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
+// inside the panel (88..168), above the SOUND corner (171). (The CRT corner went: T is the team
+// key now and the scanlines are SETTINGS -> SCREEN EFFECTS.)
+export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
   const time = scene.clock;
   const cx = VIEW_W / 2;
   const E = SPR.EMBLEM;
@@ -826,10 +839,7 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted, fx) {
     labelFit(r, help[1], 47, 159, 226, C.PALE, 1);
   }
   label(r, muted ? (TOUCH ? 'SOUND OFF' : 'M SOUND OFF') : (TOUCH ? 'SOUND ON' : 'M SOUND ON'), 3, 171, C.STEEL, 1);
-  const f = fx ? (TOUCH ? 'CRT ON' : 'T CRT ON') : (TOUCH ? 'CRT OFF' : 'T CRT OFF');
-  label(r, f, VIEW_W - 3 - f.length * 6, 171, C.STEEL, 1);
   hitKey(0, 168, 72, 12, UI_MUTE);
-  hitKey(VIEW_W - 60, 168, 60, 12, UI_FX);
 }
 
 // ---- the pause menu (one for every match; main.js handleUi) ---------------------------------------

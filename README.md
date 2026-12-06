@@ -96,9 +96,9 @@ that confirms does not also shoot when play goes on.
 | `Enter` | confirm, rematch (and shoot, in a 1-player match) |
 | `←` `→` | result screen: the result and the match stats |
 | `Esc` or `P` | pause; back to the title from the result screen |
+| `T` | in a match against the CPU: **tactic and substitutions** (the pause menu, on its TACTIC row; `T` again carries on). Gamepad: BACK (View / Select) |
 | `Q` | quit to the title (while paused) |
 | `M` | sound on/off |
-| `T` | scanlines and vignette on/off |
 | `F` | fullscreen |
 | `` ` `` | frame-time overlay |
 
@@ -211,6 +211,11 @@ none of these.
   Goals, assists, ratings, minutes and the player of the match belong to the player who was
   on the pitch; in the career, fitness after the match drops with the minutes played (an
   unused substitute loses none).
+- **`T` goes straight there** (a gamepad's BACK / View / Select button too): it pauses the match
+  with the cursor on TACTIC, SUBS just below; `T` (or BACK) again carries on. The first kick-off of
+  each half says so (`T - TACTIC AND SUBS`). On a touch screen the pause button (two bars beside
+  the scoreboard) opens the same menu, its rows tappable. In a match without tactics or subs
+  (2 PLAYERS versus, online, a shoot-out) `T` only says `NO TACTICS OR SUBS IN THIS MATCH`.
 - **The pause menu** lists RESUME, TACTIC and SUBS (against the CPU), then SIM TO FULL TIME
   (career and the cup; SIM SHOOT-OUT in a shoot-out) or QUIT TO TITLE. `↑` `↓` move, `Enter`
   chooses, `Esc` resumes at once, and `Q` keeps its shortcut (quit, or sim in career and the
@@ -350,6 +355,7 @@ applies until the page is closed, and the screen says COULD NOT SAVE (STORAGE BL
 | CROWD | the crowd in the stands, OFF and 1-10 | 8 |
 | VIBRATION | gamepad rumble on kicks, tackles and goals | ON |
 | FOULS | free kicks and penalties for late tackles (see Controls); online, the host's | ON |
+| SCREEN EFFECTS | scanlines and darker corners, like an old TV (the `T` key toggled them before it became the team key) | ON |
 | CONTROLS | opens the key bindings (see Changing the keys) | |
 
 The volumes go up about 3 dB a step (8 is the game's usual mix, 10 twice as loud, OFF
@@ -852,7 +858,7 @@ letterboxing. The camera only ever sits on whole pixels.
 The menu screens (career, teams, EXTRAS, TRAINING's menu, the SUMMER CUP) use a larger 400×225 view with the same pixel font,
 so they show at 80% of the match's size and have room for wider columns. They are drawn
 unlit in palette colours, and have their own whole-number scale and letterbox. The title,
-matches and in-match panels stay at 320×180. The CRT effect (T) works in both views.
+matches and in-match panels stay at 320×180. The CRT effect (SETTINGS → SCREEN EFFECTS) works in both views.
 
 **Simulation.** 60 Hz fixed timestep, separate from rendering, with interpolation between
 ticks. The CPU plays through the same command struct a human does, and sees the ball

@@ -608,6 +608,79 @@ async function runSuite(browser) {
       JSON.stringify({ pk0, taken0, mid, pk1 }));
   }
 
+  // ---- prio 1: T (a pad's BACK) opens TACTIC and SUBS -------------------------------------------
+  // A CPU match: the kick-off line names the key; T pauses on TACTIC, the match stands still, a
+  // tactic picked applies when T closes it again; co-op the same; 2 PLAYERS (no tactics or subs)
+  // says so and does not pause; a pad's BACK opens and closes it; T never touches the scanlines.
+  {
+    const fx0 = await page.evaluate(() => __pf.renderer.fx);
+    const toPlay = () => page.evaluate(() => { const m = __pf.match, { ST } = __pf; let g = 0; while (m.state !== ST.PLAY && g++ < 900) __pf.step(1); return m.state === ST.PLAY; });
+    const st = () => page.evaluate(() => {
+      const a = __pf.app, m = __pf.match;
+      return { paused: a.paused, row: a.paused ? a.pRows[a.pauseIdx] : -1, tick: m.tick, tac: m.tactics ? m.tactics.cur[0] : -1, pick: a.tacPick, fx: __pf.renderer.fx };
+    });
+    await page.evaluate(() => __pf.start('1p', 'normal', { seed: 901 }));
+    await R.frames(2);
+    const ko = await R.texts(), koPal = await R.pal('team-hint-kickoff'), koIss = await R.issues(/TACTIC AND SUBS/);
+    await toPlay();
+    await R.press('KeyT');
+    const t1 = await st(), txt1 = await R.texts();
+    await R.pal('team-key-pause-tactic');
+    await R.frames(6);
+    const t1b = await st();
+    await R.press('ArrowRight');
+    await R.press('KeyT');
+    await R.frames(2);
+    const t2 = await st();
+    check('T in a 1 PLAYER match: the kick-off says T - TACTIC AND SUBS; T pauses on the TACTIC row (the match stands still); RIGHT picks ATTACKING; T again resumes with it applied; the scanlines untouched',
+      /\|T - TACTIC AND SUBS\|/.test('|' + ko + '|') && koPal.off === 0 && koIss.length === 0 &&
+      t1.paused && t1.row === 1 && /PAUSED/.test(txt1) && /TACTIC/.test(txt1) && /SUBS/.test(txt1) && t1b.tick === t1.tick &&
+      !t2.paused && t2.tac === 2 && t2.fx === fx0 && t1.fx === fx0, JSON.stringify({ t1, t1b, t2, off: koPal.off, koIss }));
+    // co-op: the same menu
+    await page.evaluate(() => __pf.start('coop', 'normal', { seed: 902 }));
+    await R.frames(2);
+    await toPlay();
+    await R.press('KeyT');
+    const c1 = await st();
+    await R.press('KeyT');
+    const c2 = await st();
+    check('T in co-op opens the pause menu on TACTIC, and closes it', c1.paused && c1.row === 1 && !c2.paused, JSON.stringify({ c1, c2 }));
+    // 2 PLAYERS versus: no TACTIC or SUBS - a line says so, no pause
+    await page.evaluate(() => __pf.start('2p', 'normal', { seed: 903 }));
+    await R.frames(2);
+    const ko2 = await R.texts();
+    await toPlay();
+    await R.press('KeyT');
+    const v1 = await st(), vt = await R.texts(), vPal = await R.pal('team-key-2p-none'), vIss = await R.issues(/NO TACTICS/);
+    check('T in 2 PLAYERS: NO TACTICS OR SUBS IN THIS MATCH at the bottom (palette-exact, clear of the HUD), no pause; no kick-off hint there',
+      !v1.paused && /NO TACTICS OR SUBS IN THIS MATCH/.test(vt) && vPal.off === 0 && vIss.length === 0 && !/TACTIC AND SUBS/.test(ko2) && v1.fx === fx0,
+      JSON.stringify({ v1, off: vPal.off, vIss }));
+    // a pad's BACK (standard button 8): opens it on TACTIC, and closes it; the kick-off names BACK
+    const padT = await page.evaluate(() => {
+      const btn = () => ({ pressed: false, value: 0 });
+      window.__fakePads = [{ index: 0, id: 'fake', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, btn) }];
+      navigator.getGamepads = () => window.__fakePads;
+      __pf.input.pads = 1;
+      const F = 1000 / 60, b = window.__fakePads[0].buttons, a = __pf.app;
+      __pf.start('1p', 'normal', { seed: 904 });
+      b[8].pressed = true; __pf.drive(1, F); b[8].pressed = false; __pf.drive(1, F);   // a press: lastPad
+      const r = { pausedKO: a.paused };
+      if (a.paused) { b[8].pressed = true; __pf.drive(1, F); b[8].pressed = false; __pf.drive(1, F); }
+      r.hint = __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).includes('BACK - TACTIC AND SUBS');
+      const m = __pf.match, { ST } = __pf; let g = 0; while (m.state !== ST.PLAY && g++ < 900) __pf.step(1);
+      b[8].pressed = true; __pf.drive(1, F); b[8].pressed = false; __pf.drive(2, F);
+      r.open = a.paused; r.row = a.paused ? a.pRows[a.pauseIdx] : -1;
+      b[8].pressed = true; __pf.drive(1, F); b[8].pressed = false; __pf.drive(2, F);
+      r.closed = !a.paused; r.screen = a.screen;
+      __pf.input.pads = 0; window.__fakePads = [];
+      return r;
+    });
+    check("a pad's BACK button opens the pause menu on TACTIC and closes it (the kick-off line says BACK - TACTIC AND SUBS)",
+      padT.hint && padT.open && padT.row === 1 && padT.closed && padT.screen === 1, JSON.stringify(padT));
+    await page.evaluate(() => __pf.title());
+    await R.frames(2);
+  }
+
   // ---- the CONTROLS screen ---------------------------------------------------------------------
   {
     const t0 = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s));
@@ -672,7 +745,7 @@ async function runSuite(browser) {
       if (code === 'KeyM') await R.pal('controls-refused-m');
     }
     const st1 = await page.evaluate(() => ({ muted: __pf.sfx.muted, fx: __pf.renderer.fx, debug: __pf.app.showDebug, full: !!document.fullscreenElement, screen: __pf.app.screen }));
-    const want = ['M TURNS THE SOUND ON/OFF', 'T SWITCHES THE CRT LOOK', 'F IS FULLSCREEN', 'Q QUITS TO THE TITLE', 'P PAUSES', 'BACKQUOTE SHOWS FRAME TIMES',
+    const want = ['M TURNS THE SOUND ON/OFF', 'T OPENS TACTIC AND SUBS', 'F IS FULLSCREEN', 'Q QUITS TO THE TITLE', 'P PAUSES', 'BACKQUOTE SHOWS FRAME TIMES',
       'ENTER CONFIRMS IN MENUS', 'BACKSPACE GOES BACK IN MENUS', 'THAT KEY CANNOT BE USED', 'THAT KEY CANNOT BE USED'];
     check('refusals: M, T, F, Q, P, the backquote, ENTER, BACKSPACE each say what they do (+ PICK ANOTHER KEY), keys that cannot be bound say so; still waiting, nothing bound or saved',
       before.waiting && /PRESS A KEY - ESC CANCELS/.test(tw) && refused.every((r, i) => r.msg === want[i] + ' - PICK ANOTHER KEY' && r.waiting && r.p1 === 'Space') &&
@@ -1005,7 +1078,7 @@ async function runSuite(browser) {
     await R.cell(9, 0);
     await R.press('Enter');
     const bk = await page.evaluate(() => ({ s: __pf.extras.screen, sel: __pf.extras.ui.setSel }));
-    check('the BACK row returns to SETTINGS (on CONTROLS, the last of its 12 rows)', bk.s === 'settings' && bk.sel === 11, JSON.stringify(bk));
+    check('the BACK row returns to SETTINGS (on CONTROLS, the last of its 13 rows)', bk.s === 'settings' && bk.sel === 12, JSON.stringify(bk));
     // corrupt storage -> defaults, left untouched until a change
     const defTable = await R.table();
     const bads = ['{', '{"v":1,"p1":["KeyW","KeyS","KeyA","KeyD","Space","KeyJ","KeyK","KeyM"]}', '{"v":1,"p1":["KeyX","KeyS","KeyA","KeyD","Space","KeyX","KeyK","KeyL"]}', '"KeyX"'];

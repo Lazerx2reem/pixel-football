@@ -70,7 +70,7 @@ export const MAX_LIVE = 4;
 // Global and menu keys: never bound. The value says what the key does (the refusal message).
 export const RESERVED = {
   Escape: 'ESC PAUSES AND GOES BACK', Enter: 'ENTER CONFIRMS IN MENUS', NumpadEnter: 'ENTER CONFIRMS IN MENUS',
-  Backspace: 'BACKSPACE GOES BACK IN MENUS', KeyM: 'M TURNS THE SOUND ON/OFF', KeyT: 'T SWITCHES THE CRT LOOK',
+  Backspace: 'BACKSPACE GOES BACK IN MENUS', KeyM: 'M TURNS THE SOUND ON/OFF', KeyT: 'T OPENS TACTIC AND SUBS',
   KeyF: 'F IS FULLSCREEN', KeyQ: 'Q QUITS TO THE TITLE', KeyP: 'P PAUSES', Backquote: 'BACKQUOTE SHOWS FRAME TIMES',
 };
 

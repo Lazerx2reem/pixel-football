@@ -382,7 +382,7 @@ async function runSuite(browser, run, cs) {
       /WEATHER/.test(wxText) && /SNOW/.test(wxText) && /THE WEATHER A FRIENDLY STARTS ON/.test(wxText) && wrap.setSel === 6,
       `row ${wx0.setSel}, ${wx0.settings.weather} -> ${wx1.settings.weather}, saved ${rawW1.weather}`);
 
-    // ---- SETTINGS scrolls (phase 6.1): twelve rows (FOULS, 6.5) in a window of seven ---------------
+    // ---- SETTINGS scrolls (phase 6.1): thirteen rows (FOULS, 6.5; SCREEN EFFECTS, prio 1) in a window of seven
     // Every row reachable with DOWN (wrapping to COMMENTARY) and UP (wrapping to CONTROLS), and on
     // screen whenever it is selected; the rows shown are the window's; the arrows show when there
     // is more above / below.
@@ -410,8 +410,8 @@ async function runSuite(browser, run, cs) {
       if (v.sel === 0) await R.pal('settings-scrolled-top');
       if (v.sel === ROWS.length - 1) await R.pal('settings-scrolled-bottom');
     }
-    R.check(`SETTINGS: ${ROWS.length} rows (COMMENTARY .. WEATHER, MUSIC, EFFECTS, CROWD, VIBRATION, FOULS, CONTROLS) in a scrolling window of 7: every row reachable both ways (wrapping), on screen when selected, the arrows when there is more`,
-      ROWS.join() === 'COMMENTARY,STATS PAGE,AUTO-SWITCH,SHOOT-OUTS,REPLAYS,WEATHER,MUSIC,EFFECTS,CROWD,VIBRATION,FOULS,CONTROLS' &&
+    R.check(`SETTINGS: ${ROWS.length} rows (COMMENTARY .. WEATHER, MUSIC, EFFECTS, CROWD, VIBRATION, FOULS, SCREEN EFFECTS, CONTROLS) in a scrolling window of 7: every row reachable both ways (wrapping), on screen when selected, the arrows when there is more`,
+      ROWS.join() === 'COMMENTARY,STATS PAGE,AUTO-SWITCH,SHOOT-OUTS,REPLAYS,WEATHER,MUSIC,EFFECTS,CROWD,VIBRATION,FOULS,SCREEN EFFECTS,CONTROLS' &&
       walkBad.length === 0 && seen.size === ROWS.length && afterDown.sel === 6, walkBad.slice(0, 3).join(' | ') || `seen ${seen.size}`);
 
     // ---- MUSIC / EFFECTS / CROWD: stored and applied to the sound at once ------------------------
@@ -462,19 +462,39 @@ async function runSuite(browser, run, cs) {
     R.check('VIBRATION (10th row) defaults ON; RIGHT -> OFF and ENTER -> ON, saved at once and handed to the input (rumble on / off)',
       vb0.setSel === 9 && vb0.settings.vibration === true && vin0 === true && vb1.settings.vibration === false && vin1 === false && rawB.vibration === false &&
       vb2.settings.vibration === true && vin2 === true && rawB2.vibration === true, `${vb0.setSel} ${vin0} ${vin1} ${vin2}`);
+    // ---- SCREEN EFFECTS (prio 1: T is the team key now): stored, handed to the renderer ---------
+    await goRow(11);
+    const fx0 = await R.ex(), rfx0 = await page.evaluate(() => __pf.renderer.fx);
+    await R.press('KeyT');                     // T no longer toggles the effects (nor anything here)
+    const rfxT = await page.evaluate(() => __pf.renderer.fx);
+    await R.press('ArrowRight');
+    const fx1 = await R.ex(), rfx1 = await page.evaluate(() => __pf.renderer.fx), rawX1 = JSON.parse(await R.raw(SETTINGS_KEY));
+    const fxText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    await R.pal('settings-screen-effects-off');
+    // a reload keeps it: the renderer starts with the effects off
+    await page.reload(); await R.boot();
+    const rfxR = await page.evaluate(() => ({ fx: __pf.renderer.fx, s: __pf.settings.screenFx }));
+    await R.title(6); await R.extras(5); await goRow(11);
+    await R.press('Enter');
+    const fx2 = await R.ex(), rfx2 = await page.evaluate(() => __pf.renderer.fx), rawX2 = JSON.parse(await R.raw(SETTINGS_KEY));
+    R.check('SCREEN EFFECTS (12th row) defaults ON (scanlines and vignette on); T does not toggle it; RIGHT -> OFF saved and handed to the renderer at once, kept after a reload; ENTER -> ON',
+      fx0.setSel === 11 && fx0.settings.screenFx === true && rfx0 === true && rfxT === true && fx1.settings.screenFx === false && rfx1 === false && rawX1.screenFx === false &&
+      /SCREEN EFFECTS/.test(fxText) && /SCANLINES/.test(fxText) && rfxR.fx === false && rfxR.s === false &&
+      fx2.settings.screenFx === true && rfx2 === true && rawX2.screenFx === true,
+      `row ${fx0.setSel}, T ${rfxT}, off ${rfx1} ${JSON.stringify(rawX1)}, reload ${JSON.stringify(rfxR)}, on ${rfx2}`);
     // the levels back to the defaults; ENTER on CONTROLS opens the CONTROLS screen, ESC back
     await goRow(6); await R.press('ArrowRight', 6);
     await goRow(7); await R.press('ArrowRight', 3);
     await goRow(8); await R.press('ArrowRight', 8);
     const back6 = await R.ex(), aBack = await audio();
-    await goRow(11); await R.press('Enter');
+    await goRow(12); await R.press('Enter');
     const ctl = await R.ex();
     await R.pal('controls');
     await R.press('Escape');
     const ctlOut = await R.ex();
     R.check('levels back to 6 / 8 / 8 (the old mix again); CONTROLS (the last row) opens the CONTROLS screen, ESC goes back to SETTINGS on it',
       back6.settings.music === 6 && back6.settings.effects === 8 && back6.settings.crowd === 8 && near(aBack.sfx, vg.sfx) && near(aBack.crowd, 1) &&
-      ctl.screen === 'controls' && ctlOut.screen === 'settings' && ctlOut.setSel === 11, `${ctl.screen} ${ctlOut.screen} ${ctlOut.setSel}`);
+      ctl.screen === 'controls' && ctlOut.screen === 'settings' && ctlOut.setSel === 12, `${ctl.screen} ${ctlOut.screen} ${ctlOut.setSel}`);
     await R.press('Escape');
     await R.press('Escape');
     R.check('ESC from the EXTRAS menu -> title', await page.evaluate(() => __pf.app.screen === 0));
@@ -493,7 +513,7 @@ async function runSuite(browser, run, cs) {
     await R.frames(2);
     await R.title(6);
     await R.extras(5);
-    await R.press('ArrowUp', 7); await R.press('ArrowLeft', 3);  // WEATHER back to RANDOM (UP wraps to CONTROLS, then up to it)
+    await R.press('ArrowUp', 8); await R.press('ArrowLeft', 3);  // WEATHER back to RANDOM (UP wraps to CONTROLS, then up to it)
     const wxBack = await R.ex();
     await R.press('ArrowUp', 3); await R.press('ArrowRight');   // AUTO-SWITCH back ON (UP: REPLAYS, SHOOT-OUTS, AUTO-SWITCH)
     const asOn = await R.ex();
@@ -721,8 +741,8 @@ async function runSuite(browser, run, cs) {
     const f2 = await R.ex();
     const rawF2 = JSON.parse(await R.raw(SETTINGS_KEY));
     await R.press('Escape'); await R.press('Escape');
-    R.check('SETTINGS: FOULS is the last value row (above CONTROLS), ON by default, RIGHT -> OFF saved at once (help line shown); OFF: a 1P friendly and a club match without fouls, no FOULS row on the stats page; ENTER -> ON saved',
-      fi === ROWS.length - 2 && ROWS[ROWS.length - 1] === 'CONTROLS' && f0.setSel === fi && f0.settings.fouls === true && f1.settings.fouls === false && rawF1.fouls === false &&
+    R.check('SETTINGS: FOULS is above SCREEN EFFECTS and CONTROLS, ON by default, RIGHT -> OFF saved at once (help line shown); OFF: a 1P friendly and a club match without fouls, no FOULS row on the stats page; ENTER -> ON saved',
+      fi === ROWS.length - 3 && ROWS[ROWS.length - 1] === 'CONTROLS' && f0.setSel === fi && f0.settings.fouls === true && f1.settings.fouls === false && rawF1.fouls === false &&
       /FOULS/.test(fText) && /FREE KICKS AND PENALTIES FOR LATE TACKLES/.test(fText) && !off.p1 && !off.club && off.pk &&
       sOff.page === 1 && !sOff.texts.includes('FOULS') && sOff.texts.includes('INTERCEPTIONS') && f2.settings.fouls === true && rawF2.fouls === true,
       `row ${fi} of ${ROWS.length}; ${JSON.stringify(rawF1)} -> ${JSON.stringify(rawF2)}; off ${JSON.stringify(off)}`);

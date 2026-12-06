@@ -5,7 +5,7 @@
 //     drawPens: false | true, replays: true | false,
 //     weather: 'random' | 'clear' | 'rain' | 'snow' | 'windy',
 //     music: 0..10, effects: 0..10, crowd: 0..10, vibration: true | false, fouls: true | false,
-//     difficulty: 0..4 }
+//     screenFx: true | false, difficulty: 0..4 }
 // drawPens (SHOOT-OUTS, default OFF): a drawn friendly (1 PLAYER / 2 PLAYERS) goes to penalties.
 // replays (REPLAYS, default ON): a replay of every goal in a 1P / 2P / career match.
 // weather (WEATHER, default RANDOM): the weather the match-up (vs) screen starts on for 1 PLAYER
@@ -15,7 +15,9 @@
 // gamepad rumble on kicks, tackles and goals (src/input.js rumble). fouls (FOULS, default ON):
 // fouls, free kicks and penalties (the engine's `fouls`) in every match a human plays: 1 PLAYER,
 // 2 PLAYERS (versus and co-op), career and SUMMER CUP matches; never online, in training, the
-// title's attract match or a simulated match.
+// title's attract match or a simulated match. screenFx (SCREEN EFFECTS, default ON): the
+// renderer's scanlines and vignette (src/renderer.js fx; the T key toggled them before T
+// became the team key).
 // difficulty is the title's DIFFICULTY row (club matches, 0 ROOKIE .. 4 EXPERT, default 2
 // NORMAL): a stored field with no row on the SETTINGS screen (SETTING_FIELDS).
 //
@@ -66,6 +68,8 @@ export const SETTING_ROWS = [
     help: 'GAMEPAD RUMBLE ON KICKS, TACKLES AND GOALS' },
   { key: 'fouls', label: 'FOULS', values: [true, false], words: ['ON', 'OFF'],
     help: 'FREE KICKS AND PENALTIES FOR LATE TACKLES' },
+  { key: 'screenFx', label: 'SCREEN EFFECTS', values: [true, false], words: ['ON', 'OFF'],
+    help: 'SCANLINES AND DARKER CORNERS, LIKE AN OLD TV' },
 ];
 
 // A volume row: 0 (shown OFF) .. 10, default `def`.
