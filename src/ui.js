@@ -5,7 +5,7 @@
 // string concatenation, template strings, arrays or closures. Team names come from
 // m.info (set once at match start) and scorer names from m.pname (pre-built strings).
 
-import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC, SUBS } from './config.js';
+import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC, SUBS, MATCH } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { C } from './palette.js';
 import { ST } from './sim/defs.js';
@@ -13,6 +13,7 @@ import { NPERS, benchPerson, queuedFor } from './sim/match.js';
 import { PK, PK_HIST } from './sim/pens.js';
 import { UI } from './input.js';
 import { titleHelp } from './keys.js';
+import { POSS, KEEPER_HUD } from './possession.js';
 
 const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_MUTE = UI.MUTE;
 
@@ -45,6 +46,9 @@ let LOG = null;
 export function setTextLog(a) { LOG = a || null; }
 export function logGfx(x, y, w, h, s) { if (LOG !== null) LOG.push({ k: 'g', s, x, y, w, h }); }
 export function logCover(x, y, w, h) { HIT.n = 0; if (LOG !== null) LOG.push({ k: 'c', x, y, w, h }); }
+// A marker for the tests only ({ k: 'm' }: the layout check ignores it): where a transient HUD
+// mark (the 50-50 ring, the keeper's arrow and power bar) was drawn, and a value (w: a bar's fill).
+function logMark(x, y, w, h, s) { if (LOG !== null) LOG.push({ k: 'm', s, x, y, w, h }); }
 function logText(s, n, x, y, scale, cut) {
   let a = 0, b = n;
   while (a < b && s.charCodeAt(a) === 32) a++;
@@ -433,6 +437,110 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
   }
   const tn = m.tactics !== null && tacticNote(r, m, info);
   if (m.bench !== null) subNote(r, m, info, tn ? 37 : 28);
+}
+
+// ---- 50-50 feedback (src/possession.js; docs/specs/prio-1-ui.md item 3) -------------------------
+// For POSS.show s after a contested or loose ball is won: a plate top left (clear of the
+// scoreboard at 103..217 and the touch pause button right of it) with a bar in the winner's team
+// colour, "<TEAM> BALL" and his name (m.pname; the team alone without names) in that colour; and
+// for POSS.ring s a ring of pixels round his feet in the team colour, widening as it fades out.
+const RING_N = 24, RING_COS = new Float32Array(RING_N), RING_SIN = new Float32Array(RING_N);
+for (let i = 0; i < RING_N; i++) { RING_COS[i] = Math.cos(i * 2 * Math.PI / RING_N); RING_SIN[i] = Math.sin(i * 2 * Math.PI / RING_N); }
+const PO_X = 4, PO_Y = 3;
+export function drawPossession(r, m, scene, pt) {
+  const p = pt.who;
+  if (p === null) return;
+  const info = m.info || TEAM_INFO, t = p.team.idx, tint = info[t].chip, el = pt.t[0];
+  // the ring, under everything else of the HUD's (drawn first)
+  if (el < POSS.ring && !p.off) {
+    const alpha = scene.alpha;
+    const x = Math.round(p.px + (p.x - p.px) * alpha) - scene.camX;
+    const y = Math.round(p.py + (p.y - p.py) * alpha) - scene.camY;
+    const k = el / POSS.ring, rx = 6 + Math.round(5 * k), ry = 2 + Math.round(2 * k);
+    if ((Math.floor(el * 20) & 1) === 0 || k < 0.5) {
+      for (let i = 0; i < RING_N; i++) {
+        const px = x + Math.round(RING_COS[i] * rx), py = y + Math.round(RING_SIN[i] * ry);
+        rect(r, px, py + 1, 2, 1, C.INK, 1);
+        rect(r, px, py, 2, 1, tint, 1);
+      }
+    }
+    logMark(x - rx, y - ry, 2 * rx + 2, 2 * ry + 2, 'poss-ring');
+  }
+  // the plate
+  const tn = info[t].name, pn = m.pname;
+  const name = pn !== null && pn !== undefined && typeof pn[p.gi] === 'string' && pn[p.gi].length > 0 ? pn[p.gi] : '';
+  let n = tn.length + 5;
+  const nn = name.length > 14 ? 14 : name.length;
+  if (nn > n) n = nn;
+  const w = n * 6 + 12, h = name ? 22 : 13;
+  panel(r, PO_X, PO_Y, w, h);
+  rect(r, PO_X + 1, PO_Y + 1, 3, h - 2, tint, 1);
+  label(r, tn, PO_X + 7, PO_Y + 3, tint, 1);
+  label(r, 'BALL', PO_X + 7 + (tn.length + 1) * 6, PO_Y + 3, C.WHITE, 1);
+  if (name) labelFit(r, name, PO_X + 7, PO_Y + 12, 14 * 6, tint, 0);
+}
+
+// ---- the keeper's distribution (sim/ai.js keeperPlan; docs/specs/prio-1-ui.md item 5) ------------
+// While a keeper holds the ball in live play: a dotted line marching from his feet to his planned
+// receiver's (p.ai.passTo; with no one, 44 px up the pitch: he will hoof it), an arrowhead at the
+// receiver, CHALK over an ink shadow; and under him a power bar like the shot's charge bar that
+// fills as he gets ready (ai.holdT over MATCH.keeperHold) up to the strength of that pass (the
+// engine's pass speed for the distance, over KICK.passMax; a hoof KP_HOOF). After the release
+// (src/possession.js trackKeeper) the bar shows the ball's real speed for KEEPER_HUD.rel s.
+const KP_HOOF = 190, KP_GAP = 4;
+// keeperBar's fill and full strength (0..1) go in KB (a fractional argument is boxed per call)
+const KB = new Float64Array(2);
+function keeperBar(r, x, y) {
+  const w = Math.round(12 * KB[0]), full = KB[1];
+  rect(r, x - 7, y + 3, 14, 4, C.INK, 1);
+  if (w > 0) rect(r, x - 6, y + 4, w, 2, full > 0.8 ? C.RED : full > 0.45 ? C.ORANGE : C.YELLOW, 1);
+  logMark(x - 6, y + 4, w, 2, 'keeper-power');
+}
+export function drawKeeper(r, m, scene, kw) {
+  const camX = scene.camX, camY = scene.camY, alpha = scene.alpha;
+  if (m.state === ST.PLAY) {
+    for (let t = 0; t < 2; t++) {
+      const k = m.teams[t].players[0];
+      if (m.ball.owner !== k || !k.holding || k.off) continue;
+      const q = k.ai.passTo;
+      const kx = Math.round(k.px + (k.x - k.px) * alpha) - camX, ky = Math.round(k.py + (k.y - k.py) * alpha) - camY;
+      let tx = kx + m.teams[t].side * 44, ty = ky, f = KP_HOOF / KICK.passMax;
+      if (q !== null) {
+        tx = Math.round(q.px + (q.x - q.px) * alpha) - camX; ty = Math.round(q.py + (q.y - q.py) * alpha) - camY;
+        const d = Math.sqrt((q.x - k.x) * (q.x - k.x) + (q.y - k.y) * (q.y - k.y));
+        let spd = KICK.passBase + KICK.passPerPx * d;
+        spd = spd < KICK.passMin ? KICK.passMin : spd > KICK.passMax ? KICK.passMax : spd;
+        if (d > KICK.passLoftDist) spd *= 0.92;
+        f = spd / KICK.passMax;
+      }
+      // the line, marching toward the receiver, and the head
+      const dx = tx - kx, dy = ty - ky, d = Math.sqrt(dx * dx + dy * dy);
+      if (d >= 12) {
+        const ux = dx / d, uy = dy / d;
+        const ph = Math.floor(scene.clock * 12) % KP_GAP;
+        for (let s = 7 + ph; s < d - 7; s += KP_GAP) {
+          const px = Math.round(kx + ux * s), py = Math.round(ky + uy * s);
+          rect(r, px, py + 1, 1, 1, C.INK, 1);
+          rect(r, px, py, 1, 1, C.CHALK, 1);
+        }
+        const hx = Math.round(kx + ux * (d - 4)), hy = Math.round(ky + uy * (d - 4));
+        const sx = ux > 0.38 ? 1 : ux < -0.38 ? -1 : 0, sy = uy > 0.38 ? 1 : uy < -0.38 ? -1 : 0;
+        arrowHead(r, hx, hy + 1, sx, sy, C.INK);
+        arrowHead(r, hx, hy, sx, sy, C.WHITE);
+        logMark(hx, hy, 1, 1, 'keeper-arrow');
+      }
+      let g = k.ai.holdT / MATCH.keeperHold;
+      g = g < 0 ? 0 : g > 1 ? 1 : g;
+      KB[0] = f * g; KB[1] = f;
+      keeperBar(r, kx, ky);
+    }
+  }
+  const kr = kw.rel;
+  if (kr !== null && !kr.off) {
+    const x = Math.round(kr.px + (kr.x - kr.px) * alpha) - camX, y = Math.round(kr.py + (kr.y - kr.py) * alpha) - camY;
+    KB[0] = kw.t[2]; KB[1] = kw.t[2];
+    keeperBar(r, x, y);
+  }
 }
 
 // fatigue (m.stamina): the selected player's stamina, a 9 x 4 bar over his marker (its top-left at

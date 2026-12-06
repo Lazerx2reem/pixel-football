@@ -299,7 +299,9 @@ for (const slot of [3, 1]) for (const side of [0, 1]) CONFIGS.push({ slot, side 
         after(m) {
           if (team.selected !== slot) selBad++;
           if (team.cover === pro) coverBad++;
-          if (team.chaser === pro && ptBefore !== pro) chaserBad++;
+          // (in live play: a chaser picked for a pass in flight stays team.chaser through a stoppage
+          // such as half time, where the AI does not think and the pass target is cleared)
+          if (live && team.chaser === pro && ptBefore !== pro) chaserBad++;
           if (pro.cmd.mx !== 0 || pro.cmd.my !== 0 || pro.cmd.passPressed || pro.cmd.shoot || pro.cmd.tacklePressed) cmdBad++;
           if (they) { theyTicks++; if (team.chaser !== null && team.chaser !== pro) theyOk++; }
           // The pro's support spot is where he stood when the team thought (mates space off it).
@@ -2827,7 +2829,9 @@ function drivePro(m, team, pro, slot, st) {
           if (k === 2) { att++; if (!(played >= TACTIC.lateFrom && d < 0)) wrong++; }
           else if (k === 0) { def++; if (!(played >= TACTIC.holdFrom && d === 1)) wrong++; }
           else wrong++;
-          if (m.tactics.note[0] !== t || m.tactics.note[1] !== k || m.tactics.note[2] !== m.tick) wrong++;
+          // (the note shows the last change: when both sides change in one tick, side 1's)
+          const both = t === 0 && m.tactics.note[0] === 1 && m.tactics.cur[1] !== cur[1];
+          if ((m.tactics.note[0] !== t || m.tactics.note[1] !== k) && !both || m.tactics.note[2] !== m.tick) wrong++;
           cur[t] = k;
         }
       }
@@ -3412,6 +3416,55 @@ function drivePro(m, team, pro, slot, st) {
     need(a === b && nanSeen === 0, `deterministic: the same club match with a human and CPU subs, twice: ${a === b} (${a.split('/').slice(1).join(' / ')}); nan ${nanSeen}`);
   }
   report('w', ok && nanSeen === 0, `substitutions: ${R.join('; ')}`);
+}
+
+// ---- (x) the keeper's distribution, planned at the pickup (docs/specs/prio-1-ui.md item 5) ---------
+// While a keeper holds the ball his receiver is p.ai.passTo (the HUD's arrow): chosen on the first
+// tick he holds it, kept unless badly marked, unable to take it or clearly beaten. Over CPU v CPU
+// matches: every keeper's pass goes to the receiver planned after that tick (m.passTarget); almost
+// always to the one planned the tick before (the arrow the player saw); the plan seldom changes
+// during a hold; the plan is cleared once he has let the ball go; nothing added to the player.
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(msg); if (!c) ok = false; };
+  const shape0 = Object.keys(createMatch({ seed: 1 }).players[0].ai).join();
+  let holds = 0, flips = 0, holdsFlipped = 0, passes = 0, toPlan = 0, toPrev = 0, hoofs = 0, stale = 0, shapeBad = 0;
+  for (let s = 0; s < 24; s++) {
+    const m = createMatch({ seed: 7100 + s * 13, difficulty: ['easy', 'normal', 'hard'][s % 3] });
+    const ks = [m.teams[0].players[0], m.teams[1].players[0]];
+    const cur = [null, null], prev = [null, null], fl = [0, 0], inHold = [false, false];
+    let g = 0;
+    while (!matchOver(m) && g++ < 40000) {
+      const seq = m.passSeq;
+      for (let t = 0; t < 2; t++) prev[t] = ks[t].ai.passTo;
+      const owner0 = m.ball.owner;
+      stepMatch(m);
+      for (let t = 0; t < 2; t++) {
+        const k = ks[t], a = k.ai, holding = m.state === ST.PLAY && m.ball.owner === k && k.holding;
+        if (holding) {
+          if (!inHold[t]) { inHold[t] = true; holds++; cur[t] = a.passTo; fl[t] = 0; }
+          else if (a.passTo !== cur[t]) { if (cur[t] !== null) { fl[t]++; flips++; } cur[t] = a.passTo; }   // (none yet: down from a dive)
+        } else if (inHold[t]) {
+          inHold[t] = false;
+          if (fl[t] > 0) holdsFlipped++;
+          if (owner0 === k && m.ball.owner !== k && m.passSeq !== seq && m.passFrom === k) {
+            passes++;
+            if (m.passTarget === a.passTo) toPlan++;
+            if (m.passTarget === prev[t]) toPrev++;
+          } else if (owner0 === k && m.ball.owner === null && m.ball.lastTouch === k && m.passSeq === seq) hoofs++;
+        } else if (owner0 !== k && m.ball.owner !== k && a.passTo !== null && m.state === ST.PLAY) stale++;
+      }
+    }
+    for (const k of ks) if (Object.keys(k.ai).join() !== shape0) shapeBad++;
+  }
+  need(holds >= 15 && passes >= 10, `${holds} keeper holds in 24 CPU matches: ${passes} passes, ${hoofs} hoofed`);
+  need(toPlan === passes, `every keeper pass goes to his planned receiver: ${toPlan} / ${passes}`);
+  need(toPrev >= passes * 0.9, `to the one planned the tick before (the arrow on screen): ${toPrev} / ${passes}`);
+  need(holdsFlipped <= holds * 0.5, `the plan changed during ${holdsFlipped} of ${holds} holds (${flips} changes; the best target changed in about half the holds before, when he picked at the release)`);
+  need(stale === 0, `the plan is cleared once he has let it go (${stale} ticks with a stale one)`);
+  need(shapeBad === 0, `nothing added to the player's ai record (${shapeBad} changed)`);
+  report('x', ok, `keeper distribution: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
