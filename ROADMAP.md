@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); rollback (7.2) being built; then the PRIORITY list below (the user's play-test feedback).
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 73 cases; sw.js VERSION v23 (v22 is live on Pages until the push); 22 achievements; 27 test suites (table below).
+- **Current numbers:** fingerprint 73 cases (rewritten by prio 5); sw.js VERSION v26 after prio 1/3/5 (v25 is the last pushed); 22 achievements; 27 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ## PRIORITY: the user's play-test feedback (11 Dec 2026)
@@ -26,8 +26,10 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
    - `T` in a match opens them, pausing as the pause menu does.
    - `T` toggles scanlines and vignette today (src/input.js UI.FX; README key table). That moves: SETTINGS only, or another key. Ask, or decide and record it.
    - Touch and gamepad need an equivalent. The README key tables and the training tutorial need updating.
+   - **DONE (11 Dec, spec docs/specs/prio-1-ui.md).** `T` (UI.TEAM, was UI.FX) opens the pause menu on TACTIC (or SUBS) wherever it offers them (1P, co-op, career, cup); `T` again closes it. 2P versus and the online host: a 1.5 s toast `NO TACTICS OR SUBS IN THIS MATCH`. Pad: BACK / View (button 8). Touch: the on-screen pause button already opens the same menu. A kick-off hint `T - TACTIC AND SUBS` (pad: `BACK - ...`). The scanlines moved to the new SETTINGS row SCREEN EFFECTS (default ON, saved). README updated; the tutorial has no T step to change. test:controls and test:extras grew checks for all of it.
 2. **Team-mates support the attacker.** When a team-mate carries the ball forward, the others follow and make support runs: options to pass to and someone arriving for the shot. The user: "the players should be following the striker so that they can support him as he goes for strike."
 3. **Possession feedback on 50-50s.** When a contested ball is won, show clearly which team and player now has it, e.g. a short flash on the marker or a HUD tag with the player's name in the team colour.
+   - **DONE (11 Dec).** src/possession.js (render side only, no sim state): on a change of side, or a loose ball won after both sides were within 14 px of it in the same frame, a 1 s plate top left (`<TEAM> BALL` and the name in the team colour) and a widening ring at his feet. Same-side passes and restarts never fire. Works on the online guest (it reads the snapshot's owner). npm test checks the tracker and the live HUD.
 4. **Loose balls are collected.** When nobody has the ball, the closest player runs to it and takes it automatically:
    - CPU players, and team-mates of the human;
    - with auto-switch, control goes to that player.
@@ -35,6 +37,7 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
 5. **The keeper's distribution, shown.** When the goalkeeper has the ball:
    - an arrow shows which player he will pass to and in which direction;
    - with the power of the throw or kick as it builds and as he releases it.
+   - **DONE (11 Dec), a sim change.** The keeper picks his receiver at the pickup (`keeperPlan` in ai.js, `ai.passTo` + factory field `ai.planT`), changes it only if the receiver gets marked or the lane stays risky late, and passes no sooner than 0.35 s after a pick, so the arrow shown is the pass (engine check (x): 23/23). HUD: a dotted arrow to the receiver (a 44 px arrow upfield for a hoof) and a power bar that fills to the planned strength, then shows the release strength for 0.6 s. Not on the online guest (AI state). Fingerprint and sim_reference rewritten; calibrate:difficulty and calibrate pass (before/after in the spec). sw.js v26.
 6. **Free kicks: no instant restart, and no dribbling away.**
    - Today a free kick restarts at once from the spot, which can give an instant goal.
    - Add a gap between the award and the kick (the players set up, the whistle).
@@ -235,8 +238,8 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 119 |
-| `npm run test:engine` | engine checks (a)–(w) | all pass |
+| `npm test` (port 8137) | main browser playtest | 122 |
+| `npm run test:engine` | engine checks (a)–(x) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
@@ -276,7 +279,7 @@ How the lanes work:
 ## Current menu layout (for reference)
 - **Title rows (7, spacing 8 px):** 1 PLAYER, 2 PLAYERS (then VERSUS / TOGETHER VS CPU), DIFFICULTY (5 levels, remembered), CAREER, TOURNAMENT, TEAMS, EXTRAS.
 - **EXTRAS:** TRAINING, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS. Rows are defined in `EXTRAS_ROWS` in src/extras/ui.js. Any playtest that walks these rows must follow this order.
-- **SETTINGS (6 rows, the screen is full):** COMMENTARY, STATS PAGE, AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER. The difficulty is stored here too. A 7th row needs a re-layout or scrolling.
+- **SETTINGS (13 rows since prio 1):** started as COMMENTARY, STATS PAGE, AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER; SCREEN EFFECTS (`screenFx`) is the 12th row, after FOULS and before CONTROLS. The difficulty is stored here too. Playtests that walk the rows (test:extras, test:controls) follow this order.
 - **SCREEN values in main.js:** TOURNAMENT = 5, TRAINING = 6 (online has its own screens too).
 - **Achievements (21, in src/records.js):** FIRST WIN, HAT-TRICK, CLEAN SHEET, THRASHING, GIANT KILLER, COMEBACK, HARD WIN, TEN WINS, FIFTY GOALS, PLAYMAKER, DERBY DAY, MIRROR MATCH, TOP OF THE CLUB, CAREER DEBUT, LEAGUE CHAMPIONS, CUP WINNERS, SHOOT-OUT WIN, SCORE A CHIP, TEAM PLAYERS, TOURNAMENT WINNERS, GRADUATE. Later phases append to the list.
 - **Record modes:** 1p, 2p, coop, career (online is not recorded; training drills keep best scores in `drills`).

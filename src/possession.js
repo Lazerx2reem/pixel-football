@@ -75,19 +75,20 @@ export function trackPossession(pt, m, held, frame) {
     if (o !== null) pt.side = o.team.idx;
     return;
   }
+  // Who is at the ball: scanned on every live frame, not only while it is loose, so the engine
+  // optimises this function early (a loop that ran only now and then stayed in the baseline
+  // tiers, where every fractional value read is boxed: about 500 B a frame on the online host).
+  const ps = m.players, r2 = POSS.near * POSS.near;
+  let near = 0;
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i];
+    if (p.off) continue;
+    const dx = p.x - b.x, dy = p.y - b.y;
+    if (dx * dx + dy * dy <= r2) near |= p.team.idx === 0 ? 1 : 2;
+  }
   if (o === null) {
     // loose: both sides at a slow ball on the ground in this frame
-    if (!pt.contest && b.z <= POSS.nearZ && b.vx * b.vx + b.vy * b.vy < POSS.slow * POSS.slow) {
-      const ps = m.players, r2 = POSS.near * POSS.near;
-      let n0 = false, n1 = false;
-      for (let i = 0; i < ps.length; i++) {
-        const p = ps[i];
-        if (p.off) continue;
-        const dx = p.x - b.x, dy = p.y - b.y;
-        if (dx * dx + dy * dy <= r2) { if (p.team.idx === 0) n0 = true; else n1 = true; }
-      }
-      if (n0 && n1) pt.contest = true;
-    }
+    if (near === 3 && b.z <= POSS.nearZ && b.vx * b.vx + b.vy * b.vy < POSS.slow * POSS.slow) pt.contest = true;
     pt.owner = null;
     return;
   }
