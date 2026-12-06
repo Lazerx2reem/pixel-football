@@ -9,11 +9,38 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
 ## Where we are (4 Dec 2026)
-**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes.
+**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); rollback (7.2) being built; then the PRIORITY list below (the user's play-test feedback).
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
 - **Current numbers:** fingerprint 73 cases; sw.js VERSION v23 (v22 is live on Pages until the push); 22 achievements; 27 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
+
+## PRIORITY: the user's play-test feedback (11 Dec 2026)
+The user asked for these to be the priority, ahead of the "Later" list. Their own words are summarised per item. Each needs a spec in docs/specs/ before it's built.
+
+Some items change the sim (AI, loose balls, free kicks, and 4 if the keeper's pass changes). Those rewrite the fingerprint on purpose and need `calibrate:difficulty` and the fouls / subs measures re-checked. Items 1, 3 and 5 are mostly UI.
+
+Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's online paths. Build these on top of it, or merge carefully. Rollback needs the sim deterministic, which it stays.
+
+1. **A key for team management.** The user can't find the TACTIC / SUBS controls (today only in the pause menu).
+   - `T` in a match opens them, pausing as the pause menu does.
+   - `T` toggles scanlines and vignette today (src/input.js UI.FX; README key table). That moves: SETTINGS only, or another key. Ask, or decide and record it.
+   - Touch and gamepad need an equivalent. The README key tables and the training tutorial need updating.
+2. **Team-mates support the attacker.** When a team-mate carries the ball forward, the others follow and make support runs: options to pass to and someone arriving for the shot. The user: "the players should be following the striker so that they can support him as he goes for strike."
+3. **Possession feedback on 50-50s.** When a contested ball is won, show clearly which team and player now has it, e.g. a short flash on the marker or a HUD tag with the player's name in the team colour.
+4. **Loose balls are collected.** When nobody has the ball, the closest player runs to it and takes it automatically:
+   - CPU players, and team-mates of the human;
+   - with auto-switch, control goes to that player.
+   - The user: "the closest player should run to the ball and automatically get the ball". Today a loose ball can sit unclaimed.
+5. **The keeper's distribution, shown.** When the goalkeeper has the ball:
+   - an arrow shows which player he will pass to and in which direction;
+   - with the power of the throw or kick as it builds and as he releases it.
+6. **Free kicks: no instant restart, and no dribbling away.**
+   - Today a free kick restarts at once from the spot, which can give an instant goal.
+   - Add a gap between the award and the kick (the players set up, the whistle).
+   - The taker's first touch must be a pass to a team-mate (or a shot, if allowed; decide in the spec), not a dribble.
+7. **Defenders push up in attack.** When their side attacks, the defenders move up with play, keeping the team compact, to support the midfielders and strikers.
+8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
 
 ### Phase 1 and the first play-test fixes
 - **Phase 1 is DONE:** match stats page, commentary ticker, records + 16 achievements, installable app (PWA), and the EXTRAS menu with RECORDS / ACHIEVEMENTS / SETTINGS.
