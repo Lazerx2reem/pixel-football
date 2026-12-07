@@ -170,7 +170,8 @@ export function createSession(o) {
     onTick: null, onRewind: null, onJump: null,
     timing: true,                            // time each rollback (resimMs; performance.now allocates)
     canStep, step, receive, update, message, stateMessage, rebase, warm, hashAt, remoteInput, localInput,
-    get myAdv() { return T[0]; }, get peerAdv() { return T[1]; },
+    // (no getters here: an accessor in an object literal puts it in dictionary mode, where every
+    // double stored, s.ahead each tick, is a new heap number)
   };
   s.ahead = 0; s.resimMs = 0;
 
