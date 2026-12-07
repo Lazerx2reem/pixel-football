@@ -39,6 +39,7 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
    - Today a free kick restarts at once from the spot, which can give an instant goal.
    - Add a gap between the award and the kick (the players set up, the whistle).
    - The taker's first touch must be a pass to a team-mate (or a shot, if allowed; decide in the spec), not a dribble.
+   - **DONE (11 Dec, branch worktree-agent-a3dd177950ca84f33, not merged or play-tested).** Spec and decisions: docs/specs/prio-3-free-kicks.md. The free kick stays `ST.DEAD` (restart.kind 1, the clock stopped) from the foul to the kick: the call (0.5 s), then the ball placed, the taker at it, the fouling side 40 px off (`FOUL.fkDist`; a wall of two near goal, the rest marking goal-side), the taker's mates short and one behind; the whistle at 2.0 s and the line FREE KICK (- PASS OR SHOOT for a human). The taker cannot dribble: a human aims and passes or shoots (a direct shot is allowed: the spot is always outside the D, the defenders back); the CPU always passes, to the most open mate; an idle human's kick is played for him after 8 s. He cannot touch it again before someone else has. New src/sim/freekick.js, `m.fk`; sw v26. Fingerprint: 66/73 identical, the 7 cases with a free kick in them rewritten. Instant goals (`measure:fouls`, the kicking side scoring within 5 s of the kick, per 100 free kicks): CPU NORMAL 3.8 -> 2.6, club NORMAL 10.6 -> 3.5. Rollback (7.2) must save and restore `m.fk` (phase, taker, last, tx, ty).
 7. **Defenders push up in attack.** When their side attacks, the defenders move up with play, keeping the team compact, to support the midfielders and strikers.
 8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
 
@@ -235,7 +236,7 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 119 |
+| `npm test` (port 8137) | main browser playtest | 121 |
 | `npm run test:engine` | engine checks (a)–(w) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
@@ -255,7 +256,7 @@ How the lanes work:
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
-| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow | 78 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow | 79 |
 | `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |

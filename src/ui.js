@@ -5,7 +5,7 @@
 // string concatenation, template strings, arrays or closures. Team names come from
 // m.info (set once at match start) and scorer names from m.pname (pre-built strings).
 
-import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC, SUBS } from './config.js';
+import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC, SUBS, FOUL } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { C } from './palette.js';
 import { ST } from './sim/defs.js';
@@ -416,11 +416,31 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
     hitKey(80, 54, 160, 46, UI_OK);           // a tap on the panel goes on, as ENTER
     labelC(r, 'HALF TIME', VIEW_W / 2, 60, C.WHITE, 2);
     scoreLine(r, m, 82, 1);
-  } else if (m.state === ST.DEAD && m.restart.kind !== 0) {
-    labelC(r, m.restart.kind === 2 ? 'PENALTY' : 'FREE KICK', VIEW_W / 2, 58, C.WHITE, 2);
+  } else if (m.state === ST.DEAD && m.restart.kind === 2) {
+    labelC(r, 'PENALTY', VIEW_W / 2, 58, C.WHITE, 2);
   }
   const tn = m.tactics !== null && tacticNote(r, m, info);
-  if (m.bench !== null) subNote(r, m, info, tn ? 37 : 28);
+  let ny = tn ? 37 : 28;
+  if (m.bench !== null && subNote(r, m, info, ny)) ny += 9;
+  if (m.state === ST.DEAD && m.restart.kind === 1) freeKickCall(r, m, ny);
+}
+
+// fouls: a free kick (ST.DEAD with m.restart.kind 1, from the foul to the kick; docs/specs/
+// prio-3-free-kicks.md), under the scoreboard and any tactic / sub note (y), clear of the taker's
+// marker at the ball: FREE KICK, big, through the set-up; once it can be taken (FOUL.fkReady) a
+// short line, with what he can do when a human has the ball (his selected player, P1's or P2's).
+// (From the state, its time and the ball's owner: the online guest has them all from the snapshot.)
+const FK_CALL = 'FREE KICK', FK_HINT = 'FREE KICK - PASS OR SHOOT';
+function freeKickCall(r, m, y) {
+  if (m.stateT < FOUL.fkReady) { labelC(r, FK_CALL, VIEW_W / 2, y + 1, C.WHITE, 2); return; }
+  const o = m.ball.owner;
+  let human = false;
+  if (o !== null) {
+    const t = o.team;
+    human = (t.ctrl !== null && t.lock < 0 && t.players[t.selected] === o) || (t.ctrl !== null && t.lock === o.idx) ||
+      (t.h2.ctrl !== null && t.players[t.h2.selected] === o);
+  }
+  labelC(r, human ? FK_HINT : FK_CALL, VIEW_W / 2, y + 1, C.WHITE, 1);
 }
 
 // fatigue (m.stamina): the selected player's stamina, a 9 x 4 bar over his marker (its top-left at
@@ -451,16 +471,17 @@ function tacticNote(r, m, info) {
 }
 
 // substitutions (m.bench): "<TEAM> SUB: J. SMITH ON, K. JONES OFF" (the call prebuilt at kick-off,
-// bench.calls) under the scoreboard for SUBS.noteTicks after a sub, at y (below a tactic note).
+// bench.calls) under the scoreboard for SUBS.noteTicks after a sub, at y (below a tactic note). True if drawn.
 function subNote(r, m, info, y) {
   const b = m.bench, nt = b.note, t = nt[0];
-  if (t < 0 || m.tick - nt[3] >= SUBS.noteTicks || m.state === ST.FULLTIME) return;
+  if (t < 0 || m.tick - nt[3] >= SUBS.noteTicks || m.state === ST.FULLTIME) return false;
   const call = b.calls[(nt[1] - 10) * NPERS + nt[2]];
-  if (typeof call !== 'string') return;
+  if (typeof call !== 'string') return false;
   const name = info[t].name, n = name.length + 1 + call.length;
   const x = Math.max(4, Math.round(VIEW_W / 2 - n * 3));
   label(r, name, x, y, info[t].chip, 1);
   labelFit(r, call, x + (name.length + 1) * 6, y, VIEW_W - 4 - (x + (name.length + 1) * 6), C.WHITE, 0);
+  return true;
 }
 
 // ---- goal replay HUD ----------------------------------------------------------
