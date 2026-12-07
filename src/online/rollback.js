@@ -14,7 +14,8 @@
 //                                ROLLBACK_MAX ticks behind - stall - or a resync is due)
 //   s.step(src)                  one tick: src (an input slot: mx, my, the buttons and presses)
 //                                is this side's input for it; s.cmd bits (CMD_*) go with it
-//   s.receive(buf)               a message from the other side (an ArrayBuffer: K_RB or K_STATE)
+//   s.receive(msg)               a message from the other side (K_RB or K_STATE): an Int32Array
+//                                over all of it (an ArrayBuffer is taken too: tests)
 //   s.update()                   once a frame, before stepping: the inputs received since are
 //                                checked against what was used (a rollback when one differs),
 //                                the confirmed checkpoints hashed and compared
@@ -22,6 +23,7 @@
 //   s.stateMessage()             host: the full-state message due (a desync seen), or null
 //   s.rebase()                   host, tests: the match was changed outside stepMatch; it is the
 //                                truth at this tick - sent to the guest in full, never rolled back
+//   s.warm(n)                    at kick-off: the state codec run n times (optimised before play)
 //   s.onTick(m, resim)           set by the caller: after every stepMatch (resim: a re-simulated
 //                                tick of a rollback); s.onRewind(k): before re-simulating the
 //                                last k ticks (k ticks of presentation to take back); s.onJump():
@@ -59,6 +61,9 @@ const RING = ROLLBACK_MAX + 2;            // saved states
 const HEAD = 12;
 const H_RING = 16;                        // checkpoint hashes kept per side
 const Q = 32767;
+// word 0 of a message as an int32: the float32 bits of K_RB / K_STATE
+const KB = new Float32Array([K_RB, K_STATE]), KBI = new Int32Array(KB.buffer);
+export const BITS_RB = KBI[0], BITS_STATE = KBI[1];
 
 export function encodeStick(v) {
   if (!(v >= -1)) return v !== v ? 0 : -Q;     // (NaN: still)
@@ -71,9 +76,16 @@ export function wordB(s, cmd) {
   return (s.pass ? 1 : 0) | (s.shoot ? 2 : 0) | (s.sprint ? 4 : 0) | (s.skill ? 8 : 0) |
     (s.passPressed ? 16 : 0) | (s.shootPressed ? 32 : 0) | (s.sprintPressed ? 64 : 0) | (s.skillPressed ? 128 : 0) | (cmd & CMD_SKIP);
 }
-// Into a sim slot.
-export function applyInput(s, a, b) {
-  s.mx = ((a << 16) >> 16) / Q; s.my = (a >> 16) / Q;
+// Both words into W[k], W[k + 1] (the session's way: an int32 past the 31-bit small-integer
+// range is boxed on the heap when returned or kept in a variable, never in a typed array).
+export function encodeInput(s, cmd, W, k) {
+  W[k] = (encodeStick(s.mx) & 0xffff) | (encodeStick(s.my) << 16);
+  W[k + 1] = wordB(s, cmd);
+}
+// Into a sim slot: the words W[k], W[k + 1].
+export function applyInput(s, W, k) {
+  const b = W[k + 1];
+  s.mx = ((W[k] << 16) >> 16) / Q; s.my = (W[k] >> 16) / Q;
   s.pass = (b & 1) !== 0; s.shoot = (b & 2) !== 0; s.sprint = (b & 4) !== 0; s.skill = (b & 8) !== 0;
   s.passPressed = (b & 16) !== 0; s.shootPressed = (b & 32) !== 0; s.sprintPressed = (b & 64) !== 0; s.skillPressed = (b & 128) !== 0;
 }
@@ -85,6 +97,11 @@ export function clockRate(ahead) {
   if (!(ahead > 0.75)) return 1;
   const k = (ahead - 0.75) * 0.01;
   return 1 - (k < SYNC_MAX ? k : SYNC_MAX);
+}
+// The same into out[i] (no number returned: a fractional return value is boxed on the heap).
+export function clockRateTo(ahead, out, i) {
+  const k = (ahead - 0.75) * 0.01;
+  out[i] = !(ahead > 0.75) ? 1 : 1 - (k < SYNC_MAX ? k : SYNC_MAX);
 }
 
 // Sounds and effects after a rollback: an event already presented is not presented again when
@@ -137,7 +154,7 @@ export function createSession(o) {
   // checkpoint hashes: this side's and the other's (tick, hash)
   const myHT = new Int32Array(H_RING).fill(-1), myHH = new Uint32Array(H_RING);
   const peerHT = new Int32Array(H_RING).fill(-1), peerHH = new Uint32Array(H_RING);
-  const T = new Float64Array(4);             // [0] my advantage (smoothed), [1] the peer's, [2] resim ms
+  const T = new Float64Array(4);             // [0] my advantage (smoothed), [1] the peer's, [2] resim ms, [3] its start
   const now = o.now || (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
 
   const s = {
@@ -151,42 +168,45 @@ export function createSession(o) {
     sent: 0, received: 0, gaps: 0,
     ahead: 0.5, resimMs: 0.5,
     onTick: null, onRewind: null, onJump: null,
-    canStep, step, receive, update, message, stateMessage, rebase, hashAt, remoteInput, localInput,
+    timing: true,                            // time each rollback (resimMs; performance.now allocates)
+    canStep, step, receive, update, message, stateMessage, rebase, warm, hashAt, remoteInput, localInput,
     get myAdv() { return T[0]; }, get peerAdv() { return T[1]; },
   };
   s.ahead = 0; s.resimMs = 0;
 
   function canStep() { return s.cur - s.remoteN < ROLLBACK_MAX; }
 
-  // The remote input used for tick t: known, or predicted (the last known one, presses and
-  // commands dropped; nothing known yet: still).
+  // The remote input used for tick t into W[0], W[1]: known, or predicted (the last known one,
+  // W[2], W[3], presses and commands dropped; nothing known yet: still).
+  const W = new Int32Array(4);
   function predictInto(t) {
     const k = (t & (IN_RING - 1)) * 2;
-    if (t < s.remoteN) { PA = remoteIn[k]; PB = remoteIn[k + 1]; return; }
-    PA = lastA; PB = lastB & 15;
+    if (t < s.remoteN) { W[0] = remoteIn[k]; W[1] = remoteIn[k + 1]; return; }
+    W[0] = W[2]; W[1] = W[3] & 15;
   }
-  let PA = 0, PB = 0;
-  let lastA = 0, lastB = 0;                  // the newest remote input received (still before any)
 
   // One tick of the match from the logs (local input of tick t, the remote one used / predicted).
   function simTick(t, resim) {
     const k = (t & (IN_RING - 1)) * 2;
     predictInto(t);
-    used[k] = PA; used[k + 1] = PB;
-    const la = localIn[k], lb = localIn[k + 1];
-    if (me === 0) { applyInput(slots[0], la, lb); applyInput(slots[1], PA, PB); }
-    else { applyInput(slots[0], PA, PB); applyInput(slots[1], la, lb); }
+    used[k] = W[0]; used[k + 1] = W[1];
+    applyInput(slots[me], localIn, k);
+    applyInput(slots[other], W, 0);
     // OK at half time (either player): the break is skipped, as on one computer
-    if (((lb | PB) & CMD_SKIP) !== 0 && m.state === ST.HALFTIME) m.skip = true;
+    if (((localIn[k + 1] | W[1]) & CMD_SKIP) !== 0 && m.state === ST.HALFTIME) m.skip = true;
     const r = t % RING;
     codec.save(m, states, r * size); stTick[r] = t;
+    // the state just saved restored at once (it changes nothing): restore runs every tick, so the
+    // engine keeps it optimised for the rollbacks (a cold restore is slower and allocates); and
+    // every two-peer test then checks it against a match never restored
+    codec.restore(m, states, r * size);
     stepMatch(m);
     if (s.onTick !== null) s.onTick(m, resim);
   }
 
   function step(src) {
     const t = s.cur, k = (t & (IN_RING - 1)) * 2;
-    localIn[k] = wordA(src); localIn[k + 1] = wordB(src, s.cmd);
+    encodeInput(src, s.cmd, localIn, k);
     s.cmd = 0;
     simTick(t, false);
     s.cur = t + 1;
@@ -200,12 +220,11 @@ export function createSession(o) {
     const r = d % RING;
     if (stTick[r] !== d) return false;
     const n = s.cur - d;
-    const t0 = now();
+    if (s.timing) T[3] = now();
     codec.restore(m, states, r * size);
     if (s.onRewind !== null) s.onRewind(n);
     for (let t = d; t < s.cur; t++) simTick(t, true);
-    T[2] = now() - t0;
-    s.resimMs = T[2];
+    if (s.timing) { T[2] = now() - T[3]; s.resimMs = T[2]; }
     if (resync) return true;                  // (a resync's re-simulation: counted apart)
     s.rollbacks++; s.rolledTicks += n;
     if (n > s.maxRollback) s.maxRollback = n;
@@ -213,11 +232,13 @@ export function createSession(o) {
   }
 
   // ---- receiving ----
-  function receive(buf) {
-    if (!(buf instanceof ArrayBuffer) || buf.byteLength < 8) return false;
-    const kind = new Float32Array(buf, 0, 1)[0];
-    if (kind === K_RB) return takeInputs(new Int32Array(buf));
-    if (kind === K_STATE && me === 1 && buf.byteLength === st.byteLength) return takeState(buf);
+  // msg: an Int32Array over the whole message (net.js makes it, in the message handler), or an
+  // ArrayBuffer (tests). Nothing is allocated here for an Int32Array.
+  function receive(msg) {
+    const I = msg instanceof Int32Array ? msg : msg instanceof ArrayBuffer && (msg.byteLength & 3) === 0 ? new Int32Array(msg) : null;
+    if (I === null || I.length < 2) return false;
+    if (I[0] === BITS_RB) return takeInputs(I);
+    if (I[0] === BITS_STATE && me === 1 && I.length === stI.length) return takeState(I);
     return false;
   }
 
@@ -238,7 +259,7 @@ export function createSession(o) {
       if (t < s.remoteN) continue;
       if (t > s.remoteN) { s.gaps++; break; }
       const k = (t & (IN_RING - 1)) * 2;
-      lastA = remoteIn[k] = I[HEAD + j * 2]; lastB = remoteIn[k + 1] = I[HEAD + j * 2 + 1];
+      remoteIn[k] = W[2] = I[HEAD + j * 2]; remoteIn[k + 1] = W[3] = I[HEAD + j * 2 + 1];
       s.remoteN = t + 1;
     }
     if (s.remoteN > before) {
@@ -259,8 +280,8 @@ export function createSession(o) {
   let peerLast = -1;                         // the newest checkpoint of the other side's taken
 
   // Guest: the host's full state at tick X (a resync, or a rebase: the floor moves to X).
-  function takeState(buf) {
-    stI.set(new Int32Array(buf));
+  function takeState(I) {
+    stI.set(I);
     if (stI[1] !== s.mid) return false;
     const X = stF[1], flags = stF[2], id = stF[3];
     s.received++;
@@ -297,7 +318,7 @@ export function createSession(o) {
       for (let t = s.checkFrom < s.floor ? s.floor : s.checkFrom; t < end; t++) {
         predictInto(t);
         const k = (t & (IN_RING - 1)) * 2;
-        if (used[k] !== PA || used[k + 1] !== PB) { d = t; break; }
+        if (used[k] !== W[0] || used[k + 1] !== W[1]) { d = t; break; }
       }
       if (d >= 0) {
         if (end - d > ROLLBACK_MAX + 1 || !rollbackTo(d)) s.stalls++;      // (cannot: never with the stall)
@@ -336,7 +357,8 @@ export function createSession(o) {
     s.checked++;
     if (myHH[r] === peerHH[r]) return;
     s.desyncs++;
-    if (me === 0 && s.syncIn >= s.syncOut) s.stateDue = true;
+    // (the resync's number is taken now: the guest's hashes count again once it has applied it)
+    if (me === 0 && s.syncIn >= s.syncOut) { s.stateDue = true; s.syncOut++; }
   }
 
   // ---- sending ----
@@ -371,8 +393,11 @@ export function createSession(o) {
     if (X < s.floor) X = s.floor;
     const r = X % RING;
     if (X !== s.cur && stTick[r] === X) { for (let i = 0; i < size; i++) stF[4 + i] = states[r * size + i]; }
-    else { codec.save(m, stF, 4); X = s.cur; }
-    stF[1] = X; stF[2] = flags; stF[3] = ++s.syncOut;
+    else {
+      codec.save(m, stF, 4); X = s.cur;
+      if (flags !== 0) { s.floor = X; if (s.remoteN < X) s.remoteN = X; }   // (the guest starts here)
+    }
+    stF[1] = X; stF[2] = flags; stF[3] = s.syncOut;
     stF32[0] = K_STATE; stI[1] = s.mid;
     if (flags === 0) s.resyncs++;
     peerHT.fill(-1); peerLast = -1;
@@ -389,7 +414,14 @@ export function createSession(o) {
     stTick.fill(-1);
     myHT.fill(-1); peerHT.fill(-1); s.lastHash = s.cur - (s.cur % HASH_EVERY); s.lastMyHash = -1; peerLast = -1;
     s.rebases++;
-    if (me === 0) { s.stateDue = true; rebaseAt = s.cur; }
+    if (me === 0) { s.stateDue = true; rebaseAt = s.cur; s.syncOut++; }
+  }
+
+  // Before play: the state codec's restore and save run n times on the match as it is (restoring
+  // the state just saved changes nothing), so the engine has optimised them before the first
+  // rollback (a cold restore is slower, and allocates).
+  function warm(n) {
+    for (let k = 0; k < n; k++) { codec.save(m, scratch, 0); codec.restore(m, scratch, 0); if (k % 8 === 0) codec.hash(scratch, 0); }
   }
 
   // tests: the inputs of tick t (this side's / the other's as known)

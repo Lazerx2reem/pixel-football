@@ -330,8 +330,8 @@ export function createStateCodec(m0) {
   if (m0.pstat.length !== 10 * PSTAT_N) throw new Error('state codec: unexpected pstat length');
   // the starters' names as built (m.pname with a bench is the match's own copy, written by subs)
   const pname0 = m0.bench !== null && m0.pname !== null ? m0.pname.slice() : null;
-  // the hash view: made once per buffer it is asked about (the ring's buffers are made once)
-  let hashBuf = null, hashI = null;
+  // the hash views: made once per buffer it is asked about (two kept: the ring and a scratch)
+  let hashBuf = null, hashI = null, hashBuf2 = null, hashI2 = null;
 
   const c = {
     size, shape,
@@ -382,7 +382,8 @@ export function createStateCodec(m0) {
     },
     // the hash of a state saved at F[o] (F: a buffer of whole states, made once)
     hash(F, o) {
-      if (hashBuf !== F) { hashBuf = F; hashI = new Int32Array(F.buffer, F.byteOffset, F.length * 2); }
+      if (hashBuf2 === F) return hashOf(hashI2, o * 2, size * 2);
+      if (hashBuf !== F) { hashBuf2 = hashBuf; hashI2 = hashI; hashBuf = F; hashI = new Int32Array(F.buffer, F.byteOffset, F.length * 2); }
       return hashOf(hashI, o * 2, size * 2);
     },
   };
