@@ -12,7 +12,7 @@ import * as Teams from '../src/teams/teams.js';
 // ---- helpers ----------------------------------------------------------------------------------------
 // A seeded stream of human-like inputs: stick directions held a while, pass / shoot / sprint /
 // skill presses (the latches for one tick), held buttons.
-function rnd32(s) { return (Math.imul(s, 1103515245) + 12345) >>> 0; }
+export function rnd32(s) { return (Math.imul(s, 1103515245) + 12345) >>> 0; }
 export function makePad(seed) { return { s: (seed >>> 0) || 1, hold: 0, mx: 0, my: 0, btn: 0 }; }
 const DIRS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, 0.7071], [-0.7071, -0.7071], [0.31, -0.95]];
 // fills slot s with the pad's next tick

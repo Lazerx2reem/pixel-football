@@ -3,20 +3,29 @@
 //      (each leaf perturbed in turn), and the save / restore round trip on many seeds and every
 //      mode the fingerprint covers (normal, 2P, pens, fouls, celebrations, subs, co-op, tactics,
 //      fatigue, weather, the cage), into the same match and into another built alike;
-//   (later sections: the rollback session, two peers through a fake link, desync recovery,
-//   event dedupe, the cost)
+//      and the hidden-class rule (a restored match keeps the maps of a twin stepped without it);
+//   2. the rollback session (src/online/rollback.js): two peers through a fake link (5-150 ms,
+//      jitter, frame jitter, one run with arrivals reordered) with seeded human inputs, in versus,
+//      co-op, 2P, celebrations, the cage, subs and shoot-outs: identical confirmed states, equal
+//      to one match fed the same inputs, rollbacks within ROLLBACK_MAX, no desync, every
+//      important event presented and none twice (the event dedupe);
+//   3. the stall (latency past the window), a pause on the host, desync recovery (the guest off
+//      by 1e-9: the hashes differ, the host's state restores it), a rebase, the time sync;
+//   4. the cost of re-simulating ROLLBACK_MAX ticks (printed; fails over 4 ms).
 //
 //   node tools/rollback_test.mjs        (npm run test:rollback)
 
 import { createMatch, stepMatch, makeInputSlot, setTactic, queueSub, stageFoul } from '../src/sim/match.js';
 import { startPens } from '../src/sim/pens.js';
-import { ST } from '../src/sim/defs.js';
+import { ST, EV } from '../src/sim/defs.js';
+import { DT } from '../src/config.js';
 import { AI } from '../src/config.js';
 import { conditions } from '../src/weather.js';
 import { tacticProfiles } from '../src/career/model.js';
 import * as Teams from '../src/teams/teams.js';
 import { createStateCodec } from '../src/online/state.js';
-import { MODES, makePad, padTick, optsFor, extras } from './rollback_modes.mjs';
+import { MODES, makePad, padTick, optsFor, extras, rnd32 } from './rollback_modes.mjs';
+import { createSession, createEventDedupe, eventWho, clockRate, DEDUPE_FAR, wordA, wordB, applyInput, CMD_SKIP, ROLLBACK_MAX, DEDUPE_TICKS } from '../src/online/rollback.js';
 
 let failed = 0, passed = 0;
 function check(name, ok, detail) {
@@ -194,6 +203,238 @@ function roundTrip(mode, seed) {
     for (let i = 0; i < A.length; i++) if (!same(A[i], T[i])) bad.push(i);
     check(`hidden classes: ${A.length} objects of a match restored 300 times have the maps of a twin stepped without the codec`, bad.length === 0, bad.join(','));
   }
+}
+
+// ---- 2. two peers through a fake link ----------------------------------------------------------------
+// Each peer runs frames on a simulated clock (60 a second, a little jitter): the messages that
+// have arrived, s.update(), its tick clock (slowed by clockRate while ahead), s.step with its
+// own seeded human inputs (pass, shoot, tackle, sprint, skill presses; either side's OK at half
+// time), then its message. The link delays each message by a latency plus jitter, in order per
+// direction as a WebSocket keeps it (opts.reorder: out of order too). At END both stop and
+// exchange until every input is known; then the two matches must be identical, and identical
+// to one match fed the same inputs on the same ticks.
+const END = 6600;
+function makeLink(o, rand) {
+  const q = [[], []], last = [0, 0];
+  return {
+    sent: [0, 0],
+    send(from, buf, now) {
+      let at = now + o.lat + rand() * o.jit;
+      if (!o.reorder && at < last[from]) at = last[from];
+      last[from] = at;
+      q[from].push({ at, buf });
+      this.sent[from]++;
+    },
+    take(to, now, out) {
+      const src = q[1 - to];
+      src.sort((a, b) => a.at - b.at);
+      while (src.length && src[0].at <= now) out.push(src.shift().buf);
+    },
+    idle() { return q[0].length === 0 && q[1].length === 0; },
+  };
+}
+function makePeer(me, mode, seed) {
+  const s0 = makeInputSlot(), s1 = makeInputSlot();
+  const m = createMatch(optsFor(mode, seed, s0, s1));
+  const ses = createSession({ m, me, slots: [s0, s1], mid: 7 });
+  const P = { me, m, ses, pad: makePad(seed * 13 + me * 7 + 1), src: makeInputSlot(), acc: 0, rec: [], events: [], dd: createEventDedupe(),
+    stallFrames: 0, lateStalls: 0, settle: 1e9, frames: 0, held: false, inbox: [], perturbAt: -1, rate: 0, aheadAt: [] };
+  ses.onTick = (mm) => {
+    if (mm.tick === P.perturbAt) mm.players[3].x += 1e-9;      // (desync test: this engine differs here)
+    for (let i = 0; i < mm.ev.n; i++) {
+      const type = mm.ev.type[i], who = eventWho(mm, type, mm.ev.a[i]);
+      if (!P.dd.seen(mm.tick, type, who)) P.events.push([mm.tick, type, who]);
+    }
+  };
+  return P;
+}
+const copyOf = (v) => v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength);
+function peerFrame(P, dt, now, link, stopAt) {
+  P.frames++;
+  P.inbox.length = 0;
+  link.take(P.me, now, P.inbox);
+  for (const b of P.inbox) P.ses.receive(b);
+  P.ses.update();
+  if (!P.held) {
+    const r = clockRate(P.ses.ahead);
+    P.rate += r;
+    P.acc += dt * r;
+    let steps = 0, stalled = false;
+    while (P.acc >= DT && steps < 5) {
+      if (P.ses.cur >= stopAt) { P.acc = 0; break; }
+      if (!P.ses.canStep()) { stalled = true; break; }
+      padTick(P.pad, P.src);
+      if (P.m.state === ST.HALFTIME && P.m.stateT > 1 && (P.pad.s & 0x1f00) === 0x100) P.ses.cmd = CMD_SKIP;
+      P.rec.push(wordA(P.src), wordB(P.src, P.ses.cmd));
+      P.ses.step(P.src);
+      P.acc -= DT; steps++;
+    }
+    if (stalled) { P.stallFrames++; if (now > P.settle) P.lateStalls++; if (P.acc > DT) P.acc = DT; }
+    if (P.acc > DT) P.acc = DT;
+  }
+  const v = P.ses.message();
+  if (v !== null) link.send(P.me, copyOf(v), now);
+  const sm = P.ses.stateMessage();
+  if (sm !== null) link.send(P.me, copyOf(sm), now);
+}
+// The reference: one match fed both recorded inputs on the same ticks.
+function reference(mode, seed, H, G, n) {
+  const s0 = makeInputSlot(), s1 = makeInputSlot();
+  const m = createMatch(optsFor(mode, seed, s0, s1));
+  const events = [];
+  for (let t = 0; t < n; t++) {
+    applyInput(s0, H[t * 2], H[t * 2 + 1]); applyInput(s1, G[t * 2], G[t * 2 + 1]);
+    if (((H[t * 2 + 1] | G[t * 2 + 1]) & CMD_SKIP) !== 0 && m.state === ST.HALFTIME) m.skip = true;
+    stepMatch(m);
+    for (let i = 0; i < m.ev.n; i++) events.push([m.tick, m.ev.type[i], eventWho(m, m.ev.type[i], m.ev.a[i])]);
+  }
+  return { m, events };
+}
+const IMPORTANT = [EV.GOAL, EV.WHISTLE, EV.HALF, EV.FULL, EV.SAVE, EV.POST, EV.FOUL, EV.PEN, EV.OUT];
+function eventCheck(refEv, presented) {
+  let missing = 0, missingAll = 0, extra = 0, twice = 0;
+  for (const [t, type] of refEv) {
+    const n = presented.filter((e) => e[1] === type && Math.abs(e[0] - t) <= DEDUPE_TICKS).length;
+    if (n === 0) { missingAll++; if (IMPORTANT.includes(type)) missing++; if (process.env.RBDEBUG) console.log("missing", type, t); }
+  }
+  for (const [t, type] of presented) {
+    const near = refEv.filter((e) => e[1] === type && Math.abs(e[0] - t) <= 2 * DEDUPE_TICKS + 2);
+    if (near.length === 0) extra++;
+  }
+  // one event played twice: two presented events of the same type and actor near one reference
+  // event that is alone of its kind there
+  for (const [t, type, who] of refEv) {
+    if (who < 0) continue;
+    const near = (list, w) => list.filter((e) => e[1] === type && e[2] === who && Math.abs(e[0] - t) <= w).length;
+    if (near(presented, DEDUPE_FAR) > 1 && near(refEv, 2 * DEDUPE_FAR) === 1) twice++;
+  }
+  return { missing, missingAll, extra, twice };
+}
+function linkRun(mode, seed, o) {
+  let r = 1 + seed;
+  const rand = () => { r = rnd32(r); return (r >>> 8) / 16777216; };
+  const link = makeLink(o, rand);
+  const H = makePeer(0, mode, seed), G = makePeer(1, mode, seed);
+  if (o.perturb) G.perturbAt = o.perturb;
+  if (o.settle) { H.settle = o.settle; G.settle = o.settle; }
+  let now = 0, tH = 0, tG = (o.gStart || 0) + 0.004 + rand() * 0.01;
+  const stopAt = o.end || END;
+  let guard = 0;
+  const holdFrom = o.hold ? o.hold[0] : -1, holdTo = o.hold ? o.hold[1] : -1;
+  while (guard++ < 4e6) {
+    now += 0.001;
+    if (o.edit && !o.edit.done && now >= o.edit.at) { o.edit.fn(H.m); H.ses.rebase(); o.edit.done = true; }
+    if (now >= tH) { H.held = now >= holdFrom && now < holdTo; peerFrame(H, 1 / 60, now, link, stopAt); tH += 1 / 60 + (rand() - 0.5) * o.fjit; }
+    if (now >= tG) { peerFrame(G, 1 / 60, now, link, stopAt); tG += 1 / 60 + (rand() - 0.5) * o.fjit; }
+    if (H.ses.cur >= stopAt && G.ses.cur >= stopAt && H.ses.remoteN >= stopAt && G.ses.remoteN >= stopAt && !H.ses.pending && !G.ses.pending &&
+      !H.ses.stateDue && link.idle()) break;
+  }
+  const c = H.ses.codec, F = new Float64Array(c.size);
+  c.save(H.m, F, 0); const hh = c.hash(F, 0);
+  c.save(G.m, F, 0); const hg = c.hash(F, 0);
+  const ref = reference(mode, seed, Int32Array.from(H.rec), Int32Array.from(G.rec), stopAt);
+  c.save(ref.m, F, 0); const hr = c.hash(F, 0);
+  return { H, G, hh, hg, hr, ref, link, secs: now };
+}
+const rbSum = (r) => `rollbacks ${r.H.ses.rollbacks}/${r.G.ses.rollbacks} (max ${r.H.ses.maxRollback}/${r.G.ses.maxRollback}), stalls ${r.H.stallFrames}/${r.G.stallFrames} frames, ` +
+  `msgs ${r.link.sent[0]}/${r.link.sent[1]} in ${f1(r.secs)} s, checkpoints compared ${r.H.ses.checked}/${r.G.ses.checked}, desyncs ${r.H.ses.desyncs}/${r.G.ses.desyncs}`;
+function f1(v) { return (Math.round(v * 10) / 10).toFixed(1); }
+{
+  const LINKS = [
+    { name: 'LAN 5 ms', lat: 0.005, jit: 0.004, fjit: 0.002 },
+    { name: 'cloud 40 ms + 25 jitter', lat: 0.04, jit: 0.025, fjit: 0.004 },
+    { name: 'far 90 ms + 60 jitter', lat: 0.09, jit: 0.06, fjit: 0.004 },
+    { name: '150 ms, reordered', lat: 0.15, jit: 0.05, fjit: 0.004, reorder: true },
+  ];
+  const runs = [['online', 11, 0], ['coop', 23, 1], ['online', 37, 2], ['2p', 41, 3], ['celebrate', 53, 1], ['cage', 61, 2], ['subs', 71, 0], ['pens', 83, 3]];
+  for (const [mode, seed, li] of runs) {
+    const L = LINKS[li];
+    const r = linkRun(mode, seed, L);
+    const eH = eventCheck(r.ref.events, r.H.events), eG = eventCheck(r.ref.events, r.G.events);
+    const sameRef = r.hh === r.hr && r.hg === r.hr;
+    const sc = `${r.ref.m.score[0]}-${r.ref.m.score[1]}`, same = r.H.m.score.join() === r.G.m.score.join() && r.H.m.score.join() === r.ref.m.score.join() &&
+      r.H.m.glog.n === r.ref.m.glog.n && r.H.m.pensScore.join() === r.ref.m.pensScore.join();
+    const okMax = r.H.ses.maxRollback <= ROLLBACK_MAX && r.G.ses.maxRollback <= ROLLBACK_MAX;
+    check(`two peers, ${mode}, ${L.name}: identical confirmed states at tick ${END} on both and equal to one match fed the same inputs (score ${sc}, ` +
+      `state ${r.ref.m.state}); every rollback within ROLLBACK_MAX ${ROLLBACK_MAX}; no desync`,
+      sameRef && same && okMax && r.H.ses.desyncs === 0 && r.G.ses.desyncs === 0 && r.H.ses.rollbacks + r.G.ses.rollbacks > 0 && r.H.ses.checked > 100 && r.G.ses.checked > 100, rbSum(r));
+    check(`  ...${mode}: every goal, whistle, save, post, foul, out and shoot-out kick of the reference is presented on both (by the dedupe's +-${DEDUPE_TICKS} ticks), none twice`,
+      eH.missing === 0 && eG.missing === 0 && eH.twice === 0 && eG.twice === 0,
+      `missing ${eH.missing}/${eG.missing} (any type ${eH.missingAll}/${eG.missingAll}), predicted-only ${eH.extra}/${eG.extra}, twice ${eH.twice}/${eG.twice}, ` +
+      `re-simulated and not replayed ${r.H.dd.skipped}/${r.G.dd.skipped} of ${r.ref.events.length}`);
+  }
+}
+
+// ---- 3. the stall, a pause, desync recovery, a rebase ------------------------------------------------
+{
+  // one-way 350 ms: more than the window (200 ms): each side waits for the other's inputs
+  const r = linkRun('online', 97, { lat: 0.35, jit: 0.03, fjit: 0.004, end: 2400 });
+  const rate = 2400 / r.secs / 60;
+  check(`stall: 350 ms one way (beyond the ${ROLLBACK_MAX}-tick window): both wait for the other's inputs (the match runs at ${Math.round(rate * 100)}% speed), ` +
+    'never predict past the window, and end identical (to each other and the reference)',
+    r.hh === r.hg && r.hh === r.hr && r.H.stallFrames > 100 && r.G.stallFrames > 100 && r.H.ses.maxRollback <= ROLLBACK_MAX && r.G.ses.maxRollback <= ROLLBACK_MAX && rate < 0.75,
+    rbSum(r));
+}
+{
+  // the host holds 3 s (its pause, its goal replay): the guest predicts ROLLBACK_MAX ticks, then waits
+  const r = linkRun('online', 101, { lat: 0.04, jit: 0.02, fjit: 0.004, end: 3000, hold: [20, 23] });
+  check('a pause on the host (3 s without stepping): the guest stops within the window and both end identical',
+    r.hh === r.hg && r.hh === r.hr && r.G.stallFrames > 150 && r.G.ses.maxRollback <= ROLLBACK_MAX, rbSum(r));
+}
+{
+  // the guest's engine differs by 1e-9 at one tick (as a float difference between browsers would)
+  const r = linkRun('online', 103, { lat: 0.04, jit: 0.02, fjit: 0.004, end: 3000, perturb: 1500 });
+  check('desync recovery: the guest\'s state off by 1e-9 at tick 1500 is seen at the next checkpoint (hashes differ), the host sends its state, ' +
+    'the guest restores it and re-simulates: both end identical (and equal to the reference)',
+    r.hh === r.hg && r.hh === r.hr && r.H.ses.desyncs >= 1 && r.G.ses.resyncs >= 1 && r.H.ses.resyncs >= 1,
+    `desyncs ${r.H.ses.desyncs}/${r.G.ses.desyncs}, resyncs sent ${r.H.ses.resyncs}, applied ${r.G.ses.resyncs}; ` + rbSum(r));
+}
+{
+  // the host changes its match outside stepMatch (a test hook): the truth from that tick on
+  const edit = { at: 15, fn: (m) => { const b = m.ball; b.owner = null; b.x = b.px = 300; b.y = b.py = 150; b.vx = 120; b.vy = -40; b.z = 0; b.vz = 0; } };
+  const r = linkRun('online', 107, { lat: 0.04, jit: 0.02, fjit: 0.004, end: 2400, edit });
+  check('a rebase (the host\'s match changed outside stepMatch): the guest takes the host\'s state at that tick and both end identical',
+    r.hh === r.hg && r.G.ses.rebases === 1 && r.H.ses.desyncs === 0 && r.G.ses.desyncs === 0, `rebases ${r.G.ses.rebases}; ` + rbSum(r));
+}
+
+{
+  // the time sync: the guest starts 0.3 s (18 ticks) after the host; the host, ahead, runs its
+  // clock a few percent slow until the two are level (no visible jump: never faster than 1x)
+  const r = linkRun('online', 109, { lat: 0.03, jit: 0.015, fjit: 0.004, end: 3600, gStart: 0.3, settle: 40 });
+  check(`time sync: the guest 0.3 s late; the host slows (mean clock rate ${(r.H.rate / r.H.frames).toFixed(3)}) until level: ` +
+    `no stall after 40 s, ahead now ${r.H.ses.ahead.toFixed(2)} / ${r.G.ses.ahead.toFixed(2)} ticks`,
+    r.hh === r.hg && r.H.lateStalls === 0 && r.G.lateStalls === 0 && Math.abs(r.H.ses.ahead) < 1.5 && Math.abs(r.G.ses.ahead) < 1.5 && r.H.stallFrames > 0,
+    `stalls ${r.H.stallFrames}/${r.G.stallFrames} (after 40 s ${r.H.lateStalls}/${r.G.lateStalls}); ` + rbSum(r));
+}
+
+// ---- 4. the cost: re-simulating ROLLBACK_MAX ticks of a busy match ----------------------------------------
+{
+  const s0 = makeInputSlot(), s1 = makeInputSlot(), p0 = makePad(3), p1 = makePad(4);
+  const m = createMatch(optsFor('coop', 211, s0, s1));
+  const ses = createSession({ m, me: 0, slots: [s0, s1], mid: 1 });
+  const src = makeInputSlot();
+  // a busy moment: live play, everyone near the ball
+  for (let k = 0; k < 1500; k++) { padTick(p0, src); ses.step(src); ses.remoteN = ses.cur; }
+  const msg = new Int32Array(12 + 2 * 32);
+  const times = [];
+  for (let rep = 0; rep < 400; rep++) {
+    // step ROLLBACK_MAX predicted ticks, then the other side's input for the first of them differs
+    const from = ses.cur;
+    for (let k = 0; k < ROLLBACK_MAX; k++) { padTick(p0, src); ses.step(src); }
+    msg[0] = 0; new Float32Array(msg.buffer, 0, 1)[0] = 3;
+    msg[1] = 1; msg[2] = from; msg[3] = ROLLBACK_MAX; msg[4] = from; msg[5] = from;
+    for (let k = 0; k < ROLLBACK_MAX; k++) { padTick(p1, s1); msg[12 + k * 2] = wordA(s1) ^ ((rep & 1) << 3); msg[13 + k * 2] = wordB(s1, 0) | 4; }
+    ses.receive(msg.buffer.slice(0, (12 + ROLLBACK_MAX * 2) * 4));
+    const n0 = ses.rollbacks;
+    ses.update();
+    if (ses.rollbacks > n0) times.push(ses.resimMs);
+  }
+  times.sort((a, b) => a - b);
+  const mean = times.reduce((a, b) => a + b, 0) / (times.length || 1), p95 = times[Math.floor(times.length * 0.95)] || 0;
+  console.log(`      cost: restoring and re-simulating ${ROLLBACK_MAX} ticks (state ${ses.codec.size} doubles, saved every tick): mean ${mean.toFixed(3)} ms, ` +
+    `95th percentile ${p95.toFixed(3)} ms, ${times.length} rollbacks (state ${m.state}, ${m.score.join('-')})`);
+  check(`cost: re-simulating ROLLBACK_MAX (${ROLLBACK_MAX}) ticks of a busy match takes ${mean.toFixed(3)} ms on average (limit 4 ms)`, times.length > 300 && mean < 4,
+    `mean ${mean.toFixed(3)} ms`);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
