@@ -38,17 +38,32 @@ export function makeFreeKick() {
 }
 
 // The taker's three team-mates' spots, relative to the ball, before the side's direction is applied:
-// two short options either side (FOUL.fkMateR at 60 degrees off straight ahead) and one further up.
+// two short options either side (FOUL.fkMateR, 70 degrees off straight ahead) and one behind the
+// ball (a safe ball back; it also comes 30% of the way to the middle across the pitch: place()).
 const MATE_N = 3;
 const MATE_DX = new Float64Array(MATE_N), MATE_DY = new Float64Array(MATE_N);
-MATE_DX[0] = Math.cos(Math.PI / 3) * FOUL.fkMateR; MATE_DY[0] = Math.sin(Math.PI / 3) * FOUL.fkMateR;
+MATE_DX[0] = Math.cos(70 * Math.PI / 180) * FOUL.fkMateR; MATE_DY[0] = Math.sin(70 * Math.PI / 180) * FOUL.fkMateR;
 MATE_DX[1] = MATE_DX[0]; MATE_DY[1] = -MATE_DY[0];
-MATE_DX[2] = 90; MATE_DY[2] = 0;            // (and halfway to the middle across the pitch: place())
-const MATE_USED = new Uint8Array(5), SPOT_USED = new Uint8Array(MATE_N);
+MATE_DX[2] = -50; MATE_DY[2] = 0;
+const MARK = 9;            // px: a marker stands this far from his man, on the line to his own goal
+const USED = new Uint8Array(5), SPOT_USED = new Uint8Array(MATE_N), MATES = new Int8Array(MATE_N);
 
 function setTarget(fk, p, x, y) {
   fk.tx[p.gi] = Math.min(Math.max(x, FIELD.x0 + 4), FIELD.x1 - 4);
   fk.ty[p.gi] = Math.min(Math.max(y, FIELD.y0 + 4), FIELD.y1 - 4);
+}
+
+// q's target, if it is inside the circle (+ 2 px), out to FOUL.fkDist + 4 straight away from the
+// ball (toward (ux, uy), his own goal, when he is on it or a line squeezes him).
+function outOfCircle(fk, q, sx, sy, ux, uy) {
+  const R = FOUL.fkDist;
+  let dx = fk.tx[q.gi] - sx, dy = fk.ty[q.gi] - sy;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  if (d >= R + 2) return;
+  if (d < 0.5) { dx = ux; dy = uy; } else { dx /= d; dy /= d; }
+  setTarget(fk, q, sx + dx * (R + 4), sy + dy * (R + 4));
+  const tx = fk.tx[q.gi] - sx, ty = fk.ty[q.gi] - sy;
+  if (tx * tx + ty * ty < R * R) setTarget(fk, q, sx + ux * (R + 4), sy + uy * (R + 4));
 }
 
 // The free kick is placed (at FOUL.fkPlace): see the top of the file.
@@ -74,7 +89,32 @@ function place(m) {
   ax /= al; ay /= al;
   fk.tx[taker.gi] = sx - ax * PLAYER.dribbleDist; fk.ty[taker.gi] = sy - ay * PLAYER.dribbleDist;
 
-  // the fouling side: the keeper on his line, a wall near goal, the rest out of the circle
+  // the taker's team-mates: the nearest free one to each spot, closest pair first
+  const side = team.side;
+  let nm = 0;
+  for (let s = 0; s < MATE_N; s++) SPOT_USED[s] = 0;
+  for (let i = 0; i < 5; i++) USED[i] = 0;
+  for (let n = 0; n < MATE_N; n++) {
+    let bi = -1, bs = -1, best = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const q = team.players[i];
+      if (q === taker || q.off || USED[i]) continue;
+      for (let s = 0; s < MATE_N; s++) {
+        if (SPOT_USED[s]) continue;
+        const x = sx + side * MATE_DX[s], y = s === 2 ? sy + (FIELD.cy - sy) * 0.3 : sy + MATE_DY[s];
+        const d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y);
+        if (d < best) { best = d; bi = i; bs = s; }
+      }
+    }
+    if (bi < 0) break;
+    USED[bi] = 1; SPOT_USED[bs] = 1;
+    const y = bs === 2 ? sy + (FIELD.cy - sy) * 0.3 : sy + MATE_DY[bs];
+    setTarget(fk, team.players[bi], sx + side * MATE_DX[bs], y);
+    MATES[nm++] = team.players[bi].gi;
+  }
+
+  // the fouling side: the keeper on his line, a wall near goal, markers goal-side of the taker's
+  // team-mates (the one nearest their goal first), the rest where they are; all out of the circle
   const og = ownGoalX(opp);
   let ux = og - sx, uy = FIELD.cy - sy;
   const gd = Math.sqrt(ux * ux + uy * uy) || 1;
@@ -84,56 +124,49 @@ function place(m) {
     const ky = Math.min(Math.max((sy - FIELD.cy) * 0.25, -(GOAL.half - 6)), GOAL.half - 6);
     setTarget(fk, k, og + opp.side * KEEPER.lineMin, FIELD.cy + ky);
   }
-  for (let i = 1; i < 5; i++) MATE_USED[i] = 0;
+  for (let i = 0; i < 5; i++) USED[i] = 0;
   if (gd < FOUL.fkWallFrom && gd >= R + FOUL.fkWallRoom) {
     const wx = sx + ux * R, wy = sy + uy * R;
     for (let n = 0; n < FOUL.fkWallN; n++) {
       let w = -1, wd = 1e9;
       for (let i = 1; i < 5; i++) {
         const q = opp.players[i];
-        if (q.off || MATE_USED[i]) continue;
+        if (q.off || USED[i]) continue;
         const d = (q.x - wx) * (q.x - wx) + (q.y - wy) * (q.y - wy);
         if (d < wd) { wd = d; w = i; }
       }
       if (w < 0) break;
-      MATE_USED[w] = 1;
+      USED[w] = 1;
       const o = (n - (FOUL.fkWallN - 1) * 0.5) * (PLAYER.radius * 2 + 0.4);
       setTarget(fk, opp.players[w], wx - uy * o, wy + ux * o);
     }
   }
-  for (let i = 1; i < 5; i++) {
-    const q = opp.players[i];
-    if (q.off || MATE_USED[i]) continue;
-    let dx = q.x - sx, dy = q.y - sy;
-    const d = Math.sqrt(dx * dx + dy * dy);
-    if (d >= R + 2) continue;
-    if (d < 0.5) { dx = ux; dy = uy; } else { dx /= d; dy /= d; }
-    setTarget(fk, q, sx + dx * (R + 4), sy + dy * (R + 4));
-    const tx = fk.tx[q.gi] - sx, ty = fk.ty[q.gi] - sy;
-    if (tx * tx + ty * ty < R * R) setTarget(fk, q, sx + ux * (R + 4), sy + uy * (R + 4));   // squeezed by a line
-  }
-
-  // the taker's team-mates: the nearest free one to each spot, closest pair first
-  const side = team.side;
-  for (let s = 0; s < MATE_N; s++) SPOT_USED[s] = 0;
-  for (let i = 0; i < 5; i++) MATE_USED[i] = 0;
-  for (let n = 0; n < MATE_N; n++) {
-    let bi = -1, bs = -1, best = 1e9;
-    for (let i = 1; i < 5; i++) {
-      const q = team.players[i];
-      if (q === taker || q.off || MATE_USED[i]) continue;
-      for (let s = 0; s < MATE_N; s++) {
-        if (SPOT_USED[s]) continue;
-        const x = sx + side * MATE_DX[s], y = s === 2 ? sy + (FIELD.cy - sy) * 0.5 : sy + MATE_DY[s];
-        const d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y);
-        if (d < best) { best = d; bi = i; bs = s; }
-      }
+  for (let n = 0; n < nm; n++) {
+    // the unmarked team-mate nearest the fouling side's goal
+    let mi = -1, md = 1e9;
+    for (let j = 0; j < nm; j++) {
+      const gi = MATES[j];
+      if (gi < 0) continue;
+      const d = (fk.tx[gi] - og) * (fk.tx[gi] - og) + (fk.ty[gi] - FIELD.cy) * (fk.ty[gi] - FIELD.cy);
+      if (d < md) { md = d; mi = j; }
     }
-    if (bi < 0) break;
-    MATE_USED[bi] = 1; SPOT_USED[bs] = 1;
-    const y = bs === 2 ? sy + (FIELD.cy - sy) * 0.5 : sy + MATE_DY[bs];
-    setTarget(fk, team.players[bi], sx + side * MATE_DX[bs], y);
+    const gi = MATES[mi];
+    MATES[mi] = -1;
+    let gx = og - fk.tx[gi], gy = FIELD.cy - fk.ty[gi];
+    const gl = Math.sqrt(gx * gx + gy * gy) || 1;
+    const px = fk.tx[gi] + gx / gl * MARK, py = fk.ty[gi] + gy / gl * MARK;
+    let w = -1, wd = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const q = opp.players[i];
+      if (q.off || USED[i]) continue;
+      const d = (q.x - px) * (q.x - px) + (q.y - py) * (q.y - py);
+      if (d < wd) { wd = d; w = i; }
+    }
+    if (w < 0) break;
+    USED[w] = 2;
+    setTarget(fk, opp.players[w], px, py);
   }
+  for (let i = 1; i < 5; i++) { const q = opp.players[i]; if (!q.off && USED[i] !== 1) outOfCircle(fk, q, sx, sy, ux, uy); }   // (1: the wall)
 
   // a human side's selection moves to the taker (as takeBall does), so his marker shows now
   if (team.h2.ctrl === null) { if (team.ctrl !== null && team.lock < 0 && !taker.keeper) team.selected = taker.idx; }
