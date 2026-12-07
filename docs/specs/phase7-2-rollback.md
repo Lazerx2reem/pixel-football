@@ -142,11 +142,24 @@ Built on branch `phase7-2-rollback`: src/online/state.js (the codec), src/online
 (the session), the wiring in src/main.js and src/online/net.js, tools/rollback_test.mjs.
 
 **The state codec covers the whole match.**
-- One Float64Array layout per match shape (pk, fouls, tactics, bench, co-op present or not):
-  the match's own fields, the rng, the ball, both teams with both human records (the team
-  and team.h2), all ten players with their cmd and AI memory, pstat, the goal log, the
-  celebration, fouls, the shoot-out / penalty record, tactics and the bench. 1749 doubles for
-  an online versus match.
+- One Float64Array layout per match shape (pk, fouls, free kick, tactics, bench, co-op
+  present or not): the match's own fields, the rng, the ball, both teams with both human
+  records (the team and team.h2), all ten players with their cmd and AI memory, pstat, the
+  goal log, the celebration, fouls, the free kick's set-up (`m.fk`: phase, taker, last and
+  each player's spot, from main's free-kick rework), the shoot-out / penalty record, tactics
+  and the bench. 1772 doubles for an online versus match.
+- The codec is hand-listed (one save and one restore line per field, so it allocates nothing
+  and stays fast), not a generic walk of the object graph. What keeps it honest is the
+  coverage test below: it walks createMatch's graph generically, so a field added to the sim
+  later (another lane's merge) fails test:rollback ("not saved: m.fk.phase") until the codec
+  saves it. That is how m.fk was found after the merge.
+- Free kicks (src/sim/freekick.js) keep only scratch arrays at module level, rewritten before
+  each read, so they need nothing more. test:rollback round-trips fouls, co-op and subs
+  matches saved in a free kick's call, set-up, takeable phase and just after the kick.
+- One cost trap: passing the free kick's two Float64Arrays through the shared saveArr /
+  restoreArr made those helpers see one array kind too many. Every save became 4 times and
+  every restore 7 times slower (re-simulating 12 ticks went from 0.1 to 0.5 ms). The free kick
+  now has its own loops.
 - References are saved as indices: players by gi, a human record by 0..3, an input slot by its
   place in [team 0 ctrl, team 0 h2.ctrl, team 1 ctrl, team 1 h2.ctrl].
 - Not saved, because they never change after createMatch or are rebuilt before they are read:

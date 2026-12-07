@@ -53,7 +53,7 @@ function coverage(m, codec) {
   let leaves = 0;
   function leaf(obj, key, label) {
     const v = obj[key];
-    if (obj === m && v === null && (key === 'pk' || key === 'fouls' || key === 'tactics' || key === 'bench')) return true;   // (the shape)
+    if (obj === m && v === null && (key === 'pk' || key === 'fouls' || key === 'fk' || key === 'tactics' || key === 'bench')) return true;   // (the shape)
     let alt;
     if (typeof v === 'number') alt = v + 1.5;
     else if (typeof v === 'boolean') alt = !v;
@@ -133,13 +133,15 @@ function coverage(m, codec) {
 // Save at tick t, step N with recorded inputs (hashing every tick), restore, step the same N
 // again: the same hashes; and restored into another match built alike (its own slots): the same.
 function hashNow(codec, m, F) { codec.save(m, F, 0); return codec.hash(F, 0); }
-function roundTrip(mode, seed) {
+// at: optional, where to save instead of a tick from the seed (the first tick at which at(m) holds)
+function roundTrip(mode, seed, at) {
   const s0 = makeInputSlot(), s1 = makeInputSlot(), p0 = makePad(seed * 3 + 1), p1 = makePad(seed * 7 + 2);
   const m = createMatch(optsFor(mode, seed, s0, s1));
   const codec = createStateCodec(m), F = new Float64Array(codec.size), S = new Float64Array(codec.size);
-  const t = 60 + (seed * 131) % 1500, N = 240;
+  const t = at ? 20000 : 60 + (seed * 131) % 1500, N = 240;
   let k = 0;
-  for (; k < t && m.state !== ST.FULLTIME; k++) { padTick(p0, s0); padTick(p1, s1); extras(mode, m, k); stepMatch(m); }
+  for (; k < t && m.state !== ST.FULLTIME && !(at && at(m)); k++) { padTick(p0, s0); padTick(p1, s1); extras(mode, m, k); stepMatch(m); }
+  const found = !at || at(m);
   codec.save(m, S, 0);
   const rec = [];
   const hA = [];
@@ -170,7 +172,7 @@ function roundTrip(mode, seed) {
   let bad = -1;
   for (let j = 0; j < N; j++) if (hA[j] !== hB[j] || hA[j] !== hC[j]) { bad = j; break; }
   const names = m.pname === null || m.pname.join() === m2.pname.join();     // (subs: the names follow who is on)
-  return { ok: bad < 0 && names, bad, t: k, state: m.state };
+  return { ok: bad < 0 && names && found, bad, t: k, state: m.state, found };
 }
 {
   for (const mode of MODES) {
@@ -178,6 +180,24 @@ function roundTrip(mode, seed) {
     const n = mode === 'normal' || mode === 'online' ? 12 : 6;
     for (let s = 1; s <= n; s++) { const r = roundTrip(mode, s * 101 + mode.length); if (r.ok) ok++; else fails.push(`seed ${s}: tick ${r.t}+${r.bad}`); }
     check(`round trip (${mode}): save, step 240, restore, step the same 240 - identical hashes every tick, also restored into another match built alike (${n} seeds)`,
+      ok === n, fails.slice(0, 3).join(', '));
+  }
+  // free kicks (src/sim/freekick.js, m.fk): saved in the call, in the set-up and once takeable,
+  // and the 240 ticks after cross the rest of the kick (the taker's touch, fk.last)
+  const FK = [['the call', (m) => m.fk.phase === 0 && m.state === ST.DEAD && m.restart.kind === 1],
+    ['the set-up', (m) => m.fk.phase === 1], ['takeable', (m) => m.fk.phase === 2],
+    ['just taken', (m) => m.fk.last !== null && m.state === ST.PLAY]];
+  for (const mode of ['fouls', 'coop', 'subs']) {
+    let ok = 0, n = 0;
+    const fails = [];
+    for (const [name, at] of FK) {
+      for (let s = 1; s <= 3; s++) {
+        n++;
+        const r = roundTrip(mode, s * 53 + name.length, at);
+        if (r.ok) ok++; else fails.push(`${name} seed ${s}: ${r.found ? `tick ${r.t}+${r.bad}` : 'no free kick'}`);
+      }
+    }
+    check(`round trip (${mode}) through free kicks: saved in the call, the set-up, once takeable and just after the kick - identical hashes for 240 ticks, also in another match (${n} runs)`,
       ok === n, fails.slice(0, 3).join(', '));
   }
 }
