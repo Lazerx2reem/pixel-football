@@ -7,8 +7,12 @@
 //                    (m.bench, substitutions) the lines are built per person (the starters and
 //                    the bench, m.bench.name) and a slot's line is the one of the person in it
 //                    now (m.bench.occ): a sub needs no new string.
-//     tick(m)        after every stepMatch: reads this tick's events (m.ev) and the state
-//                    change into the second half, and picks a line. Allocation-free.
+//     tick(m, resim) after every stepMatch: reads this tick's events (m.ev) and the state
+//                    change into the second half, and picks a line. Allocation-free. resim
+//                    (online rollback): a re-simulated tick, already counted: the line up does
+//                    not age, and a line already up is not said again
+//     rewind(m)      online rollback: the match was restored to an earlier tick (the state seen
+//                    last is its state)
 //     draw(r)        the strip, when a line is up. Allocation-free.
 //     active         a line is up now; line = its text (score lines: the text before the
 //                    score); count = lines shown this match (tests)
@@ -55,10 +59,11 @@ export function createCommentary() {
     kickoff: '', secondPre: '', htPre: '', ftPre: '', suffix: '',
     // the line up now
     line: '', kind: 0, pri: 0, left: 0, age: 0, s0: 0, s1: 0,
-    turn: 0, last: 0, count: 0,
+    turn: 0, last: 0, count: 0, resim: false,
     get active() { return c.left > 0; },
-    reset, tick, draw,
+    reset, tick, draw, rewind,
   };
+  function rewind(m) { c.last = m.state; }
 
   // The name of slot gi's player; with a bench, of person gi (0..9 the starters, then the bench).
   function nameOf(m, gi) {
@@ -117,6 +122,7 @@ export function createCommentary() {
   // kind 0: plain line; 1: score line (line + score + suffix)
   function say(s, kind, pri, m) {
     if (c.left > 0 && pri < c.pri && c.age < KEEP) return;
+    if (c.resim && c.left > 0 && c.line === s) return;
     c.line = s; c.kind = kind; c.pri = pri; c.left = SHOW; c.age = 0;
     c.s0 = m.score[0]; c.s1 = m.score[1];
     c.count++;
@@ -149,9 +155,10 @@ export function createCommentary() {
     say(c.teamGoal[team === 1 ? 1 : 0], 0, PRI.HIGH, m);
   }
 
-  function tick(m) {
+  function tick(m, resim) {
     if (!c.on) return;
-    if (c.left > 0) { c.left--; c.age++; }
+    c.resim = resim === true;
+    if (c.left > 0 && !c.resim) { c.left--; c.age++; }
     const ev = m.ev, b = m.ball;
     for (let i = 0; i < ev.n; i++) {
       const type = ev.type[i], a = ev.a[i];

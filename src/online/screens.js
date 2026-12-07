@@ -6,7 +6,7 @@
 // game's own address for the friend, and the lobby screens the round trip (PING 48 MS).
 // Menus may allocate (strings); the in-match panels do not.
 
-import { rect, label, labelC, labelR, labelFit, hline, panel, hitText, hitKey, touchUi, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
+import { rect, text, num, label, labelC, labelR, labelFit, hline, panel, hitText, hitKey, touchUi, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { VIEW_W } from '../config.js';
@@ -298,4 +298,29 @@ export function drawGuestMenu(r) {
   labelC(r, 'Q - LEAVE THE MATCH', VIEW_W / 2, 103, C.STEEL, 1);
   hitKey(110, 89, 100, 14, UI.OK);
   hitKey(110, 100, 100, 14, UI.QUIT);
+}
+
+// Rollback: the other side's inputs are more than ROLLBACK_MAX ticks late (the match waits for
+// them; shown after WAIT_SHOW s of it, src/main.js).
+export function drawWaiting(r) {
+  panel(r, 92, 64, 136, 36);
+  labelC(r, 'WAITING', VIEW_W / 2, 72, C.WHITE, 1);
+  labelC(r, 'FOR THE OTHER PLAYER', VIEW_W / 2, 86, C.CHALK, 1);
+}
+
+// The debug overlay's rollback line (` key), above the frame times: rollbacks, the longest, the
+// frames stalled, desyncs, ticks this side runs ahead, the ping.
+export function drawNetDebug(r, s, rtt) {
+  const y = r.targetH - 18;
+  rect(r, 0, y, 186, 9, C.INK, 1);
+  text(r, 'RB', 2, y + 1, C.G5, 1);
+  num(r, s.rollbacks, 44, y + 1, C.WHITE, 1, 1);
+  text(r, 'MX', 50, y + 1, C.G5, 1);
+  num(r, s.maxRollback, 74, y + 1, C.WHITE, 1, 1);
+  text(r, 'DS', 80, y + 1, C.G5, 1);
+  num(r, s.desyncs, 104, y + 1, s.desyncs > 0 ? C.RED : C.WHITE, 1, 1);
+  text(r, 'AH', 110, y + 1, C.G5, 1);
+  num(r, s.cur - s.remoteN, 134, y + 1, C.WHITE, 1, 1);
+  text(r, 'MS', 140, y + 1, C.G5, 1);
+  num(r, rtt, 184, y + 1, C.WHITE, 1, 1);
 }

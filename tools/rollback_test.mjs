@@ -283,7 +283,7 @@ function reference(mode, seed, H, G, n) {
   const m = createMatch(optsFor(mode, seed, s0, s1));
   const events = [];
   for (let t = 0; t < n; t++) {
-    applyInput(s0, H[t * 2], H[t * 2 + 1]); applyInput(s1, G[t * 2], G[t * 2 + 1]);
+    applyInput(s0, H, t * 2); applyInput(s1, G, t * 2);
     if (((H[t * 2 + 1] | G[t * 2 + 1]) & CMD_SKIP) !== 0 && m.state === ST.HALFTIME) m.skip = true;
     stepMatch(m);
     for (let i = 0; i < m.ev.n; i++) events.push([m.tick, m.ev.type[i], eventWho(m, m.ev.type[i], m.ev.a[i])]);
