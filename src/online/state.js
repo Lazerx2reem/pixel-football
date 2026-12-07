@@ -1,11 +1,11 @@
 // Online rollback (docs/specs/phase7-2-rollback.md): the match state codec. Everything stepMatch
 // reads or writes, saved into and restored from a preallocated Float64Array: the players (their
 // commands and AI memory too), the ball, both teams and their human records, the rng, the clocks
-// and states, the stats and goal log, the shoot-out / penalty record (m.pk), fouls, fatigue,
-// tactics, substitutions and celebrations. The same buffer is the full-state resync message.
+// and states, the stats and goal log, the shoot-out / penalty record (m.pk), fouls and the free
+// kick's set-up (m.fk), fatigue, tactics, substitutions and celebrations. The same buffer is the full-state resync message.
 //
 //   const c = createStateCodec(m)   the layout for matches built with m's options (the optional
-//                                   parts present or not: pk, fouls, tactics, bench, drill)
+//                                   parts present or not: pk, fouls, fk, tactics, bench, drill)
 //   c.size                          doubles per saved state
 //   c.save(m, F, o)                 m into F[o .. o + size)
 //   c.restore(m, F, o)              F[o ..] into m: any match built with the same options (the
@@ -307,6 +307,20 @@ function restoreBench(m, b, F, i, pname0) {
   }
   return i;
 }
+// The free kick (src/sim/freekick.js): phase, taker, last, each player's spot.
+function saveFk(fk, F, i) {
+  F[i++] = fk.phase; F[i++] = pref(fk.taker); F[i++] = pref(fk.last);
+  const tx = fk.tx, ty = fk.ty;     // (own loops: one more array kind through saveArr / restoreArr made every save 4x and restore 7x slower)
+  for (let k = 0; k < 10; k++) { F[i++] = tx[k]; F[i++] = ty[k]; }
+  return i;
+}
+function restoreFk(fk, F, i, ps) {
+  fk.phase = F[i++] | 0; let r = F[i++]; fk.taker = r < 0 ? null : ps[r]; r = F[i++]; fk.last = r < 0 ? null : ps[r];
+  const tx = fk.tx, ty = fk.ty;
+  for (let k = 0; k < 10; k++) { tx[k] = F[i++]; ty[k] = F[i++]; }
+  return i;
+}
+
 function benchSize(b) {
   return b.occ.length + b.at.length + b.st.length + b.on.length + b.off.length + b.made.length + b.cpu.length + b.keep.length +
     b.qn.length + b.qgi.length + b.qin.length + 1 + b.lt.length + b.lgi.length + b.lout.length + b.lin.length +
@@ -316,7 +330,7 @@ function benchSize(b) {
 // The layout's shape: which optional parts the match has (a restore needs the same).
 function shapeOf(m) {
   return (m.pk !== null ? 1 : 0) | (m.fouls !== null ? 2 : 0) | (m.tactics !== null ? 4 : 0) | (m.bench !== null ? 8 : 0) |
-    (m.teams[0].h2.ctrl !== null ? 16 : 0);
+    (m.teams[0].h2.ctrl !== null ? 16 : 0) | (m.fk !== null ? 32 : 0);
 }
 
 export function createStateCodec(m0) {
@@ -324,6 +338,7 @@ export function createStateCodec(m0) {
   const g = m0.glog;
   let size = 2 + M_N + B_N + 2 * T_N + 10 * P_N + m0.pstat.length + 1 + g.team.length * 6 + 6 + m0.cele.slot.length;
   if (m0.fouls !== null) size += m0.fouls.length;
+  if (m0.fk !== null) size += 3 + m0.fk.tx.length + m0.fk.ty.length;
   if (m0.pk !== null) size += 32 + m0.pk.hist.length + m0.pk.stats.length + m0.pk.pstat.length + m0.pk.side.length;
   if (m0.tactics !== null) { const t = m0.tactics; size += t.cur.length + t.cpu.length + t.changes.length + t.rolled.length + t.note.length + 1; }
   if (m0.bench !== null) size += benchSize(m0.bench);
@@ -348,6 +363,7 @@ export function createStateCodec(m0) {
       i = saveGlog(m.glog, F, i);
       i = saveCele(m.cele, F, i);
       if (m.fouls !== null) i = saveArr(m.fouls, F, i);
+      if (m.fk !== null) i = saveFk(m.fk, F, i);
       if (m.pk !== null) {
         SL[0] = t0.ctrl; SL[1] = t0.h2.ctrl; SL[2] = t1.ctrl; SL[3] = t1.h2.ctrl;
         HU[0] = t0; HU[1] = t0.h2; HU[2] = t1; HU[3] = t1.h2;
@@ -370,6 +386,7 @@ export function createStateCodec(m0) {
       i = restoreGlog(m.glog, F, i);
       i = restoreCele(m.cele, F, i, ps);
       if (m.fouls !== null) i = restoreArr(m.fouls, F, i);
+      if (m.fk !== null) i = restoreFk(m.fk, F, i, ps);
       if (m.pk !== null) {
         SL[0] = t0.ctrl; SL[1] = t0.h2.ctrl; SL[2] = t1.ctrl; SL[3] = t1.h2.ctrl;
         HU[0] = t0; HU[1] = t0.h2; HU[2] = t1; HU[3] = t1.h2;
