@@ -2254,7 +2254,7 @@ function drivePro(m, team, pro, slot, st) {
           const a = makeInputSlot(), b = makeInputSlot(), ps = [{ s: 5101, hold: 0, slot: a }, { s: 5303, hold: 0, slot: b }];
           const m = createMatch({ mode, difficulty: 'normal', seed: 5501, ctrl0: a, ctrl1: b, ...extra });
           hs.push(play(m, { skip: true, each() { if (mode !== 'demo') drivePadsT(ps); } }));
-          if (m.fouls !== null || m.pk !== null) hs.push(-1);
+          if (m.fouls !== null || m.pk !== null || m.fk !== null) hs.push(-1);
         }
         n++; if (hs.length === 3 && hs[0] === hs[1] && hs[1] === hs[2]) same++;
       }
@@ -2264,7 +2264,7 @@ function drivePro(m, team, pro, slot, st) {
           skills: i < 10 ? ['hard', 'hard'] : undefined });
         play(m, { skip: true, after(mm) { for (let k = 0; k < mm.ev.n; k++) if (mm.ev.type[k] === EV.FOUL) fouls++; if (mm.state === ST.PENALTY) penState++; } });
       }
-      need(same === n && fouls === 0 && penState === 0, `fouls left out / false / undefined: identical (${same}/${n}: demo, 2P with pads; no m.fouls, no m.pk); off: no EV.FOUL (${fouls}) and no ST.PENALTY (${penState}) in 30 whole matches`);
+      need(same === n && fouls === 0 && penState === 0, `fouls left out / false / undefined: identical (${same}/${n}: demo, 2P with pads; no m.fouls, no m.pk, no m.fk); off: no EV.FOUL (${fouls}) and no ST.PENALTY (${penState}) in 30 whole matches`);
     }
 
     // -- 2 a slide that misses the ball and takes the carrier (only kind 0 can be given)
@@ -2277,17 +2277,47 @@ function drivePro(m, team, pro, slot, st) {
       need(ev !== null && ev.a === s.gi && m.state === ST.DEAD && m.restart.kind === 1 && m.restart.team === 0 && !m.restart.keeper &&
         m.fouls[0] === 0 && m.fouls[1] === 1 && c.state === PS.STUN && m.ball.owner === null && m.ball.vx === 0 && m.ball.vy === 0 && !s.slideHit && steals === 0,
         `a slide from behind that misses the ball and reaches the carrier: EV.FOUL by the slider (gi ${ev && ev.a}), DEAD, a free kick to team 0, fouls ${Array.from(m.fouls).join('-')}, the carrier stunned, the ball dead where it was, no tackle`);
-      // the free kick: the clock held through the dead ball, then the fouled side on the ball at
-      // the spot facing the goal it attacks, the opponents 38 px off
-      const t = m.time, rx = m.restart.x, ry = m.restart.y;
-      let held = true, g = 0;
-      while (m.state === ST.DEAD && g++ < 200) { stepMatch(m); if (m.time !== t) held = false; }
-      const tk = m.ball.owner;
+      // the free kick (docs/specs/prio-3-free-kicks.md): the set-up gap - the clock held, nobody
+      // on the ball, no kick, shot or goal - until the whistle at FOUL.fkReady; then the fouled
+      // side's taker on it behind the spot, facing the goal it attacks, no opponent within fkDist
+      const t = m.time, rx = m.restart.x, ry = m.restart.y, sh = m.shots[0] + m.shots[1], sc = m.score[0] + m.score[1];
+      let held = true, gapBad = 0, g = 0, whistle = -1;
+      while (m.state === ST.DEAD && m.fk.phase !== 2 && g++ < 600) {
+        stepMatch(m);
+        if (m.time !== t) held = false;
+        for (let k = 0; k < m.ev.n; k++) { const ty = m.ev.type[k]; if (ty === EV.KICK || ty === EV.GOAL) gapBad++; if (ty === EV.WHISTLE) whistle = m.stateT; }
+        if (m.fk.phase !== 2 && m.ball.owner !== null) gapBad++;
+      }
+      const tk = m.ball.owner, side = m.teams[0].side;
       let near = 0;
-      for (const q of m.teams[1].players) if (Math.sqrt((q.x - rx) * (q.x - rx) + (q.y - ry) * (q.y - ry)) < 38 - 1e-6) near++;
-      need(held && m.state === ST.PLAY && Math.abs(g * DT - FOUL.delay) < 2 * DT && tk !== null && tk.team.idx === 0 && tk.x === rx && tk.y === ry &&
-        tk.fx * m.teams[0].side > 0.9 && near === 0 && m.restart.kind === 0,
-        `the free kick after ${(g * DT).toFixed(2)} s (the clock held at ${t.toFixed(2)}): team 0's no. ${tk && tk.idx + 1} on the ball at the spot facing the goal it attacks, no opponent within 38 px`);
+      for (const q of m.teams[1].players) if (Math.sqrt((q.x - rx) * (q.x - rx) + (q.y - ry) * (q.y - ry)) < FOUL.fkDist - 1e-9) near++;
+      need(held && gapBad === 0 && m.state === ST.DEAD && m.restart.kind === 1 && whistle >= FOUL.fkReady - 1e-9 && whistle < FOUL.fkReady + 2 * DT &&
+        tk !== null && tk === m.fk.taker && tk.team.idx === 0 && !tk.keeper && tk.fx * side > 0.9 &&
+        Math.abs(tk.x + tk.fx * PLAYER.dribbleDist - rx) < 1e-9 && Math.abs(tk.y + tk.fy * PLAYER.dribbleDist - ry) < 1e-9 &&
+        m.ball.x === rx && m.ball.y === ry && near === 0 && m.shots[0] + m.shots[1] === sh && m.score[0] + m.score[1] === sc && m.teams[0].selected === tk.idx,
+        `the free kick's set-up: the clock held at ${t.toFixed(2)}, no kick, shot, goal or owner for ${whistle.toFixed(2)} s; the whistle: team 0's no. ${tk && tk.idx + 1} (the human's now) on the ball behind the spot facing the goal it attacks, no opponent within ${FOUL.fkDist} px`);
+      // the human taker cannot dribble: the stick at goal with SPRINT held for 1 s, then up: he
+      // turns round the ball, neither he nor the ball moves off the spot, the kick is not taken
+      const slot = m.teams[0].ctrl, px = tk.x, py = tk.y;
+      let moved = 0, faceUp = false, owned = true;
+      for (let i = 0; i < 90; i++) {
+        slot.mx = i < 60 ? side : 0; slot.my = i < 60 ? 0 : -1; slot.sprint = true; slot.sprintPressed = i === 0;
+        stepMatch(m);
+        const bd = Math.hypot(m.ball.x - rx, m.ball.y - ry), td = Math.hypot(tk.x - rx, tk.y - ry);
+        if (bd > 0.5 || Math.abs(td - PLAYER.dribbleDist) > 1e-6 || tk.vx !== 0 || tk.vy !== 0) moved++;
+        if (m.ball.owner !== tk || m.state !== ST.DEAD) owned = false;
+      }
+      faceUp = tk.fy < -0.9;
+      slot.mx = 0; slot.my = 0; slot.sprint = false; slot.sprintPressed = false;
+      need(moved === 0 && owned && faceUp && Math.hypot(px - tk.x, py - tk.y) > 1 && m.time === t,
+        `the human taker cannot dribble: 1 s of the stick at goal with SPRINT, then up: he turns round the ball (facing ${tk.fx.toFixed(2)},${tk.fy.toFixed(2)}), he and the ball stay on the spot (${moved} ticks off it), still a dead ball`);
+      // ...and PASS plays it: live, a pass, the taker on record (m.fk.last), the clock running again
+      slot.mx = 0; slot.my = 0;
+      slot.passPressed = true; stepMatch(m); slot.passPressed = false;
+      const kicked = m.state === ST.PLAY && m.ball.owner === null && m.ball.lastTouch === tk && m.fk.last === tk && m.restart.kind === 0 && m.fk.taker === null;
+      stepMatch(m);
+      need(kicked && m.time < t && m.shots[0] + m.shots[1] === sh,
+        `PASS plays it: live (PLAY, restart kind 0), the ball off his foot, the taker on record as m.fk.last, the clock running (${m.time.toFixed(3)}), not a shot`);
     }
 
     // -- 3 a slide from behind that wins the ball through the carrier (only kind 1 can be given)
@@ -2351,21 +2381,32 @@ function drivePro(m, team, pro, slot, st) {
       need(given > N * 0.45 && given < N * 0.85, `stock chances: a full-speed slide into the carrier's back is a foul ${given}/${N} times (FOUL.behind ${FOUL.behind})`);
     }
 
-    // -- 7 a foul just outside the D: the free kick FOUL.kickGap outside it, the taker outside the D
-    {
+    // -- 7 a foul just outside the D: the free kick FOUL.kickGap outside it, the taker outside the D,
+    //    no wall (it would stand on the keeper); a foul 40 px outside it: a wall on the line to goal
+    for (const off of [2, 40]) {
       setFoul({ ...FORCE, wonMul: 0, standMul: 0 });
       const m = live({ mode: '1p', seed: 5709, ctrl0: makeInputSlot() });
-      const d = m.teams[0].side, gx = oppGoalX(m.teams[0]), cx = gx - d * (AREA_R + 2);
+      const d = m.teams[0].side, gx = oppGoalX(m.teams[0]), cx = gx - d * (AREA_R + off);
       scene(m, cx, FIELD.cy, cx + 3 * d, FIELD.cy, cx - 11 * d, FIELD.cy, d, 0, true);
       const a = foulBy(m, 12);
       const rx = m.restart.x, ry = m.restart.y, rd = Math.sqrt((rx - gx) * (rx - gx) + (ry - FIELD.cy) * (ry - FIELD.cy));
-      let g = 0;
-      while (m.state === ST.DEAD && g++ < 200) stepMatch(m);
+      // everyone where the game left him, the defenders gathered round the spot first (so the
+      // set-up has to move them out), then the set-up and 1.5 s of the takeable kick
+      for (let i = 1; i < 5; i++) { const q = m.teams[1].players[i]; resetPlayer(q, rx + (i - 2.5) * 8, ry + 12); }
+      let g = 0, inside = 0;
+      while (m.state === ST.DEAD && g++ < Math.round((FOUL.fkReady + 1.5) / DT)) {
+        stepMatch(m);
+        if (m.fk.phase === 2) for (const q of m.teams[1].players) if (Math.hypot(q.x - rx, q.y - ry) < FOUL.fkDist - 1e-9) inside++;
+      }
       const tk = m.ball.owner;
-      let near = 0;
-      for (const q of m.teams[1].players) if (Math.sqrt((q.x - rx) * (q.x - rx) + (q.y - ry) * (q.y - ry)) < 38 - 1e-6) near++;
-      need(a >= 0 && m.restart.kind === 0 && rd >= AREA_R + FOUL.kickGap - 1e-9 && tk !== null && tk.team.idx === 0 && !inOwnArea(m.teams[1], tk) && near === 0,
-        `a foul 2 px outside the D: a free kick ${rd.toFixed(1)} px from the goal (>= ${AREA_R + FOUL.kickGap}), the taker outside the D, no defender within 38 px`);
+      // the wall: FOUL.fkWallN of them side by side fkDist from the ball on its line to the goal
+      const ux = (gx - rx) / rd, uy = (FIELD.cy - ry) / rd, wx = rx + ux * FOUL.fkDist, wy = ry + uy * FOUL.fkDist;
+      let wall = 0;
+      for (const q of m.teams[1].players) if (!q.keeper && Math.hypot(q.x - wx, q.y - wy) < PLAYER.radius + 1.5) wall++;
+      const k = m.teams[1].players[0], wantWall = rd >= FOUL.fkDist + FOUL.fkWallRoom && rd < FOUL.fkWallFrom ? FOUL.fkWallN : 0;
+      need(a >= 0 && m.state === ST.DEAD && m.restart.kind === 1 && rd >= AREA_R + FOUL.kickGap - 1e-9 && tk !== null && tk.team.idx === 0 &&
+        !inOwnArea(m.teams[1], tk) && inside === 0 && wall === wantWall && (off === 2 ? wall === 0 : wall > 0) && Math.abs(m.fk.tx[k.gi] - (gx - d * KEEPER.lineMin)) < 1e-9,
+        `a foul ${off} px outside the D: a free kick ${rd.toFixed(1)} px from the goal (>= ${AREA_R + FOUL.kickGap}), the taker outside the D; the defenders (gathered on the spot) walked out: none within ${FOUL.fkDist} px from the whistle on (${inside} player-ticks), a wall of ${wall} on the line to goal, the keeper sent to his line`);
     }
     setFoul({});
 
@@ -2556,10 +2597,102 @@ function drivePro(m, team, pro, slot, st) {
         a = foulBy(m, 12);
       }
       const kind = m.restart.kind, rx = m.restart.x, ry = m.restart.y;
-      let g = 0; while (m.state === ST.DEAD && g++ < 200) stepMatch(m);
-      const tk = m.ball.owner;
-      need(a >= 0 && kind === 1 && m.state === ST.PLAY && tk !== null && tk.team.idx === 0 && tk.x === rx && tk.y === ry,
-        `in the cage a foul gives a free kick as on grass (after ${tries} staged slide${tries > 1 ? 's' : ''})`);
+      let g = 0, tk = null; while (m.state === ST.DEAD && g++ < 900) { stepMatch(m); if (m.fk.phase === 2) tk = m.ball.owner; }
+      need(a >= 0 && kind === 1 && m.state === ST.PLAY && tk !== null && tk.team.idx === 0 && m.ball.lastTouch === tk && m.fk.last === tk &&
+        Math.abs(g * DT - FOUL.fkReady - FOUL.fkHumanMax) < 2 * DT,
+        `in the cage a foul gives a free kick as on grass (after ${tries} staged slide${tries > 1 ? 's' : ''}); its idle human taker's kick is played for him after ${(g * DT).toFixed(2)} s`);
+    }
+
+    // -- 14 free kicks in whole matches (docs/specs/prio-3-free-kicks.md): CPU v CPU (hard, the most
+    //    fouls), 1P, 2P and co-op with scripted pads. Every free kick: no kick, shot or goal and nobody
+    //    on the ball before the whistle, never taken before FOUL.fkReady, every opponent at least
+    //    fkDist from the ball from the whistle to the kick; a CPU taker always passes to a team-mate;
+    //    the taker never has the ball again before someone else has touched it
+    {
+      const cfg = [['demo', {}], ['demo', {}], ['demo', {}], ['demo', {}], ['1p', {}], ['1p', {}], ['1p', {}], ['2p', {}], ['2p', {}], ['2p', {}],
+        ['1p', { coop: true }], ['1p', { coop: true }]];
+      let n = 0, cpuN = 0, cpuPass = 0, humanN = 0, humanShot = 0, early = 0, gapBad = 0, inside = 0, retouch = 0, minGap = 1e9;
+      for (const [k, [mode, x]] of cfg.entries()) {
+        const a = makeInputSlot(), b = makeInputSlot(), ps = [{ s: 7101 + k, hold: 0, slot: a }, { s: 7303 + k, hold: 0, slot: b }];
+        const o = { mode, difficulty: 'hard', seed: 7501 + k * 131, ctrl0: a, ctrl1: b, fouls: true, feel: mode !== 'demo' };
+        if (mode === 'demo') o.skills = ['hard', 'hard'];
+        if (x.coop) o.ctrl0b = b;
+        const m = createMatch(o);
+        let foulAt = -1, kind = 0, last = m.state, shots = 0, cpu = false;
+        play(m, {
+          skip: true,
+          each(mm) {
+            if (mode !== 'demo') drivePadsT(mode === '2p' || x.coop ? ps : ps.slice(0, 1));
+            kind = mm.restart.kind; last = mm.state; shots = mm.shots[0] + mm.shots[1];
+            const f = mm.fk;
+            cpu = f.phase === 2 && f.taker !== null && f.taker.team.ctrl === null;
+          },
+          after(mm) {
+            const f = mm.fk, r = mm.restart;
+            for (let j = 0; j < mm.ev.n; j++) if (mm.ev.type[j] === EV.FOUL && r.kind === 1) foulAt = mm.tick;
+            if (mm.state === ST.DEAD && r.kind === 1) {
+              for (let j = 0; j < mm.ev.n; j++) { const t = mm.ev.type[j]; if (t === EV.KICK || t === EV.GOAL) gapBad++; }
+              if (mm.shots[0] + mm.shots[1] !== shots || (f.phase !== 2 && mm.ball.owner !== null)) gapBad++;
+              if (f.phase === 2) for (const q of mm.teams[1 - r.team].players) if (Math.hypot(q.x - r.x, q.y - r.y) < FOUL.fkDist - 1e-9) inside++;
+            }
+            if (last === ST.DEAD && kind === 1 && mm.state === ST.PLAY) {
+              n++;
+              const gap = (mm.tick - foulAt) * DT;
+              if (gap < minGap) minGap = gap;
+              if (gap < FOUL.fkReady - 1e-9) early++;
+              const tk = f.last, shot = mm.shots[0] + mm.shots[1] > shots;
+              if (cpu) { cpuN++; if (!shot && mm.passTarget !== null && mm.passTarget.team === tk.team && mm.passTarget !== tk) cpuPass++; }
+              else { humanN++; if (shot) humanShot++; }
+            }
+            if (f.last !== null && mm.ball.owner === f.last) retouch++;
+          },
+        });
+      }
+      need(n > 20 && cpuN > 10 && cpuPass === cpuN && humanN > 3 && early === 0 && gapBad === 0 && inside === 0 && retouch === 0,
+        `${n} free kicks in ${cfg.length} whole matches (CPU v CPU, 1P, 2P, co-op): none taken before the whistle (the earliest ${minGap.toFixed(2)} s after the foul), no kick, shot, goal or owner in a set-up (${gapBad}), no opponent within ${FOUL.fkDist} px of the ball before the kick (${inside} player-ticks); the CPU took ${cpuN} and passed every one to a team-mate (${cpuPass}); the pads took ${humanN} (${humanShot} straight shots); no taker on the ball again before another touch (${retouch} ticks)`);
+    }
+
+    // -- 15 the taker cannot touch it again until someone else has: his pass comes straight back to
+    //    his feet (a rebound: he was the last to touch it) and he cannot take it; once a team-mate has
+    //    had it, he can again. And a human's direct shot (SHOOT held, released) is a shot.
+    {
+      setFoul({ ...FORCE, wonMul: 0, standMul: 0 });
+      const m = live({ mode: '1p', seed: 5711, ctrl0: makeInputSlot() });
+      const side = m.teams[0].side;
+      scene(m, X, Y, X + 3 * side, Y, X - 11 * side, Y, side, 0, true);
+      foulBy(m, 12);
+      let g = 0; while (m.state === ST.DEAD && m.fk.phase !== 2 && g++ < 600) stepMatch(m);
+      const slot = m.teams[0].ctrl, tk = m.ball.owner;
+      slot.passPressed = true; stepMatch(m); slot.passPressed = false;
+      // the rebound: the ball dead at his feet, still his last touch, his kick cooldown over
+      for (const q of m.players) if (q !== tk) resetPlayer(q, q.team.idx === 0 ? FIELD.x0 + 20 + q.idx * 8 : FIELD.x1 - 20 - q.idx * 8, FIELD.y1 - 4);
+      const b = m.ball;
+      b.x = tk.x + tk.fx * 3; b.y = tk.y + tk.fy * 3; b.z = 0; b.vx = 0; b.vy = 0; b.vz = 0; tk.kickCd = 0;
+      let owned = 0;
+      for (let i = 0; i < 30; i++) { b.x = tk.x + tk.fx * 3; b.y = tk.y + tk.fy * 3; b.vx = 0; b.vy = 0; stepMatch(m); if (b.owner === tk) owned++; }
+      const blocked = owned === 0 && m.fk.last === tk && m.state === ST.PLAY;
+      // a team-mate takes it, then plays it back to him: he takes it now
+      const mate = m.teams[0].players.find((q) => q !== tk && !q.keeper);
+      resetPlayer(mate, b.x + 3, b.y); b.vx = 0; b.vy = 0;
+      g = 0; while (b.owner !== mate && g++ < 30) stepMatch(m);
+      const cleared = b.owner === mate && m.fk.last === null;
+      resetPlayer(tk, b.x + 4, b.y); resetPlayer(mate, b.x, b.y + 40); b.owner = null; b.lastTouch = mate;
+      g = 0; while (b.owner !== tk && g++ < 30) { b.x = tk.x - 3; b.y = tk.y; b.vx = 0; b.vy = 0; stepMatch(m); }
+      need(blocked && cleared && b.owner === tk,
+        `the taker's pass back at his feet: he cannot take it (owned ${owned} of 30 ticks, m.fk.last still him); a team-mate takes it (m.fk.last cleared ${cleared}), then the taker can (${b.owner === tk})`);
+      // a direct shot: a new free kick, the human holds SHOOT for 0.5 s and lets go
+      const m2 = live({ mode: '1p', seed: 5713, ctrl0: makeInputSlot() });
+      scene(m2, X, Y, X + 3 * side, Y, X - 11 * side, Y, m2.teams[0].side, 0, true);
+      foulBy(m2, 12);
+      g = 0; while (m2.state === ST.DEAD && m2.fk.phase !== 2 && g++ < 600) stepMatch(m2);
+      const s2 = m2.teams[0].ctrl, sh0 = m2.shots[0];
+      let charged = 0;
+      for (let i = 0; i < 30; i++) { s2.shoot = true; s2.shootPressed = i === 0; stepMatch(m2); charged = m2.ball.owner !== null ? m2.ball.owner.charge : charged; }
+      const still = m2.state === ST.DEAD && m2.ball.owner !== null;
+      s2.shoot = false; s2.shootPressed = false; stepMatch(m2);
+      need(still && charged > 0.3 && m2.shots[0] === sh0 + 1 && m2.state === ST.PLAY && m2.shotBy !== null,
+        `a human's direct free kick: SHOOT held 0.5 s charges it (${charged.toFixed(2)}) with the ball still dead, released it is a shot on goal (shots ${sh0} -> ${m2.shots[0]}), play live`);
+      setFoul({});
     }
   } finally {
     setFoul({});

@@ -9,7 +9,10 @@
 //   tools/difficulty_calibrate.mjs; 3-star mirrors and 5 v 1 star pairs both ways).
 // Per row: fouls a match (slides / standing challenges from behind), the share of matches with
 // none, free kicks, penalties a match (one every n matches), penalty kicks scored / saved /
-// missed, and goals a match. Seeds 7000 + i * 7919. Not a pass / fail: the NORMAL row says
+// missed, and goals a match; then the free kicks' "instant goals" (docs/specs/prio-3-free-kicks.md):
+// goals within FAST seconds of a free kick's play resuming (the DEAD -> PLAY of a free kick), by the
+// kicking side and against it, and per 100 free kicks, plus the seconds from the foul to play
+// resuming. Seeds 7000 + i * 7919. Not a pass / fail: the NORMAL row says
 // whether it is inside the target band. (The CPU shoots from range and its keeper claims most
 // balls in his D, so CPU v CPU penalties stay far rarer than the spec's one in 5-10 matches,
 // whatever the constants: see the spec's "Decisions taken". The dribbler row is the human case.)
@@ -21,6 +24,8 @@ import * as T from '../src/teams/teams.js';
 
 const N = Number.parseInt(process.argv[2], 10) > 0 ? Number.parseInt(process.argv[2], 10) : 300;
 const GUARD = 60 * 900;
+const FAST = 5;                // s: a goal this soon after a free kick resumes play is an "instant goal"
+const FAST_TICKS = FAST * 60;
 const MIRRORS = [3, 11], PAIRS = [[0, 7], [8, 15]];
 
 function clubOpts(level, i, seed) {
@@ -36,10 +41,19 @@ function clubOpts(level, i, seed) {
 // range and seldom carries it into the D). 1 PLAYER v the CPU at NORMAL, auto-switch on; on the
 // ball he sprints at the middle of the goal and shoots inside DRIB_SHOOT of the goal line, off
 // it he runs at the ball. Only its penalties for side 0 say something; the rest is a scripted pad.
-const DRIB_SHOOT = 22;
+// At his own free kick, once it can be taken (the ball at his feet in the dead ball), he shoots
+// for goal with a near-full charge inside FK_SHOOT px of it, else he passes forward.
+const DRIB_SHOOT = 22, FK_SHOOT = 150;
 function dribble(m, s) {
   const t = m.teams[0], p = t.players[t.selected], b = m.ball;
   s.passPressed = false; s.sprintPressed = false;
+  if (m.state === ST.DEAD && m.restart.kind === 1 && b.owner === p) {
+    const gx = oppGoalX(t), dx = gx - p.x, dy = FIELD.cy - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+    s.mx = dx / d; s.my = dy / d; s.sprint = false; s.shootPressed = false;
+    if (d < FK_SHOOT) s.shoot = !(p.charging && p.charge >= 0.8);
+    else { s.shoot = false; s.passPressed = true; }
+    return;
+  }
   const shot = s.shoot; s.shoot = false; s.shootPressed = false;
   let tx = b.x, ty = b.y;
   if (b.owner === p) {
@@ -51,13 +65,16 @@ function dribble(m, s) {
 }
 
 function measure(make, drib) {
-  const r = { n: 0, fouls: 0, slide: 0, stand: 0, none: 0, fk: 0, pens: 0, scored: 0, saved: 0, missed: 0, goals: 0 };
+  const r = { n: 0, fouls: 0, slide: 0, stand: 0, none: 0, fk: 0, pens: 0, scored: 0, saved: 0, missed: 0, goals: 0,
+    fkTaken: 0, fastFor: 0, fastAgainst: 0, gapTicks: 0 };
   for (let i = 0; i < N; i++) {
     const seed = 7000 + i * 7919;
     const o = make(i, seed);
     o.fouls = true;
     const m = createMatch(o);
     let g = 0, fouls = 0, last = m.state, shot = -1, taker = null, open = false;
+    // the free kick being followed: its kicking side, the tick play resumed (-1 none), the foul's tick
+    let fkTeam = -1, fkAt = -1, foulAt = -1, lastKind = 0, fkSide = -1;
     while (m.state !== ST.FULLTIME && g++ < GUARD) {
       if (m.state === ST.HALFTIME) m.skip = true;
       if (drib) dribble(m, o.ctrl0);
@@ -67,9 +84,20 @@ function measure(make, drib) {
         if (t === EV.FOUL) {
           fouls++;
           if (m.players[m.ev.a[k]].state === PS.SLIDE) r.slide++; else r.stand++;
-          if (m.restart.kind === 2) r.pens++; else r.fk++;
-        } else if (t === EV.GOAL && open && m.ball.shotId === shot && m.ball.lastTouch === taker) { r.scored++; open = false; }
+          if (m.restart.kind === 2) r.pens++; else { r.fk++; foulAt = m.tick; fkSide = m.restart.team; }
+        } else if (t === EV.GOAL && fkAt >= 0 && m.tick - fkAt <= FAST_TICKS) {
+          if (m.ev.a[k] === fkTeam) r.fastFor++; else r.fastAgainst++;
+          fkAt = -1;
+        }
+        if (t === EV.GOAL && open && m.ball.shotId === shot && m.ball.lastTouch === taker) { r.scored++; open = false; }
       }
+      // a free kick resumes play (DEAD with restart.kind 1 the tick before -> PLAY)
+      if (last === ST.DEAD && lastKind === 1 && m.state === ST.PLAY) {
+        r.fkTaken++; fkAt = m.tick; fkTeam = fkSide;
+        if (foulAt >= 0) r.gapTicks += m.tick - foulAt;
+      }
+      if (fkAt >= 0 && m.tick - fkAt > FAST_TICKS) fkAt = -1;
+      lastKind = m.restart.kind;
       // a penalty kick: struck (PENALTY -> PLAY), then scored (above) or not once its flight ends
       if (last === ST.PENALTY && m.state === ST.PLAY) { open = true; shot = m.pk.shot; taker = m.pk.taker; }
       if (open && !m.pk.flight && m.state !== ST.GOAL) {
@@ -91,7 +119,10 @@ function line(name, r) {
   const every = r.pens > 0 ? `1 every ${(r.n / r.pens).toFixed(1)} matches` : 'none';
   return `${name.padEnd(22)} fouls ${f2(fpm)}/match (slides ${f2(r.slide / r.n)}, standing ${f2(r.stand / r.n)}; ` +
     `${(100 * r.none / r.n).toFixed(0)}% of matches none), free kicks ${f2(r.fk / r.n)}, penalties ${f2(ppm)}/match (${every}; ` +
-    `${r.scored} scored, ${r.saved} saved, ${r.missed} missed of ${kicks}), goals ${f2(r.goals / r.n)}/match`;
+    `${r.scored} scored, ${r.saved} saved, ${r.missed} missed of ${kicks}), goals ${f2(r.goals / r.n)}/match\n` +
+    `${''.padEnd(22)} free kicks taken ${r.fkTaken}, goals within ${FAST} s of one: ${r.fastFor} by the kicking side, ${r.fastAgainst} against ` +
+    `(${r.fkTaken ? (100 * r.fastFor / r.fkTaken).toFixed(1) : '-'} / ${r.fkTaken ? (100 * r.fastAgainst / r.fkTaken).toFixed(1) : '-'} per 100 free kicks), ` +
+    `foul to play ${r.fkTaken ? (r.gapTicks / r.fkTaken / 60).toFixed(2) : '-'} s`;
 }
 
 const t0 = Date.now();

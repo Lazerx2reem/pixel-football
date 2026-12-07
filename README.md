@@ -86,9 +86,15 @@ that confirms does not also shoot when play goes on.
   tackle on the player with the ball can be a foul: a slide that misses the ball and takes the
   man, a slide that wins it through him from behind, or a challenge from behind. Referees are
   lenient: from behind is often a foul, from the front seldom. A foul gives the other side a
-  **free kick** where it happened; in the fouling side's own D it is a **penalty**, taken at
-  that goal with the shoot-out's controls (the clock stops until it is struck, and the ball is
-  live after a save). The match stats count each side's fouls.
+  **free kick** where it happened. Play stops and the clock with it: the ball is placed, the
+  taker goes to it, the other side backs off 40 px (two of them make a wall when it is near
+  their goal, the rest mark) and his team-mates come short. After about 2 s the whistle goes
+  and **FREE KICK - PASS OR SHOOT** shows: the taker cannot run with the ball. The stick turns
+  him round it, **pass** plays it to a team-mate and **shoot** (held to charge, as ever) shoots
+  for goal; the CPU always passes. He cannot touch it again until someone else has. In the
+  fouling side's own D it is a **penalty**, taken at that goal with the shoot-out's controls
+  (the clock stops until it is struck, and the ball is live after a save). The match stats
+  count each side's fouls.
 - **Goal celebrations** (every match you play, never online): the scorer races to the corner and knee-slides into it (every other goal he stops there and jumps with his arms up), his team-mates join him and the other side walks back for the kick-off.
 
 | Key | |
@@ -765,6 +771,7 @@ src/
     match.js     rules, players, ball physics
     pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting) and a
                  penalty in a match (opt-in: the FOULS setting)
+    freekick.js  a free kick's set-up and its first touch, a pass or a shot (the FOULS setting)
     ai.js        formations, steering, pass/shoot/tackle scoring, keepers
     defs.js      shared constants and helpers
     rng.js       seeded random numbers
@@ -962,7 +969,8 @@ prompts, costs and the log of every generation.
 ## Limits
 
 - Needs WebGL2. Without it the page shows a message instead of the game.
-- No fouls or offside, and restarts are simple resets, by design.
+- No offside, and restarts other than free kicks are simple resets, by design. Fouls are
+  lenient and give no cards (the FOULS setting turns them off).
 - Online play is for two players. It goes through the cloud relay once it is deployed (its
   free plan allows about 4.5 hours of matches a day in total); until then, and on a Wi-Fi with
   no internet, the host's computer runs `npm run server` (see Online).
