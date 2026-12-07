@@ -9,11 +9,39 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
 ## Where we are (4 Dec 2026)
-**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Phase 7.2 (rollback netcode, 11 Dec) is built and verified on branch `phase7-2-rollback`, not merged or pushed. Next: a play-test from two homes.
+**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); free kicks (priority item 6) merged; Phase 7.2 (rollback netcode) is built and verified on branch `phase7-2-rollback` (main merged in), not merged into main or pushed; then the PRIORITY list below (the user's play-test feedback).
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
 - **Current numbers:** fingerprint 73 cases; sw.js VERSION v26 on the 7.2 branch (v25 on main); 22 achievements; 28 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
+
+## PRIORITY: the user's play-test feedback (11 Dec 2026)
+The user asked for these to be the priority, ahead of the "Later" list. Their own words are summarised per item. Each needs a spec in docs/specs/ before it's built.
+
+Some items change the sim (AI, loose balls, free kicks, and 4 if the keeper's pass changes). Those rewrite the fingerprint on purpose and need `calibrate:difficulty` and the fouls / subs measures re-checked. Items 1, 3 and 5 are mostly UI.
+
+Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's online paths. Build these on top of it, or merge carefully. Rollback needs the sim deterministic, which it stays.
+
+1. **A key for team management.** The user can't find the TACTIC / SUBS controls (today only in the pause menu).
+   - `T` in a match opens them, pausing as the pause menu does.
+   - `T` toggles scanlines and vignette today (src/input.js UI.FX; README key table). That moves: SETTINGS only, or another key. Ask, or decide and record it.
+   - Touch and gamepad need an equivalent. The README key tables and the training tutorial need updating.
+2. **Team-mates support the attacker.** When a team-mate carries the ball forward, the others follow and make support runs: options to pass to and someone arriving for the shot. The user: "the players should be following the striker so that they can support him as he goes for strike."
+3. **Possession feedback on 50-50s.** When a contested ball is won, show clearly which team and player now has it, e.g. a short flash on the marker or a HUD tag with the player's name in the team colour.
+4. **Loose balls are collected.** When nobody has the ball, the closest player runs to it and takes it automatically:
+   - CPU players, and team-mates of the human;
+   - with auto-switch, control goes to that player.
+   - The user: "the closest player should run to the ball and automatically get the ball". Today a loose ball can sit unclaimed.
+5. **The keeper's distribution, shown.** When the goalkeeper has the ball:
+   - an arrow shows which player he will pass to and in which direction;
+   - with the power of the throw or kick as it builds and as he releases it.
+6. **Free kicks: no instant restart, and no dribbling away.**
+   - Today a free kick restarts at once from the spot, which can give an instant goal.
+   - Add a gap between the award and the kick (the players set up, the whistle).
+   - The taker's first touch must be a pass to a team-mate (or a shot, if allowed; decide in the spec), not a dribble.
+   - **DONE (11 Dec, branch worktree-agent-a3dd177950ca84f33, not merged or play-tested).** Spec and decisions: docs/specs/prio-3-free-kicks.md. The free kick stays `ST.DEAD` (restart.kind 1, the clock stopped) from the foul to the kick: the call (0.5 s), then the ball placed, the taker at it, the fouling side 40 px off (`FOUL.fkDist`; a wall of two near goal, the rest marking goal-side), the taker's mates short and one behind; the whistle at 2.0 s and the line FREE KICK (- PASS OR SHOOT for a human). The taker cannot dribble: a human aims and passes or shoots (a direct shot is allowed: the spot is always outside the D, the defenders back); the CPU always passes, to the most open mate; an idle human's kick is played for him after 8 s. He cannot touch it again before someone else has. New src/sim/freekick.js, `m.fk`; sw v26. Fingerprint: 66/73 identical, the 7 cases with a free kick in them rewritten. Instant goals (`measure:fouls`, the kicking side scoring within 5 s of the kick, per 100 free kicks): CPU NORMAL 3.8 -> 2.6, club NORMAL 10.6 -> 3.5. Rollback (7.2) must save and restore `m.fk` (phase, taker, last, tx, ty).
+7. **Defenders push up in attack.** When their side attacks, the defenders move up with play, keeping the team compact, to support the midfielders and strikers.
+8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
 
 ### Phase 1 and the first play-test fixes
 - **Phase 1 is DONE:** match stats page, commentary ticker, records + 16 achievements, installable app (PWA), and the EXTRAS menu with RECORDS / ACHIEVEMENTS / SETTINGS.
@@ -173,7 +201,7 @@ How the lanes work:
    - **Deployed (with the user's yes)** to the user's Cloudflare account (free plan): `wss://floodlight-fives-relay.floodlight-fives.workers.dev/ws` (workers.dev subdomain `floodlight-fives`). Live checks 11/11 (34 ms round trip from here); two local game pages paired through it. wrangler's login token is kept inside the project, in the git-ignored `relay/.wrangler/` (wrangler run with `XDG_CONFIG_HOME=relay/.wrangler/config`), never in the home folder.
    - **Pushed (5 Dec, with the user's OK):** Pages serves v23; a live Playwright test on https://lazerx2reem.github.io/pixel-football/ (two browsers, real menus, the real relay) passed 7/7: room code, join, version check, VERSUS picks, a match with snapshots (~30/s) and the guest's input flowing, OPPONENT LEFT, no console errors.
    - **Fix (11 Dec): stale copies.** The user's friend joined from an old cached copy (its ONLINE screen still said npm run server): sw.js was cache-first, so a returning player ran the old version until a second load. sw.js is now network-first (revalidated past Pages' max-age; the cache only offline or after 4 s), v24; test:pwa checks one reload runs a published update (13; fails with the old worker). Players with v23 or older still need one reload, once.
-   - **Latency, quick fix (11 Dec).** The user: the friend (the guest) sees passes and slide tackles late; asked, they chose "rollback, quick fix first". The guest's press went ~35 ms to the host, waited for the next tick and a snapshot (30/s), ~35 ms back, then 150 ms of buffer: about 250 ms. Now the host sends a snapshot every tick (SNAP_HZ 60) and the guest's buffer adapts (src/online/snap.js `gs.adapt`): the spread of arrival lags over the last 2 s + one snapshot gap + 12 ms, 35-250 ms, rising at once and falling ~20 ms/s; it starts at 0.1 (LAN) / 0.15 (cloud). Expected ~110-150 ms in all on a good link. RING 32 -> 48. test:snap 44 (the RELAY_URL check, stale since the deploy, now checks the deployed URL), test:online 78. sw v25.
+   - **Latency, quick fix (11 Dec).** The user: the friend (the guest) sees passes and slide tackles late; asked, they chose "rollback, quick fix first". The guest's press went ~35 ms to the host, waited for the next tick and a snapshot (30/s), ~35 ms back, then 150 ms of buffer: about 250 ms. Now the host sends a snapshot every tick (SNAP_HZ 60) and the guest's buffer adapts (src/online/snap.js `gs.adapt`): the spread of arrival lags over the last 2 s + one snapshot gap + 12 ms, 35-250 ms, rising at once and falling ~20 ms/s; it starts at 0.1 (LAN) / 0.15 (cloud). Expected ~110-150 ms in all on a good link. RING 32 -> 48. test:snap 44 (the RELAY_URL check, stale since the deploy, now checks the deployed URL), test:online 78. sw v25. Pushed 11 Dec with the user's OK; live two-browser test through the real relay 8/8 (59 snapshots/s, guest input reaches the host). Measured from here: the relay's arrivals come in clumps (lag above the minimum p50 15, p90 79, max 111 ms; rtt 23-97 ms between runs), so the buffer settled at 127-177 ms: the network's jitter, not the game, limits the snapshot path. Rollback (7.2) is the real fix.
    - **Free-plan limits:** about 6 hours of online matches a day in total (10 before snapshots went to 60 a second; 4.5 with 7.2's rollback, 60 messages a second each way); past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
    - **For the play-test:** the guest's lag through the cloud (DELAY_CLOUD 0.15 s in src/online/snap.js), ideally from two different homes.
 
@@ -215,7 +243,7 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 119 |
+| `npm test` (port 8137) | main browser playtest | 121 |
 | `npm run test:engine` | engine checks (a)–(w) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
@@ -235,7 +263,7 @@ How the lanes work:
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
-| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow | 78 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow | 79 |
 | `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |

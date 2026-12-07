@@ -941,6 +941,18 @@ try {
     check('fouls online: the start says fouls (the host\'s FOULS); a foul on the host: the FREE KICK call on the guest, EV.FOUL presented there (the whistle), the foul counts match',
       okStart && hostFouls && fk && okFk && /FREE KICK/.test(tfk) && gf.ev >= ev0 + 1 && gf.fouls.join() === hf.join() && hf[1] >= 1,
       `events ${ev0}->${gf.ev}, fouls host ${hf} guest ${gf.fouls}`);
+    // the free kick's set-up and whistle on the guest (docs/specs/prio-3-free-kicks.md): the ball on
+    // the host's spot, the host's taker on it, the guest's copy of the fouling side out of the
+    // 40 px circle, the short FREE KICK - PASS OR SHOOT line (the host's human takes it)
+    const okReady = await RG.waitFor(() => { const m = __pf.match; return m.state === __pf.ST.DEAD && m.restart.kind === 1 && m.stateT >= 2.1 && m.ball.owner !== null; }, null, 6000);
+    await RG.frames(3);
+    const tready = await RG.texts();
+    const gset = await gp.evaluate(() => { const m = __pf.match, b = m.ball; let near = 99; for (const q of m.teams[1].players) near = Math.min(near, Math.hypot(q.x - b.x, q.y - b.y)); return { near, bx: b.x, by: b.y, owner: b.owner ? b.owner.team.idx : -1 }; });
+    const hset = await hp.evaluate(() => { const m = __pf.match; return { rx: m.restart.x, ry: m.restart.y, dead: m.state === __pf.ST.DEAD }; });
+    await RG.pal('free-kick-ready');
+    check('fouls online: the guest sees the free kick\'s set-up and whistle: the ball on the host\'s spot with the host\'s taker on it, no opponent within 40 px, the FREE KICK - PASS OR SHOOT line',
+      okReady && hset.dead && /FREE KICK - PASS OR SHOOT/.test(tready) && Math.hypot(gset.bx - hset.rx, gset.by - hset.ry) < 1 && gset.owner === 0 && gset.near >= 39,
+      `ball ${gset.bx.toFixed(1)},${gset.by.toFixed(1)} (spot ${hset.rx.toFixed(1)},${hset.ry.toFixed(1)}), nearest opponent ${gset.near.toFixed(1)} px`);
     // a penalty for the guest's side (team 1 fouled in team 0's area): the guest takes it
     const pen = await hp.evaluate(() => __pf.forceFoul(true, 1));
     const okCall = await RG.waitFor(() => __pf.match.state === __pf.ST.DEAD && __pf.match.restart.kind === 2, null, 3000);

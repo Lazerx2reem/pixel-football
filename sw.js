@@ -62,6 +62,7 @@ const FILES = [
   'src/sim/defs.js',
   'src/sim/match.js',
   'src/sim/pens.js',
+  'src/sim/freekick.js',
   'src/sim/rng.js',
   'src/stats.js',
   'src/teams/data.js',
