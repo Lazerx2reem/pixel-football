@@ -139,11 +139,16 @@ function restoreTeam(t, F, i, ps) {
   t.side = F[i++] | 0; t.lock = F[i++] | 0;
   const pc = t.perc;
   pc.x = F[i++]; pc.y = F[i++]; pc.z = F[i++]; pc.vx = F[i++]; pc.vy = F[i++]; pc.vz = F[i++];
-  t.percDelay = F[i++]; t.seenShot = F[i++] | 0;
+  // (the team object is in dictionary mode, its getters: a double stored there is a new heap
+  // number, so its two double fields are written only when they differ, -0 included)
+  let v = F[i++];
+  if (t.percDelay !== v || 1 / t.percDelay !== 1 / v) t.percDelay = v;
+  t.seenShot = F[i++] | 0;
   let r = F[i++]; t.chaser = r < 0 ? null : ps[r];
   r = F[i++]; t.cover = r < 0 ? null : ps[r];
   r = F[i++]; t.marked = r < 0 ? null : ps[r];
-  t.call = F[i++];
+  v = F[i++];
+  if (t.call !== v || 1 / t.call !== 1 / v) t.call = v;
   r = F[i++]; t.lastTouch = r < 0 ? null : ps[r];
   r = F[i++]; t.prevTouch = r < 0 ? null : ps[r];
   t.autoSwitch = F[i++] !== 0; t.mateDefend = F[i++] !== 0;
