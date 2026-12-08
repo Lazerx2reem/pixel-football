@@ -27,6 +27,8 @@
 //                of its events (KICK, POST, BOUNCE, SAVE, GOAL, WHISTLE); an EV.GOAL marks the
 //                frame as rp.goalAt
 //   rp.n         frames recorded since the reset; frame i (absolute) is kept while i >= n - ticks
+//   rp.rewind(k) online rollback: the last k frames are taken back (they are recorded again,
+//                corrected); a goal among them is forgotten until it is recorded again
 //   rp.has(i), rp.off(i)   frame i is in the ring; its offset in rp.buf
 //   rp.begin(sink)   plan and start the replay of the goal at rp.goalAt: false (and nothing
 //                starts) when there is no goal in the ring or too little play before it
@@ -141,7 +143,7 @@ export function createReplay() {
     n: 0, goalAt: -1,
     active: false, part: 0, k: 0,       // k: view holds the frame pair (k, k + 1)
     pos: 0.5, elapsed: 0.5, total: 0.5, dt: 0.5, alpha: 0.5, progress: 0.5,
-    reset, record, has, off, begin, advance, stop,
+    reset, record, rewind, has, off, begin, advance, stop,
   };
   rp.pos = rp.elapsed = rp.total = rp.dt = rp.alpha = rp.progress = 0;
 
@@ -164,6 +166,11 @@ export function createReplay() {
       }
     }
     rp.n = n + 1;
+  }
+
+  function rewind(k) {
+    rp.n = rp.n > k ? rp.n - k : 0;
+    if (rp.goalAt >= rp.n) rp.goalAt = -1;
   }
 
   function has(i) { return i >= 0 && i < rp.n && i >= rp.n - TICKS; }
