@@ -8,7 +8,7 @@
 //
 // Nothing here allocates: scratch values live in module-level variables.
 
-import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL } from '../config.js';
+import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL, TEAMAI } from '../config.js';
 import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
 
 // ---- scratch ----------------------------------------------------------------
@@ -566,6 +566,13 @@ function slideAt(team, p, owner) {
 const MATE_PRESS_CLEAR = 24;
 const MATE_PRESS_NEAR = 22;
 
+// Loose balls on a human side (docs/specs/prio-2-team-ai.md 1, thinkTeam): the human's player is
+// "going for it" when he is within LOOSE_NEAR s of it or running at the meeting point at LOOSE_ON
+// px/s or more; while he is, a mate takes it only if LOOSE_CLEAR s quicker (LOOSE_KEEP once he is
+// the chaser).
+const LOOSE_CLEAR = TEAMAI.looseClear, LOOSE_KEEP = TEAMAI.looseKeep;
+const LOOSE_NEAR = TEAMAI.looseNear, LOOSE_ON = TEAMAI.looseOn;
+
 // Tests only (tools/engine_test.mjs, check o): where the AI's roll model puts a perceived ball
 // `pc` ({ x, y, vx, vy }) after t seconds in match m (its grip), through the same prepBall /
 // ballAt the AI thinks with. Result in out[0], out[1]. Never called by the game.
@@ -593,6 +600,9 @@ export function thinkTeam(m, team, dt) {
   // feel: the receiver of our human's pass, played by the AI until he has it (match.js team.recv;
   // recv2 for co-op's P2)
   const recv = team.recv, recv2 = team.h2.recv;
+  // auto-switch's loose-ball hand-over (match.js h.lchase): the player control was just handed to
+  // keeps running to the ball under the AI until the human steers elsewhere (lc2: co-op's P2)
+  const lc = team.lchase, lc2 = team.h2.lchase;
   // feel: the opposition carrier is the player a human controls -> our chaser jockeys him
   const ot = owner !== null ? owner.team : null;
   const jock = m.feel && theyHave && (ot.ctrl && ot.players[ot.selected] === owner ||
@@ -607,11 +617,12 @@ export function thinkTeam(m, team, dt) {
   const byN = Math.min(Math.max((pc.y - FIELD.y0) / FIELD.h, 0), 1);
   team.marked = null;
 
-  // Who goes to the ball: best intercept time, with hysteresis.
-  let chaser = null, cover = null, press = false, mateHelp = false;
+  // Who goes to the ball: best intercept time, with hysteresis. (mate: the best of the players
+  // no human plays, for the human side's loose-ball rule below)
+  let chaser = null, cover = null, press = false, mateHelp = false, mate = null;
   if (!weHave) {
     prepBall(pc);
-    let bt = 1e9;
+    let bt = 1e9, mt = 1e9;
     for (let i = 1; i < 5; i++) {
       const p = team.players[i];
       // The locked player is only a candidate while a pass is on its way to him.
@@ -624,14 +635,29 @@ export function thinkTeam(m, team, dt) {
       if (p === team.chaser) t -= 0.18;
       if (p === m.passTarget) t -= 0.5;
       if (t < bt) { bt = t; chaser = p; }
+      if (i !== human && i !== human2 && t < mt) { mt = t; mate = p; }
     }
     if (assist) {
-      // Mates leave the ball to the human unless a loose one is clearly theirs (co-op: to the
-      // human nearer it, by intercept time; ties P1).
+      // Mates leave the ball to the human (co-op: to the human nearer it, by intercept time;
+      // ties P1) while the opposition has it. A loose ball (docs/specs/prio-2-team-ai.md 1): the
+      // best mate goes for it when he is clearly quicker (LOOSE_CLEAR; LOOSE_KEEP once he is
+      // going), or whenever the human's player is not going for it himself - unless it is our
+      // own pass on its way (the old rule: the human's receiver has it).
       let hp = team.players[human];
       if (human2 >= 0 && team.players[human2].ai.it < hp.ai.it) hp = team.players[human2];
-      if (chaser !== hp && (human2 < 0 || chaser !== team.players[human2] && chaser !== team.players[human]) &&
-        (theyHave || chaser === null || chaser.ai.it > hp.ai.it - 0.3)) chaser = hp;
+      const isH = chaser === team.players[human] || human2 >= 0 && chaser === team.players[human2];
+      if (theyHave || chaser === null) {
+        if (!isH) chaser = hp;
+      } else {
+        let on = true;
+        if (m.passTarget === null || m.passTarget.team !== team) {
+          const dx = hp.ai.ix - hp.x, dy = hp.ai.iy - hp.y;
+          on = hp.state === PS.NORMAL && (hp.ai.it < LOOSE_NEAR ||
+            hp.vx * dx + hp.vy * dy >= LOOSE_ON * Math.sqrt(dx * dx + dy * dy));
+        }
+        if (isH) { if (!on && mate !== null) chaser = mate; }
+        else if (on && chaser.ai.it > hp.ai.it - (chaser === team.chaser ? LOOSE_KEEP : LOOSE_CLEAR)) chaser = hp;
+      }
       // co-op: an AI mate's pass to a mate no human plays - he goes to meet it (takeBall then
       // gives him to a human)
       const pt = m.passTarget;
@@ -644,6 +670,8 @@ export function thinkTeam(m, team, dt) {
     if (g2.on && !g2.back && !theyHave && g2.to.state === PS.NORMAL && g2.to.idx !== human && g2.to.idx !== human2) chaser = g2.to;
     if (recv !== null) chaser = recv;
     if (recv2 !== null) chaser = recv2;
+    if (lc !== null) chaser = lc;
+    if (lc2 !== null) chaser = lc2;
     // Second man: goal-side cover.
     const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
     // (A human side's cover man steps in and challenges once the ball nears our box.)
@@ -678,7 +706,8 @@ export function thinkTeam(m, team, dt) {
   S[BXN] = bxN; S[BYN] = byN;
 
   for (let i = 0; i < 5; i++) {
-    if (i === human && team.players[i] !== recv || i === human2 && team.players[i] !== recv2) {
+    if (i === human && team.players[i] !== recv && team.players[i] !== lc ||
+      i === human2 && team.players[i] !== recv2 && team.players[i] !== lc2) {
       // Lock mode: the pro's support spot is where he actually is, so mates space around him.
       if (!assist) { const hp = team.players[i]; hp.ai.supX = hp.x; hp.ai.supY = hp.y; }
       continue;

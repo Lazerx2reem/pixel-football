@@ -378,6 +378,20 @@ export const PROFILE_KEYS = [
   'slide', 'speed', 'support', 'keeperSkill', 'keeperDive', 'keeperRead', 'push', 'drop',
 ];
 
+// ---- Team AI shape (src/sim/ai.js; docs/specs/prio-2-team-ai.md) ------------------------------
+// Loose balls on a human side: the human's player is "going for it" when within looseNear s of
+// it or running at the meeting point at looseOn px/s or more; while he is, an AI mate takes it
+// only when looseClear s quicker (looseKeep once that mate is already the chaser). When he is not,
+// the quickest mate always goes. The auto-switch hand-over (match.js h.lchase) gives way when
+// the stick points more than ~60 degrees off the ball (chaseCos) or any button is pressed.
+export const TEAMAI = {
+  looseClear: 0.3,
+  looseKeep: 0.15,
+  looseNear: 0.12,
+  looseOn: 35,
+  chaseCos: 0.5,
+};
+
 // Formation, normalised to the pitch and written for a team attacking right.
 // Index 0 keeper, 1-2 defenders, 3-4 forwards.
 export const FORMATION = {
