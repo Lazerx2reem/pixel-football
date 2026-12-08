@@ -9,10 +9,10 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
 ## Where we are (4 Dec 2026)
-**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); rollback (7.2) being built; then the PRIORITY list below (the user's play-test feedback).
+**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); free kicks (priority item 6) merged; Phase 7.2 (rollback netcode) is built and verified on branch `phase7-2-rollback` (main merged in), not merged into main or pushed; then the PRIORITY list below (the user's play-test feedback).
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 73 cases (rewritten by prio 5); sw.js VERSION v26 after prio 1/3/5 (v25 is the last pushed); 22 achievements; 27 test suites (table below).
+- **Current numbers:** fingerprint 73 cases (rewritten by prio 5); sw.js VERSION v28 after prio 1/3/5 on top of 7.2 (v27); 22 achievements; 28 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ## PRIORITY: the user's play-test feedback (11 Dec 2026)
@@ -42,6 +42,7 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
    - Today a free kick restarts at once from the spot, which can give an instant goal.
    - Add a gap between the award and the kick (the players set up, the whistle).
    - The taker's first touch must be a pass to a team-mate (or a shot, if allowed; decide in the spec), not a dribble.
+   - **DONE (11 Dec, branch worktree-agent-a3dd177950ca84f33, not merged or play-tested).** Spec and decisions: docs/specs/prio-3-free-kicks.md. The free kick stays `ST.DEAD` (restart.kind 1, the clock stopped) from the foul to the kick: the call (0.5 s), then the ball placed, the taker at it, the fouling side 40 px off (`FOUL.fkDist`; a wall of two near goal, the rest marking goal-side), the taker's mates short and one behind; the whistle at 2.0 s and the line FREE KICK (- PASS OR SHOOT for a human). The taker cannot dribble: a human aims and passes or shoots (a direct shot is allowed: the spot is always outside the D, the defenders back); the CPU always passes, to the most open mate; an idle human's kick is played for him after 8 s. He cannot touch it again before someone else has. New src/sim/freekick.js, `m.fk`; sw v26. Fingerprint: 66/73 identical, the 7 cases with a free kick in them rewritten. Instant goals (`measure:fouls`, the kicking side scoring within 5 s of the kick, per 100 free kicks): CPU NORMAL 3.8 -> 2.6, club NORMAL 10.6 -> 3.5. Rollback (7.2) must save and restore `m.fk` (phase, taker, last, tx, ty): done on the 7.2 branch.
 7. **Defenders push up in attack.** When their side attacks, the defenders move up with play, keeping the team compact, to support the midfielders and strikers.
 8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
 
@@ -204,8 +205,15 @@ How the lanes work:
    - **Pushed (5 Dec, with the user's OK):** Pages serves v23; a live Playwright test on https://lazerx2reem.github.io/pixel-football/ (two browsers, real menus, the real relay) passed 7/7: room code, join, version check, VERSUS picks, a match with snapshots (~30/s) and the guest's input flowing, OPPONENT LEFT, no console errors.
    - **Fix (11 Dec): stale copies.** The user's friend joined from an old cached copy (its ONLINE screen still said npm run server): sw.js was cache-first, so a returning player ran the old version until a second load. sw.js is now network-first (revalidated past Pages' max-age; the cache only offline or after 4 s), v24; test:pwa checks one reload runs a published update (13; fails with the old worker). Players with v23 or older still need one reload, once.
    - **Latency, quick fix (11 Dec).** The user: the friend (the guest) sees passes and slide tackles late; asked, they chose "rollback, quick fix first". The guest's press went ~35 ms to the host, waited for the next tick and a snapshot (30/s), ~35 ms back, then 150 ms of buffer: about 250 ms. Now the host sends a snapshot every tick (SNAP_HZ 60) and the guest's buffer adapts (src/online/snap.js `gs.adapt`): the spread of arrival lags over the last 2 s + one snapshot gap + 12 ms, 35-250 ms, rising at once and falling ~20 ms/s; it starts at 0.1 (LAN) / 0.15 (cloud). Expected ~110-150 ms in all on a good link. RING 32 -> 48. test:snap 44 (the RELAY_URL check, stale since the deploy, now checks the deployed URL), test:online 78. sw v25. Pushed 11 Dec with the user's OK; live two-browser test through the real relay 8/8 (59 snapshots/s, guest input reaches the host). Measured from here: the relay's arrivals come in clumps (lag above the minimum p50 15, p90 79, max 111 ms; rtt 23-97 ms between runs), so the buffer settled at 127-177 ms: the network's jitter, not the game, limits the snapshot path. Rollback (7.2) is the real fix.
-   - **Free-plan limits:** about 6 hours of online matches a day in total (10 before snapshots went to 60 a second); past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
+   - **Free-plan limits:** about 6 hours of online matches a day in total (10 before snapshots went to 60 a second; 4.5 with 7.2's rollback, 60 messages a second each way); past that, connections fail until 00:00 UTC (CAN'T REACH THE GAME SERVER) and `npm run server` still works on a Wi-Fi.
    - **For the play-test:** the guest's lag through the cloud (DELAY_CLOUD 0.15 s in src/online/snap.js), ideally from two different homes.
+
+7.2. **Rollback netcode (11 Dec, built on branch `phase7-2-rollback`, not pushed).** The user chose "rollback, quick fix first"; the quick fix is above. Spec docs/specs/phase7-2-rollback.md, with "Decisions taken" at its end.
+   - **What it is:** both computers run the match. The inputs are numbered and go both ways, at most 60 messages a second each way. A side predicts the other's input (the last one, presses dropped), and when the real one differs it restores and re-simulates. The stall is at ROLLBACK_MAX 12 ticks, with WAITING after 0.5 s. Time sync uses GGPO's frame advantage, at most 4% slower. Every 30 confirmed ticks both sides hash the state; on a mismatch the host sends its full state (`net.desyncs`). PROTOCOL 3. The 7.1 snapshot path stays behind `ONLINE_MODE = 'snap'` in src/main.js.
+   - **Files:** src/online/state.js (the codec: 1772 doubles for a versus match, free kicks' `m.fk` included; every leaf of the match graph checked, so a field another lane adds fails test:rollback until it is saved), src/online/rollback.js (the session), src/main.js (`rbFrame`, `rbOnTick`: replay recording, the event dedupe, commentary, camera), net.js (K_RB / K_STATE to `net.rb`). src/sim is untouched (fingerprint 73/73, sim_matches identical).
+   - **Out of the input stream:** pause stays host-driven (`{t:'pause'}`; the guest holds). Replays are local to each computer: the same tick on both, every frame confirmed, the host's REPLAYS setting, a skip ends both (`{t:'rskip'}`). The kick-off choices travel in `start` (now with `rb`, `auto`, `replays`). OK at half time is a command bit in the input.
+   - **Measured:** re-simulating 12 ticks takes about 0.07 ms (Node, this machine; the state is restored every tick to keep restore hot). Own input shows on own screen after 1 tick, on both computers (test:online). No desyncs in natural play. Rollbacks on the LAN: a few a second, at most 7-10 ticks. Host allocation 27-45 B/frame (passes on the best window, under 32; the sim's dictionary-mode team object is part of what is left). sw v27 (main merged in at v26 with free kicks). Suites: test:rollback 42, test:online 83, test:snap 46.
+   - **For the play-test:** the feel of the other player's runner on a slow link (corrections of up to 0.2 s); desyncs between different browsers (Chrome / Safari: Math.sin / cos / exp may round differently; the hash catches it and the host resyncs); WAITING when one tab is in the background.
 
 ## Working rules (apply to every phase)
 - **Process:**
@@ -238,7 +246,7 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | 122 |
+| `npm test` (port 8137) | main browser playtest | NPMCOUNT |
 | `npm run test:engine` | engine checks (a)–(x) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
@@ -258,13 +266,14 @@ How the lanes work:
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
-| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow | 78 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow; rollback (latency, desyncs, replays, message rate) and the snap fallback | 83 |
 | `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |
 | `npm run test:challenge` | challenge rules, stars, daily seed | 19 |
 | `npm run test:challenge-ui` (8163) | challenge screens and matches | 28 |
-| `npm run test:snap` | online snapshot format, adaptive guest delay, net.js relay choice | 44 |
+| `npm run test:snap` | online snapshot format, adaptive guest delay, net.js relay choice, rollback dispatch | 46 |
+| `npm run test:rollback` | online rollback: state codec coverage / round trips / hidden classes, two peers through a fake link, stall, desync recovery, time sync, cost | 42 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |

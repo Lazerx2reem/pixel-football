@@ -8,3 +8,6 @@ hard   vs idle    W/D/L   0/  0/ 40   goals 0.00-21.15   shots 0.0-37.9   poss 4
 hard   vs casual  W/D/L  19/  3/ 18   goals 2.85-3.00   shots 7.4-7.1   poss 47%
 hard   vs sharp   W/D/L  19/ 15/  6   goals 0.95-0.42   shots 5.5-0.8   poss 26%
 demo (cpu v cpu): 1.68 goals, 5.2 shots per match
+easy: winnable=true losable=true
+normal: winnable=true losable=true
+hard: winnable=true losable=true
