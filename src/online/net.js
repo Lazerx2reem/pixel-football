@@ -38,6 +38,9 @@
 //   net.peerLeft                  the other player left (or the connection was lost) once paired
 //   net.remote                    host: the guest's input (snap.js createRemoteInput)
 //   net.snaps                     guest: the received snapshots (snap.js createGuestSnaps)
+//   net.rb                        a rollback match's session (rollback.js; set by main.js, else
+//                                 null): both sides' K_RB inputs and the host's K_STATE go to it
+//   net.desyncs                   rollback: desyncs seen this connection (the host's state sent)
 // The message handlers may allocate (they run per message, not per frame).
 //
 // The protocol check (docs/specs/phase6-9-online.md): as soon as the two are paired, each side
@@ -51,11 +54,12 @@
 // after HI_WAIT: src/online/ui.js.) The 'hello' and 'start' messages carry the number too.
 
 import { createRemoteInput, createGuestSnaps, K_SNAP, K_INPUT } from './snap.js';
+import { K_RB, K_STATE } from './rollback.js';
 
 export const ROLE = { NONE: 0, HOST: 1, GUEST: 2 };
 // The online protocol: bump it whenever a message or the snapshot layout changes (Phase 5's
-// build was 1; 6.9 added the check, co-op, shoot-outs and fouls).
-export const PROTOCOL = 2;
+// build was 1; 6.9 added the check, co-op, shoot-outs and fouls; 7.2 rollback, its messages).
+export const PROTOCOL = 3;
 
 // The cloud relay's WebSocket URL, ending in /ws (wss://<worker>.workers.dev/ws), filled in
 // after the relay is deployed (README: relay/). Empty: no cloud relay.
@@ -114,7 +118,7 @@ export function createNet(opts) {
     inbox: [], ws: null, opened: false,
     protocol: PROTOCOL, peerV: -1,
     viaCloud: false, triedLan: false, triedCloud: false, rtt: -1, inMatch: false,
-    remote: createRemoteInput(), snaps: createGuestSnaps(),
+    remote: createRemoteInput(), snaps: createGuestSnaps(), rb: null, desyncs: 0,
     received: 0, sentBin: 0, pings: 0,
     host() { open(ROLE.HOST, ''); },
     join(code) { open(ROLE.GUEST, code); },
@@ -133,7 +137,7 @@ export function createNet(opts) {
     net.role = role; net.status = 'connecting'; net.why = ''; net.code = role === ROLE.GUEST ? code : '';
     net.peerLeft = false; net.inbox.length = 0; net.opened = false; net.peerV = -1;
     net.viaCloud = false; net.triedLan = false; net.triedCloud = false; net.rtt = -1;
-    net.remote.reset();
+    net.remote.reset(); net.rb = null; net.desyncs = 0;
     // o.url: one relay (tests), o.cloud: whether it counts as the cloud one
     const list = o.url ? [{ url: o.url, cloud: !!o.cloud }] : relayList(o.location, o.cloudUrl);
     connect(list, 0, role, code);
@@ -193,7 +197,8 @@ export function createNet(opts) {
       if (!(d instanceof ArrayBuffer) || d.byteLength < 8 || (d.byteLength & 3) !== 0) return;
       if (net.status !== 'paired' || net.peerV !== net.protocol) return;      // not checked: not read
       const a = new Float32Array(d);
-      if (a[0] === K_INPUT && net.role === ROLE.HOST) net.remote.take(a);
+      if (a[0] === K_RB || a[0] === K_STATE) { if (net.rb !== null) net.rb.receive(new Int32Array(d)); }
+      else if (a[0] === K_INPUT && net.role === ROLE.HOST) net.remote.take(a);
       else if (a[0] === K_SNAP && net.role === ROLE.GUEST) net.snaps.push(a);
       return;
     }
@@ -262,6 +267,7 @@ export function createNet(opts) {
     }
     net.role = ROLE.NONE; net.status = 'idle'; net.code = ''; net.why = ''; net.peerLeft = false;
     net.inbox.length = 0; net.opened = false; net.peerV = -1; net.inMatch = false; net.rtt = -1;
+    net.rb = null;
   }
 
   return net;

@@ -2277,21 +2277,58 @@ try {
       check('fouls: FOULS ON by default gives a club match fouls on; a late slide outside the D is a free kick with the FREE KICK call; palette-exact, HUD clear (screenshot 25)',
         on.fouls && on.setting === true && on.pk && fk.ok && fk.dead && /FREE KICK/.test(fk.lk.texts) && fk.lk.off === 0 && fkIss.length === 0,
         `fouls ${fk.fouls.join('-')} after ${fk.tries} slide(s), spot ${f1(fk.rx)},${f1(fk.ry)}; ${fk.lk.off} off-palette px; ${fkIss.slice(0, 2).join('; ')}`);
-      const taken = await page.evaluate(async () => {
-        const { AREA_R, FIELD } = await import('./src/config.js');
-        const m = __pf.match, { ST } = __pf, r = m.restart;
-        let g = 0; while (m.state === ST.DEAD && g++ < 200) __pf.step(1);
+      // the set-up (docs/specs/prio-3-free-kicks.md): the ball on the spot with nobody on it, the
+      // players walking to their places, the big call (25b); then the whistle: the human's taker on
+      // it, the short FREE KICK line with the hint, no opponent within FOUL.fkDist (26). The clock
+      // held throughout. The keyboard: D and SHIFT held do not move him or the ball (no dribble);
+      // SPACE passes it and play is live.
+      const setup = await page.evaluate(async () => {
+        const { FOUL, DT } = await import('./src/config.js');
+        const m = __pf.match, { ST } = __pf, r = m.restart, t = m.time;
+        let g = 0; while (m.state === ST.DEAD && m.stateT < FOUL.fkPlace + 1.0 && g++ < 300) __pf.step(1);
         __pf.scene.snap(m, null);
-        const tk = m.ball.owner, t1 = m.teams[1];
-        let near = 99;
-        for (const q of t1.players) near = Math.min(near, Math.hypot(q.x - tk.x, q.y - tk.y));
         const lk = await __look();
-        return { play: m.state === ST.PLAY, team: tk ? tk.team.idx : -1, near, d: Math.hypot(tk.x - (t1.side > 0 ? FIELD.x0 : FIELD.x1), tk.y - FIELD.cy), area: AREA_R, kind: r.kind, lk };
+        return { dead: m.state === ST.DEAD, kind: r.kind, owner: m.ball.owner !== null, bx: m.ball.x - r.x, by: m.ball.y - r.y, held: m.time === t, t, st: m.stateT, lk };
       });
-      savePng('26-free-kick-taken.png', taken.lk.png);
-      check('fouls: the free kick is taken: team 0 on the ball outside the D, every opponent at least 38 px off (screenshot 26)',
-        taken.play && taken.team === 0 && taken.near >= 38 - 1e-6 && taken.d > taken.area && taken.lk.off === 0,
-        `nearest opponent ${f1(taken.near)} px, taker ${f1(taken.d)} px from the goal (D ${taken.area})`);
+      savePng('25b-free-kick-setup.png', setup.lk.png);
+      const suIss = issues(setup.lk);
+      check('fouls: the free kick\'s set-up: still a dead ball (the clock held), the ball on the spot with nobody on it, the FREE KICK call; palette-exact, HUD clear (screenshot 25b)',
+        setup.dead && setup.kind === 1 && !setup.owner && setup.bx === 0 && setup.by === 0 && setup.held && /FREE KICK/.test(setup.lk.texts) && setup.lk.off === 0 && suIss.length === 0,
+        `at ${f1(setup.st)} s; ${setup.lk.off} off-palette px; ${suIss.slice(0, 2).join('; ')}`);
+      const ready = await page.evaluate(async () => {
+        const { FOUL, FIELD, AREA_R } = await import('./src/config.js');
+        const m = __pf.match, { ST } = __pf, r = m.restart, t1 = m.teams[1];
+        let g = 0; while (m.state === ST.DEAD && m.stateT < FOUL.fkReady + 0.2 && g++ < 300) __pf.step(1);
+        __pf.scene.snap(m, null);
+        const tk = m.ball.owner;
+        let near = 99;
+        for (const q of t1.players) near = Math.min(near, Math.hypot(q.x - r.x, q.y - r.y));
+        const lk = await __look();
+        return { dead: m.state === ST.DEAD, team: tk ? tk.team.idx : -1, sel: tk ? m.teams[0].players[m.teams[0].selected] === tk : false, near, dist: FOUL.fkDist, area: AREA_R,
+          d: tk ? Math.hypot(tk.x - (t1.side > 0 ? FIELD.x0 : FIELD.x1), tk.y - FIELD.cy) : 0, lk };
+      });
+      savePng('26-free-kick-ready.png', ready.lk.png);
+      const rdIss = issues(ready.lk);
+      check('fouls: the whistle: the human\'s taker on the ball outside the D, every opponent at least FOUL.fkDist off, the FREE KICK - PASS OR SHOOT line; palette-exact, HUD clear (screenshot 26)',
+        ready.dead && ready.team === 0 && ready.sel && ready.near >= ready.dist - 1e-6 && ready.d > ready.area && /FREE KICK - PASS OR SHOOT/.test(ready.lk.texts) &&
+        ready.lk.off === 0 && rdIss.length === 0,
+        `nearest opponent ${f1(ready.near)} px (>= ${ready.dist}), taker ${f1(ready.d)} px from the goal; ${ready.lk.off} off-palette px; ${rdIss.slice(0, 2).join('; ')}`);
+      // (the stick toward the goal he faces: he does not even turn round the ball)
+      const at = await page.evaluate(() => { const m = __pf.match, tk = m.ball.owner; return { x: tk.x, y: tk.y, bx: m.ball.x, by: m.ball.y, t: m.time, side: m.teams[0].side }; });
+      const fwd = at.side > 0 ? 'KeyD' : 'KeyA';
+      await page.keyboard.down('ShiftLeft');
+      await page.keyboard.down(fwd);
+      await sleep(600);
+      const held = await page.evaluate(() => { const m = __pf.match, tk = m.ball.owner; return { dead: m.state === __pf.ST.DEAD, own: tk !== null && tk.team.idx === 0, x: tk ? tk.x : 0, y: tk ? tk.y : 0, bx: m.ball.x, by: m.ball.y, t: m.time }; });
+      await page.keyboard.up(fwd);
+      await page.keyboard.up('ShiftLeft');
+      await press('Space');
+      await page.waitForFunction(() => __pf.match.state === __pf.ST.PLAY, null, { timeout: 3000 }).catch(() => {});
+      const taken = await page.evaluate(() => { const m = __pf.match; return { play: m.state === __pf.ST.PLAY, kind: m.restart.kind, last: m.fk.last !== null && m.fk.last.team.idx === 0, touch: m.ball.lastTouch !== null && m.ball.lastTouch.team.idx === 0 }; });
+      check('fouls: the free kick with the keyboard: the stick at goal (D or A) and SHIFT held for 0.6 s: the ball stays on the spot and the taker behind it (he only squares up to it; no dribble, still dead, the clock held); SPACE passes it and play is live',
+        held.dead && held.own && Math.abs(held.bx - at.bx) < 0.5 && Math.abs(held.by - at.by) < 0.5 && Math.hypot(held.x - at.x, held.y - at.y) < 3 && Math.abs(Math.hypot(held.x - held.bx, held.y - held.by) - 6) < 0.05 && held.t === at.t &&
+        taken.play && taken.kind === 0 && taken.last && taken.touch,
+        `taker moved ${f1(Math.hypot(held.x - at.x, held.y - at.y))} px, ball ${f1(Math.hypot(held.bx - at.bx, held.by - at.by))} px; then ${taken.play ? 'live' : 'still dead'}`);
       // the penalty, with the keyboard
       let pen = null, scored = false, tries = 0, setLk = null, aimLk = null, before = null, after = null;
       while (!scored && tries++ < 4) {

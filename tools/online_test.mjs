@@ -37,6 +37,18 @@
 //     LAZERX2REEM.GITHUB.IO/PIXEL-FOOTBALL, and with the relay unreachable CAN'T REACH THE GAME SERVER;
 //   - no relay reachable on a python page: CAN'T REACH (and npm run server); no cloud set at all
 //     (__pfRelay ''): START THE GAME WITH NPM RUN SERVER as before.
+//   (7.2, docs/specs/phase7-2-rollback.md: rollback, the default ONLINE_MODE:)
+//   - both computers run the match (the start says rb; the match's own slots on both);
+//   - the guest's keys reach the host's match as inputs (RIGHT held, one PASS tap = one press on
+//     both computers' logs); each player's own input shows on their own screen within 2 ticks;
+//   - goals, replays (each computer plays its own, every frame of it confirmed; a skip on one
+//     ends both), HOST PAUSED (the guest holds), shoot-outs, fouls and co-op with the inputs
+//     going both ways; no desyncs in natural play; no per-frame allocation on the host with the
+//     guest playing (rollbacks and all); at most about 60 input messages a second each way;
+//   - the snapshot mode (ONLINE_MODE 'snap', __pf.app.onlineMode) still plays: snapshots and the
+//     guest's input flowing.
+//   The test's own shortcuts (__pf.step, forceFoul, __pf.rb.edit / until) change the host's match
+//   outside its inputs: a rebase, the guest takes the host's state.
 // Replays and weather are off (init scripts) except where a check is about them.
 //
 //   node tools/online_test.mjs [outDir]        (default .playtest/online)
@@ -50,6 +62,8 @@ import { dirname, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frameRecord, frameSummary } from './frame_check.mjs';
 import { OP, encodeFrame, FrameParser, acceptKey } from '../server/ws.mjs';
+import { PROTOCOL } from '../src/online/net.js';
+import { ROLLBACK_MAX } from '../src/online/rollback.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] || resolve(ROOT, '.playtest/online'));
@@ -277,7 +291,7 @@ const matchState = (page) => page.evaluate(() => {
   return { state: m.state, time: m.time, half: m.half, score: Array.from(m.score), halfSeconds: m.halfSeconds, info: m.info.map((x) => x.name).join('-'),
     screen: __pf.app.screen, mode: __pf.app.mode, online: __pf.app.online, cond: __pf.weather.cond ? __pf.weather.cond.weather + '/' + __pf.weather.cond.time : 'none',
     hostPaused: __pf.app.hostPaused, guestMenu: __pf.app.guestMenu, replay: __pf.app.replay, guestReplay: __pf.guestRp.active,
-    goals: __pf.guestEvCount ? __pf.guestEvCount[3] : 0 };
+    goals: __pf.app.rb ? __pf.rb.ev[3] : __pf.guestEvCount ? __pf.guestEvCount[3] : 0, rb: __pf.app.rb ? __pf.app.rb.mid : -1 };
 });
 
 // A goal for team 0 put in on the host (its no. 5 credited), stepped a few ticks at a time
@@ -287,13 +301,19 @@ async function hostGoal(R) {
     const { ST } = __pf, m = __pf.match, b = m.ball;
     const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
     let g = 0;
-    while (m.state !== ST.PLAY && g++ < 900) { m.skip = true; __pf.step(1); }
-    const k = m.teams[1].players[0]; k.kickCd = 3; k.y = k.py = 150;
-    const p = m.teams[0].players[4];
-    b.owner = null; b.x = b.px = 470; b.y = b.py = 192; b.z = 0; b.vx = 300; b.vy = 0; b.vz = 0; b.spin = 0;
-    b.out = false; b.inGoal = 0; b.lastTouch = p; m.teams[0].lastTouch = p; b.shotId++;
+    const rb = __pf.app.rb !== null;
+    if (rb) __pf.rb.until((m) => { m.skip = true; return m.state === ST.PLAY; }, 900);
+    else while (m.state !== ST.PLAY && g++ < 900) { m.skip = true; __pf.step(1); }
+    const place = (m) => {
+      const k = m.teams[1].players[0]; k.kickCd = 3; k.y = k.py = 150;
+      const p = m.teams[0].players[4];
+      b.owner = null; b.x = b.px = 470; b.y = b.py = 192; b.z = 0; b.vx = 300; b.vy = 0; b.vz = 0; b.spin = 0;
+      b.out = false; b.inGoal = 0; b.lastTouch = p; m.teams[0].lastTouch = p; b.shotId++;
+    };
     g = 0;
-    while (m.state !== ST.GOAL && g++ < 120) { __pf.step(2); await frame(); }
+    // rollback: one edit (the guest takes it), then both computers play it out in real frames
+    if (rb) { __pf.rb.edit(place); while (m.state !== ST.GOAL && g++ < 240) await frame(); }
+    else { place(m); while (m.state !== ST.GOAL && g++ < 120) { __pf.step(2); await frame(); } }
     return { goal: m.state === ST.GOAL, score: Array.from(m.score) };
   });
 }
@@ -590,26 +610,30 @@ try {
     const ok = await RG.waitFor(() => __pf.app.screen === 1 && __pf.app.online === 2) && await RH.waitFor(() => __pf.app.screen === 1);
     await RG.frames(20);
     const mh = await matchState(hp), mg = await matchState(gp);
-    const two = await hp.evaluate(() => ({ two: __pf.input.twoPlayer, c1: __pf.match.teams[1].ctrl === __pf.input.slots[1], c0: __pf.match.teams[0].ctrl === __pf.input.slots[0] }));
-    check('ENTER on the host kicks off on both: host mode online (team 1 = the guest\'s slot), guest mode guest; same clubs, 20 s halves, the same weather (RAIN)',
-      ok && mh.mode === 'online' && mh.online === 1 && mg.mode === 'guest' && mg.online === 2 && two.c1 && two.c0 && !two.two &&
+    const slots = () => ({ two: __pf.input.twoPlayer, c1: __pf.match.teams[1].ctrl === __pf.rbSlots[1], c0: __pf.match.teams[0].ctrl === __pf.rbSlots[0],
+      rb: __pf.app.rb ? { mid: __pf.app.rb.mid, me: __pf.app.rb.me } : null, p: __pf.net.protocol });
+    const two = await hp.evaluate(slots), twoG = await gp.evaluate(slots);
+    check('ENTER on the host kicks off on both: host mode online, guest mode guest; same clubs, 20 s halves, the same weather (RAIN)',
+      ok && mh.mode === 'online' && mh.online === 1 && mg.mode === 'guest' && mg.online === 2 && !two.two &&
       mh.info === mg.info && mh.halfSeconds === 20 && mg.halfSeconds === 20 && mh.cond === mg.cond && mh.cond.startsWith('RAIN'),
       `host ${mh.info} ${mh.cond}, guest ${mg.info} ${mg.cond}`);
+    check(`rollback (protocol ${PROTOCOL}): both computers run the match - a session on each (host 0, guest 1, the same match number), the match's own slots on both (team 0 the host's, team 1 the guest's)`,
+      two.rb && twoG.rb && two.rb.me === 0 && twoG.rb.me === 1 && two.rb.mid === twoG.rb.mid && two.c0 && two.c1 && twoG.c0 && twoG.c1 && two.p === PROTOCOL && twoG.p === PROTOCOL,
+      JSON.stringify({ two, twoG }));
     const lanH = await hp.evaluate(() => ({ via: __pf.net.viaCloud, lan: __pf.net.triedLan, cloud: __pf.net.triedCloud, inMatch: __pf.net.inMatch }));
-    const lanG = await gp.evaluate(() => ({ via: __pf.net.viaCloud, cloud: __pf.net.triedCloud, delay: __pf.net.snaps.delay, adapt: __pf.net.snaps.adapt, rtt: __pf.net.rtt }));
-    check('the LAN server\'s pages: their own /ws, first (viaCloud false, the cloud never tried though __pfRelay is set); the guest\'s delay starts at 0.1 s and adapts (no higher on a calm link); inMatch on',
-      lanH.via === false && lanH.lan && !lanH.cloud && lanH.inMatch && lanG.via === false && !lanG.cloud && lanG.adapt === true && lanG.delay <= 0.1 && lanG.delay >= 0.035, JSON.stringify({ lanH, lanG }));
+    const lanG = await gp.evaluate(() => ({ via: __pf.net.viaCloud, cloud: __pf.net.triedCloud, inMatch: __pf.net.inMatch, rtt: __pf.net.rtt }));
+    check('the LAN server\'s pages: their own /ws, first (viaCloud false, the cloud never tried though __pfRelay is set); inMatch on',
+      lanH.via === false && lanH.lan && !lanH.cloud && lanH.inMatch && lanG.via === false && !lanG.cloud && lanG.inMatch, JSON.stringify({ lanH, lanG }));
   }
 
   // the guest's input moves team 1's player on the host
   {
     await hp.evaluate(() => {
-      const w = window.__onl = { mx: 0, passPresses: 0, ticks: 0, x0: 0, x1: 0, sel: -1 };
+      const w = window.__onl = { mx: 0, ticks: 0, x0: 0, x1: 0, sel: -1 };
       __pf.app.tickHook = (m) => {
-        const s = __pf.input.slots[1];
+        const s = m.teams[1].ctrl;            // (the guest's input as the host's match used it last)
         w.ticks++;
         if (s.mx > w.mx) w.mx = s.mx;
-        if (s.passPressed) w.passPresses++;
       };
     });
     // wait for play, then hold RIGHT on the guest for 1.2 s
@@ -617,20 +641,58 @@ try {
     const x0 = await hp.evaluate(() => { const t = __pf.match.teams[1]; window.__onl.sel = t.selected; return t.players[t.selected].x; });
     await gp.keyboard.down('KeyD');
     await sleep(1200);
-    const mid = await hp.evaluate(() => { const t = __pf.match.teams[1]; return { x: t.players[window.__onl.sel].x, sel: t.selected, mx: __pf.input.slots[1].mx }; });
+    const mid = await hp.evaluate(() => { const t = __pf.match.teams[1]; return { x: t.players[window.__onl.sel].x, sel: t.selected, mx: t.ctrl.mx }; });
     await gp.keyboard.up('KeyD');
     await sleep(400);
-    const after = await hp.evaluate(() => ({ mx: __pf.input.slots[1].mx, w: window.__onl }));
+    const after = await hp.evaluate(() => ({ mx: __pf.match.teams[1].ctrl.mx, w: window.__onl }));
     await RG.pal('match');
     check('the guest\'s keys move team 1 on the host: RIGHT held -> slot mx 1 and the player runs right; released -> 0',
       after.w.mx === 1 && mid.mx === 1 && mid.x - x0 > 20 && after.mx === 0, `dx ${f1(mid.x - x0)}, mx held ${mid.mx}, after ${after.mx}`);
-    // one tap of PASS on the guest: exactly one press on the host
-    await hp.evaluate(() => { window.__onl.passPresses = 0; });
+    // one tap of PASS on the guest: exactly one press in the guest's input log on both computers
+    await hp.evaluate(() => { __pf.app.tickHook = null; });
+    const presses = (t0) => { const s = __pf.app.rb, n = s.me === 0 ? s.remoteN : s.cur; let k = 0;
+      for (let t = t0; t < n; t++) if (((s.me === 0 ? s.remoteInput(t) : s.localInput(t))[1] & 16) !== 0) k++; return k; };
+    const pt0 = await gp.evaluate(() => __pf.app.rb.cur);
     await gp.keyboard.press('Space');
     await sleep(500);
-    const pp = await hp.evaluate(() => window.__onl.passPresses);
-    check('a tap of PASS on the guest is exactly one press on the host (latched, never lost or doubled)', pp === 1, `presses ${pp}`);
-    await hp.evaluate(() => { __pf.app.tickHook = null; });
+    const ppG = await gp.evaluate(presses, pt0), ppH = await hp.evaluate(presses, pt0);
+    check('a tap of PASS on the guest is exactly one press, in its input on both computers (latched, never lost or doubled)', ppG === 1 && ppH === 1, `presses guest ${ppG} host ${ppH}`);
+  }
+
+  // each player's own input on their own screen within 2 ticks (no wait for the other computer)
+  {
+    const ownLatency = async (page, ti) => {
+      const t0 = await page.evaluate((ti) => {
+        const w = window.__lat = { log: [] };
+        __pf.app.tickHook = (m) => { const t = m.teams[ti], p = t.players[t.selected]; w.log.push([__pf.app.rb.cur, p.vx, t.selected]); };
+        return __pf.app.rb.cur;
+      }, ti);
+      await page.keyboard.down('KeyD');
+      await sleep(500);
+      await page.keyboard.up('KeyD');
+      await sleep(200);
+      return page.evaluate((t0) => {
+        __pf.app.tickHook = null;
+        const s = __pf.app.rb, log = window.__lat.log;
+        // the first tick stepped with RIGHT in this computer's input, then the first state after
+        // it with the player's velocity turned right (the screen shows each tick's state as soon
+        // as it is stepped); log entry [cur, vx]: the state before tick cur
+        let tIn = -1;
+        for (let t = t0; t < s.cur; t++) { const a = s.localInput(t)[0]; if (((a << 16) >> 16) > 16000) { tIn = t; break; } }
+        let base = null, tMove = -1;
+        for (const [cur, vx] of log) {
+          if (cur === tIn) base = vx;
+          if (base !== null && cur > tIn && vx - base > 1) { tMove = cur; break; }
+        }
+        return { tIn, tMove, ticks: tIn >= 0 && tMove >= 0 ? tMove - tIn : -1, rollbacks: s.rollbacks, max: s.maxRollback };
+      }, t0);
+    };
+    await RH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 8000);
+    const lg = await ownLatency(gp, 1);
+    const lh = await ownLatency(hp, 0);
+    check('own input on own screen within 2 ticks, on both computers (RIGHT: the player turns right on the tick it is pressed, never waiting for the other side)',
+      lg.ticks >= 1 && lg.ticks <= 2 && lh.ticks >= 1 && lh.ticks <= 2,
+      `guest ${lg.ticks} tick(s), host ${lh.ticks} tick(s) (${(lg.ticks * 1000 / 60).toFixed(1)} / ${(lh.ticks * 1000 / 60).toFixed(1)} ms); rollbacks so far guest ${lg.rollbacks} (max ${lg.max}), host ${lh.rollbacks} (max ${lh.max})`);
   }
 
   // the same clock and score on the guest
@@ -638,16 +700,16 @@ try {
     const h1 = await matchState(hp);
     const g = await matchState(gp);
     const h2 = await matchState(hp);
-    check('live: the guest\'s clock is the host\'s, about 0.1 s behind (interpolated)',
-      g.time >= h2.time - 0.02 && g.time <= h1.time + 0.1 + 1 / 30 + 0.08, `host ${f1(h1.time)}..${f1(h2.time)} guest ${g.time.toFixed(3)}`);
+    check('live: the guest\'s clock is the host\'s (each runs the match; within the rollback window, ROLLBACK_MAX ticks, plus a frame)',
+      Math.abs(g.time - h1.time) <= (ROLLBACK_MAX + 3) / 60 && Math.abs(g.time - h2.time) <= (ROLLBACK_MAX + 3) / 60, `host ${h1.time.toFixed(3)}..${h2.time.toFixed(3)} guest ${g.time.toFixed(3)}`);
     const gl = await hostGoal(RH);
     const okS = await RG.waitFor((s) => __pf.match.score[0] === s[0] && __pf.match.score[1] === s[1], gl.score, 3000);
     await RG.frames(10);
     const g2 = await matchState(gp);
     const tg = await RG.texts();
     await RG.pal('goal');
-    check('a goal on the host reaches the guest: the same score, the GOAL event (sound, flash) and GOAL! on screen',
-      gl.goal && okS && g2.goals >= 1 && g2.state === 2 && /GOAL!/.test(tg), `host ${gl.score} guest ${g2.score} goal events ${g2.goals}`);
+    check('a goal on the host is a goal on the guest: the same score, the GOAL event presented once (sound, flash) and GOAL! on screen',
+      gl.goal && okS && g2.goals === 1 && g2.state === 2 && /GOAL!/.test(tg), `host ${gl.score} guest ${g2.score} goal events ${g2.goals}`);
     // host paused: both clocks still, the same
     await RH.waitFor(() => __pf.match.state === __pf.ST.PLAY || __pf.match.state === __pf.ST.KICKOFF, null, 8000);
     await RH.press('Escape');
@@ -656,8 +718,9 @@ try {
     const tp = await RG.texts();
     await RG.pal('host-paused');
     await RH.pal('paused');
-    check('the host pauses: the guest shows HOST PAUSED, and the same clock and score exactly',
-      hp1.screen === 1 && gp1.hostPaused && /HOST PAUSED/.test(tp) && Math.abs(gp1.time - hp1.time) < 1e-4 && gp1.score.join() === hp1.score.join(),
+    const hp1b = await matchState(hp), gp1b = await matchState(gp);
+    check('the host pauses: the guest shows HOST PAUSED and holds (its clock still, within the rollback window of the host\'s), the same score',
+      hp1.screen === 1 && gp1.hostPaused && /HOST PAUSED/.test(tp) && Math.abs(gp1.time - hp1.time) <= ROLLBACK_MAX / 60 + 1e-6 && gp1b.time === gp1.time && hp1b.time === hp1.time && gp1.score.join() === hp1.score.join(),
       `host ${hp1.time} ${hp1.score} guest ${gp1.time} ${gp1.score}`);
     // the guest's ESC while the host is paused: its own menu; ENTER back
     await RG.press('Escape');
@@ -673,27 +736,34 @@ try {
       gm.guestMenu && /Q - LEAVE THE MATCH/.test(tm0) && !gm2.guestMenu && !gp2.hostPaused && !hp2, `menu ${gm.guestMenu}->${gm2.guestMenu} paused ${gp2.hostPaused}/${hp2}`);
   }
 
-  // the host's goal replay plays on the guest
+  // the goal's replay on both (rollback: each computer plays its own, from the corrected frames)
   {
     await hp.evaluate(() => { __pf.replay.off = false; });
+    await gp.evaluate(() => { __pf.replay.off = false; });
     await RH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 8000);
     await hostGoal(RH);
+    // every frame a replay shows is confirmed (both sides' inputs known) when it starts
+    const conf = () => { const r = __pf.replay.r, s = __pf.app.rb; return { on: __pf.replay.active, last: r.seg[1], n: r.n, confirmed: s.remoteN < s.cur ? s.remoteN : s.cur }; };
     const okH = await RH.waitFor(() => __pf.replay.active, null, 6000);
-    const okG = await RG.waitFor(() => __pf.guestRp.active, null, 3000);
+    const ch = await hp.evaluate(conf);
+    const okG = await RG.waitFor(() => __pf.replay.active, null, 3000);
+    const cg = await gp.evaluate(conf);
     await RG.frames(30);
     const tg = await RG.texts(), th = await RH.texts();
     await RG.pal('replay');
-    // the host skips it with a hold (phase 6: SPACE held 0.5 s; a tap does not skip)
+    // the host skips it with a hold (phase 6: SPACE held 0.5 s; a tap does not skip): the guest's ends too
     await RH.press('Space');
     await RH.frames(5);
     const tapOn = await hp.evaluate(() => __pf.replay.active);
     await hp.keyboard.down('Space');
-    const okEnd = await RG.waitFor(() => !__pf.guestRp.active, null, 4000);
+    const okEnd = await RG.waitFor(() => !__pf.replay.active, null, 4000);
     await hp.keyboard.up('Space');
     await hp.evaluate(() => { __pf.replay.off = true; });
-    check('the host\'s goal replay plays on the guest (REPLAY on screen, no skip hint there: only the host skips), and ends there when the host skips it (a tap does not, SPACE held does)',
-      okH && okG && /REPLAY/.test(tg) && !/HOLD/.test(tg) && /HOLD ENTER - SKIP/.test(th) && tapOn && okEnd,
-      `host ${okH} guest ${okG}; hint on the host ${/HOLD ENTER - SKIP/.test(th)}, on the guest ${/HOLD/.test(tg)}; after a tap ${tapOn}; ended ${okEnd}`);
+    await gp.evaluate(() => { __pf.replay.off = true; });
+    const frameOk = (c) => c.on && c.last < c.confirmed;
+    check('the goal\'s replay plays on both computers (REPLAY and the skip hint on each), every frame of it confirmed when it starts; the host\'s skip ends the guest\'s too (a tap does not, SPACE held does)',
+      okH && okG && frameOk(ch) && frameOk(cg) && /REPLAY/.test(tg) && /HOLD ENTER - SKIP/.test(th) && /HOLD/.test(tg) && tapOn && okEnd,
+      `host ${okH} guest ${okG}; last frame / confirmed host ${ch.last}/${ch.confirmed} guest ${cg.last}/${cg.confirmed}; after a tap ${tapOn}; ended ${okEnd}`);
   }
 
   // full time, nothing recorded, the rematch
@@ -717,7 +787,7 @@ try {
     // the host's panel takes ENTER from 2.0 s (6.1b: a shot at the whistle does not skip it)
     await RH.waitFor(() => __pf.match.stateT >= 2.05, null, 6000);
     await RH.press('Enter');
-    const okR = await RG.waitFor(() => __pf.app.screen === 1 && __pf.match.state !== __pf.ST.FULLTIME && __pf.match.score[0] === 0 && __pf.net.snaps.mid === 2, null, 6000);
+    const okR = await RG.waitFor(() => __pf.app.screen === 1 && __pf.match.state !== __pf.ST.FULLTIME && __pf.match.score[0] === 0 && __pf.app.rb.mid === 2, null, 6000);
     const r2 = await matchState(gp);
     check('ENTER on the host: a rematch on both (the same clubs, 0-0, a new match number)', okR && r2.info === hs.info, `${r2.info} ${r2.score}`);
   }
@@ -726,9 +796,9 @@ try {
   // guest builds the same indoor match and draws its look (CLEAR / INDOOR, the cage pitch)
   {
     const cageLook = () => ({ cage: __pf.match.cage === true, scene: __pf.scene.cage, pitch: __pf.weather.pitch,
-      cond: __pf.weather.cond.weather + '/' + __pf.weather.cond.time, mid: __pf.net.snaps.mid });
+      cond: __pf.weather.cond.weather + '/' + __pf.weather.cond.time, mid: __pf.app.rb.mid });
     await hp.evaluate(() => { __pf.startOnlineHost(Object.assign({}, __pf.app.onlineSetup, { cage: true })); });
-    const ok = await RG.waitFor(() => __pf.app.screen === 1 && __pf.net.snaps.mid === 3 && __pf.match.cage === true, null, 6000);
+    const ok = await RG.waitFor(() => __pf.app.screen === 1 && __pf.app.rb.mid === 3 && __pf.match.cage === true, null, 6000);
     await RG.frames(5);
     const gl = await gp.evaluate(cageLook), hl = await hp.evaluate(cageLook);
     await RG.pal('cage');
@@ -737,8 +807,31 @@ try {
       JSON.stringify({ gl, hl }));
     // back to grass for the rest of the suite
     await hp.evaluate(() => { __pf.startOnlineHost(Object.assign({}, __pf.app.onlineSetup, { cage: false })); });
-    const okG = await RG.waitFor(() => __pf.net.snaps.mid === 4 && __pf.match.cage === false && __pf.scene.cage === false, null, 6000);
+    const okG = await RG.waitFor(() => __pf.app.rb.mid === 4 && __pf.match.cage === false && __pf.scene.cage === false, null, 6000);
     check('...and the next start without it is grass again on the guest', okG, '');
+  }
+
+  // the snapshot mode (ONLINE_MODE 'snap', the fallback): the host runs the match, the guest shows it
+  {
+    await hp.evaluate(() => { __pf.app.onlineMode = 'snap'; __pf.startOnlineHost(__pf.app.onlineSetup); });
+    const mid = await hp.evaluate(() => __pf.app.onlineMid);
+    const ok = await RG.waitFor((mid) => __pf.app.screen === 1 && __pf.net.snaps.mid === mid && __pf.app.rb === null, mid, 6000);
+    await RH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 8000);
+    const f0 = await hp.evaluate(() => __pf.app.frames);
+    const s0 = await gp.evaluate(() => __pf.net.snaps.got), i0 = await hp.evaluate(() => __pf.net.remote.got);
+    await gp.keyboard.down('KeyD');
+    await sleep(1000);
+    const held = await hp.evaluate(() => ({ mx: __pf.input.slots[1].mx, c1: __pf.match.teams[1].ctrl === __pf.input.slots[1], rb: __pf.app.rb }));
+    await gp.keyboard.up('KeyD');
+    const s1 = await gp.evaluate(() => __pf.net.snaps.got), i1 = await hp.evaluate(() => __pf.net.remote.got);
+    const f1n = await hp.evaluate(() => __pf.app.frames);
+    const h = await matchState(hp), g = await matchState(gp);
+    check('the snapshot mode still plays (__pf.app.onlineMode \'snap\': the start says so): a snapshot each host frame reaches the guest, its input the host (RIGHT held: team 1\'s slot mx 1), the same clubs and clock',
+      ok && held.rb === null && held.c1 && held.mx === 1 && s1 - s0 >= 0.8 * (f1n - f0) && s1 - s0 > 10 && i1 - i0 > 5 && h.info === g.info && Math.abs(h.time - g.time) < 0.5,
+      `snapshots +${s1 - s0} in ${f1n - f0} host frames, inputs +${i1 - i0}, mx ${held.mx}`);
+    await hp.evaluate(() => { __pf.app.onlineMode = 'rollback'; __pf.startOnlineHost(__pf.app.onlineSetup); });
+    const mid2 = await hp.evaluate(() => __pf.app.onlineMid);
+    await RG.waitFor((mid) => __pf.app.rb !== null && __pf.app.rb.mid === mid, mid2, 6000);
   }
 
   // a shoot-out online (the host's SHOOT-OUTS on): a level match at full time goes to penalties on
@@ -746,16 +839,19 @@ try {
   {
     await hp.evaluate(() => { __pf.settings.drawPens = true; __pf.app.onlineHalf = 3; __pf.startOnlineHost(__pf.app.onlineSetup); });
     const mid = await hp.evaluate(() => __pf.app.onlineMid);
-    const okStart = await RG.waitFor((mid) => __pf.net.snaps.mid === mid && __pf.match.pens === true && __pf.match.pk !== null, mid, 6000);
+    const okStart = await RG.waitFor((mid) => __pf.app.rb.mid === mid && __pf.match.pens === true && __pf.match.pk !== null, mid, 6000);
     // to full time, level, then to the guest's first kick (team 1) being placed
     const toKick = (kt) => hp.evaluate(async (kt) => {
       const { ST } = __pf, m = __pf.match, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
       let g = 0;
-      while (!(m.state === ST.PENS && m.pk.kt === kt && m.pk.phase === 0) && g++ < 8000) {
-        m.skip = true;
-        if (m.half === 2 && m.state === ST.PLAY && m.time < 0.5) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
-        __pf.step(1);
-        if (g % 30 === 0) await frame();
+      while (!(m.state === ST.PENS && m.pk.kt === kt && m.pk.phase === 0) && g++ < 400) {
+        // (20 ticks at a time, then a rebase; level at the second half's kick-off)
+        __pf.rb.until((m) => {
+          m.skip = true;
+          if (m.half === 2 && m.state === ST.PLAY && m.time < 0.5) { const hi = Math.max(m.score[0], m.score[1]); m.score[0] = hi; m.score[1] = hi; }
+          return m.state === ST.PENS && m.pk.kt === kt && m.pk.phase === 0;
+        }, 20);
+        await frame();
       }
       return { state: m.state, kt: m.pk.kt, n: m.pk.n, taken: Array.from(m.pk.taken) };
     }, kt);
@@ -769,7 +865,7 @@ try {
     await sleep(350);
     await gp.keyboard.down('KeyJ');
     await sleep(300);
-    const mid1 = await hp.evaluate(() => { const pk = __pf.match.pk; return { aim: pk.aimY, charging: pk.taker.charging, charge: pk.taker.charge, humanT: pk.humanT, slot: pk.slotT === __pf.input.slots[1] }; });
+    const mid1 = await hp.evaluate(() => { const pk = __pf.match.pk; return { aim: pk.aimY, charging: pk.taker.charging, charge: pk.taker.charge, humanT: pk.humanT, slot: pk.slotT === __pf.match.teams[1].ctrl }; });
     await RG.frames(3);
     const tgAim = await RG.litTexts();
     const gAim = await gp.evaluate(() => ({ aim: __pf.match.pk.aimY, humanT: __pf.match.pk.humanT, kt: __pf.match.pk.kt }));
@@ -792,7 +888,7 @@ try {
     await sleep(60);
     await gp.keyboard.press('Space');
     const okDive = await RH.waitFor(() => __pf.match.pk.dived === true, null, 2000);
-    const dive = await hp.evaluate(() => { const pk = __pf.match.pk, k = pk.keeper; return { dived: pk.dived, humanK: pk.humanK, slot: pk.slotK === __pf.input.slots[1], keeper: k.gi, state: k.state, vy: k.vy }; });
+    const dive = await hp.evaluate(() => { const pk = __pf.match.pk, k = pk.keeper; return { dived: pk.dived, humanK: pk.humanK, slot: pk.slotK === __pf.match.teams[1].ctrl, keeper: k.gi, state: k.state, vy: k.vy }; });
     await RG.frames(2);
     await RG.pal('pens-guest-dive');
     await hp.keyboard.up('KeyJ');
@@ -800,15 +896,17 @@ try {
     await gp.keyboard.up('KeyS');
     await RH.waitFor((n) => __pf.match.pk.taken[0] > n || __pf.match.state !== __pf.ST.PENS, at2.taken[0], 5000);
     const res2 = await hp.evaluate(() => ({ saved: __pf.match.pk.saved, scored: __pf.match.pk.scored }));
-    check('shoot-out online: the guest keeps goal for the host\'s kick: DOWN + PASS (once the taker has started) dives its keeper (team 1\'s) on the host',
-      okAim2 && okDive && dive.dived && dive.humanK && dive.slot && dive.keeper === 5 && dive.state === 4,
+    check('shoot-out online: the guest keeps goal for the host\'s kick: DOWN + PASS (once the taker has started) dives its keeper (team 1\'s) on the host (diving, or up again: the host learns of it a link delay later)',
+      okAim2 && okDive && dive.dived && dive.humanK && dive.slot && dive.keeper === 5 && (dive.state === 4 || dive.state === 2),
       JSON.stringify({ dive, res2 }));
     // to the end (the CPU takes both sides' remaining kicks, so it is quick): the result on both
+    // (rollback: both computers' matches hand the kicks to the CPU, the guest's first)
+    await gp.evaluate(() => { const m = __pf.match; m.teams[0].ctrl = null; m.teams[1].ctrl = null; });
     await hp.evaluate(async () => {
       const { ST } = __pf, m = __pf.match, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
       m.teams[0].ctrl = null; m.teams[1].ctrl = null;
       let g = 0;
-      while (!(m.state === ST.FULLTIME && m.pensDone) && g++ < 30000) { __pf.step(2); if (g % 30 === 0) await frame(); }
+      while (!(m.state === ST.FULLTIME && m.pensDone) && g++ < 1000) { __pf.rb.until((m) => m.state === ST.FULLTIME && m.pensDone, 60); await frame(); }
     });
     const okEnd = await RG.waitFor(() => __pf.match.state === __pf.ST.FULLTIME && __pf.match.pensDone && __pf.match.stateT > 1.7, null, 8000);
     await RG.frames(5);
@@ -830,26 +928,38 @@ try {
   {
     await hp.evaluate(() => { __pf.app.onlineHalf = 120; __pf.startOnlineHost(__pf.app.onlineSetup); });
     const mid = await hp.evaluate(() => __pf.app.onlineMid);
-    const okStart = await RG.waitFor((mid) => __pf.net.snaps.mid === mid && __pf.match.fouls !== null && __pf.match.pk !== null, mid, 6000);
+    const okStart = await RG.waitFor((mid) => __pf.app.rb.mid === mid && __pf.match.fouls !== null && __pf.match.pk !== null, mid, 6000);
     const hostFouls = await hp.evaluate(() => __pf.match.fouls !== null);
-    const ev0 = await gp.evaluate(() => __pf.guestEvCount[14]);
+    const ev0 = await gp.evaluate(() => __pf.rb.ev[14]);
     const fk = await hp.evaluate(() => __pf.forceFoul(false, 0));
     const okFk = await RG.waitFor(() => __pf.match.state === __pf.ST.DEAD && __pf.match.restart.kind === 1, null, 3000);
     await RG.frames(3);
     const tfk = await RG.texts();
-    const gf = await gp.evaluate(() => ({ ev: __pf.guestEvCount[14], fouls: Array.from(__pf.match.fouls) }));
+    const gf = await gp.evaluate(() => ({ ev: __pf.rb.ev[14], fouls: Array.from(__pf.match.fouls) }));
     const hf = await hp.evaluate(() => Array.from(__pf.match.fouls));
     await RG.pal('free-kick');
-    check('fouls online: the start says fouls (the host\'s FOULS); a foul on the host: the FREE KICK call on the guest, EV.FOUL reaches it (the whistle), the foul counts match',
+    check('fouls online: the start says fouls (the host\'s FOULS); a foul on the host: the FREE KICK call on the guest, EV.FOUL presented there (the whistle), the foul counts match',
       okStart && hostFouls && fk && okFk && /FREE KICK/.test(tfk) && gf.ev >= ev0 + 1 && gf.fouls.join() === hf.join() && hf[1] >= 1,
       `events ${ev0}->${gf.ev}, fouls host ${hf} guest ${gf.fouls}`);
+    // the free kick's set-up and whistle on the guest (docs/specs/prio-3-free-kicks.md): the ball on
+    // the host's spot, the host's taker on it, the guest's copy of the fouling side out of the
+    // 40 px circle, the short FREE KICK - PASS OR SHOOT line (the host's human takes it)
+    const okReady = await RG.waitFor(() => { const m = __pf.match; return m.state === __pf.ST.DEAD && m.restart.kind === 1 && m.stateT >= 2.1 && m.ball.owner !== null; }, null, 6000);
+    await RG.frames(3);
+    const tready = await RG.texts();
+    const gset = await gp.evaluate(() => { const m = __pf.match, b = m.ball; let near = 99; for (const q of m.teams[1].players) near = Math.min(near, Math.hypot(q.x - b.x, q.y - b.y)); return { near, bx: b.x, by: b.y, owner: b.owner ? b.owner.team.idx : -1 }; });
+    const hset = await hp.evaluate(() => { const m = __pf.match; return { rx: m.restart.x, ry: m.restart.y, dead: m.state === __pf.ST.DEAD }; });
+    await RG.pal('free-kick-ready');
+    check('fouls online: the guest sees the free kick\'s set-up and whistle: the ball on the host\'s spot with the host\'s taker on it, no opponent within 40 px, the FREE KICK - PASS OR SHOOT line',
+      okReady && hset.dead && /FREE KICK - PASS OR SHOOT/.test(tready) && Math.hypot(gset.bx - hset.rx, gset.by - hset.ry) < 1 && gset.owner === 0 && gset.near >= 39,
+      `ball ${gset.bx.toFixed(1)},${gset.by.toFixed(1)} (spot ${hset.rx.toFixed(1)},${hset.ry.toFixed(1)}), nearest opponent ${gset.near.toFixed(1)} px`);
     // a penalty for the guest's side (team 1 fouled in team 0's area): the guest takes it
     const pen = await hp.evaluate(() => __pf.forceFoul(true, 1));
     const okCall = await RG.waitFor(() => __pf.match.state === __pf.ST.DEAD && __pf.match.restart.kind === 2, null, 3000);
     await RG.frames(2);
     const tcall = await RG.texts();
     const okSet = await RH.waitFor(() => __pf.match.state === __pf.ST.PENALTY && __pf.match.pk.phase === 1, null, 6000);
-    const set = await hp.evaluate(() => { const pk = __pf.match.pk; return { kt: pk.kt, humanT: pk.humanT, slot: pk.slotT === __pf.input.slots[1], end: pk.end }; });
+    const set = await hp.evaluate(() => { const pk = __pf.match.pk; return { kt: pk.kt, humanT: pk.humanT, slot: pk.slotT === __pf.match.teams[1].ctrl, end: pk.end }; });
     await gp.keyboard.down('KeyS');
     await sleep(350);
     await gp.keyboard.down('KeyJ');
@@ -874,57 +984,55 @@ try {
     await sleep(60);
     await gp.keyboard.press('Space');
     const okDive = await RH.waitFor(() => __pf.match.pk.dived === true, null, 2000);
-    const dive = await hp.evaluate(() => { const pk = __pf.match.pk, k = pk.keeper; return { kt: pk.kt, dived: pk.dived, humanK: pk.humanK, slot: pk.slotK === __pf.input.slots[1], keeper: k.gi, state: k.state }; });
+    const dive = await hp.evaluate(() => { const pk = __pf.match.pk, k = pk.keeper; return { kt: pk.kt, dived: pk.dived, humanK: pk.humanK, slot: pk.slotK === __pf.match.teams[1].ctrl, keeper: k.gi, state: k.state }; });
     await RG.frames(2);
     const tkp = await RG.litTexts();
     await RG.pal('penalty-guest-keeper');
     await hp.keyboard.up('KeyJ');
     await gp.keyboard.up('KeyW');
     await RH.waitFor(() => __pf.match.state !== __pf.ST.PENALTY, null, 4000);
-    check('fouls online: a penalty against the guest\'s side - its keeper (team 1\'s) dives through its keys (UP + PASS once the host\'s taker has started)',
-      pen2 && okSet2 && okDive && dive.kt === 0 && dive.dived && dive.humanK && dive.slot && dive.keeper === 5 && dive.state === 4 && /PASS\+UP\/DOWN DIVES/.test(tkp),
+    check('fouls online: a penalty against the guest\'s side - its keeper (team 1\'s) dives through its keys (UP + PASS once the host\'s taker has started; diving or up again on the host)',
+      pen2 && okSet2 && okDive && dive.kt === 0 && dive.dived && dive.humanK && dive.slot && dive.keeper === 5 && (dive.state === 4 || dive.state === 2) && /PASS\+UP\/DOWN DIVES/.test(tkp),
       JSON.stringify(dive));
   }
 
-  // no per-frame allocation on the host, with the guest playing
+  // no per-frame allocation on the host, with the guest playing; no desyncs; the message rate
   {
     const cdp = await H.ctx.newCDPSession(hp);
     await cdp.send('HeapProfiler.enable');
-    // Warm the JIT the way the main suite does (five matches of sim ticks with both sides'
-    // inputs mashed - the host's keys and the guest's messages - and draws), then whole frames
-    // (ticks, snapshots, drawing), then a longer match to measure in.
+    // Warm the JIT the way the main suite does (five matches of sim ticks with the host's keys
+    // mashed, and draws; rollback: the host's ticks, rebased every 600), then whole frames, then
+    // a longer match to measure in, both keyboards playing (rollbacks every second or so).
     await hp.evaluate(() => {
-      const { ST } = __pf, L = __pf.net.remote.last, dn = __pf.input.down, la = __pf.input.latch;
-      let seed = 12345;
+      const { ST } = __pf, dn = __pf.input.down, la = __pf.input.latch;
+      let seed = 12345, g = 0;
       const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
       __pf.app.onlineHalf = 0;            // full-length matches from here
+      __pf.app.tickHook = (m) => {
+        g++;
+        if (g % 20 === 0) {
+          dn[0] = dn[1] = dn[2] = dn[3] = 0;
+          if (rnd() < 0.85) dn[(rnd() * 4) | 0] = 1;
+          dn[9] = rnd() < 0.2 ? 1 : 0; if (dn[9]) la[9] = 1;
+          dn[10] = rnd() < 0.3 ? 1 : 0; if (rnd() < 0.3) la[10] = 1;
+          if (rnd() < 0.25) la[8] = 1;
+          if (rnd() < 0.1) la[28] = 1;
+        }
+        m.skip = true;
+        if ((g & 7) === 0) { __pf.scene.alpha = (g & 63) / 64; __pf.render(); }
+      };
       for (let k = 0; k < 5; k++) {
         __pf.startOnlineHost(__pf.app.onlineSetup);
-        let g = 0;
-        while (__pf.match.state !== ST.FULLTIME && g++ < 30000) {
-          if (g % 20 === 0) {
-            dn[0] = dn[1] = dn[2] = dn[3] = 0;
-            if (rnd() < 0.85) dn[(rnd() * 4) | 0] = 1;
-            dn[9] = rnd() < 0.2 ? 1 : 0; if (dn[9]) la[9] = 1;
-            dn[10] = rnd() < 0.3 ? 1 : 0; if (rnd() < 0.3) la[10] = 1;
-            if (rnd() < 0.25) la[8] = 1;
-            if (rnd() < 0.1) la[28] = 1;
-            L[1] = Math.round(rnd() * 2 - 1); L[2] = Math.round(rnd() * 2 - 1);
-            L[3] = (rnd() < 0.2 ? 2 : 0) | (rnd() < 0.3 ? 4 : 0);
-            for (let j = 0; j < 4; j++) if (rnd() < 0.15) L[4 + j] = (L[4 + j] + 1) % 65536;
-          }
-          __pf.match.skip = true; __pf.step(1);
-          if ((g & 7) === 0) { __pf.scene.alpha = (g & 63) / 64; __pf.render(); }
-        }
+        for (let j = 0; j < 60 && __pf.match.state !== ST.FULLTIME; j++) __pf.rb.until((m) => m.state === ST.FULLTIME, 600);
       }
+      __pf.app.tickHook = null;
       dn.fill(0); la.fill(0);
       __pf.startOnlineHost(__pf.app.onlineSetup);
-      for (let i = 0; i < 900; i++) { if (i % 30 === 0) L[1] = -L[1] || 1; __pf.drive(1, 16.7); }
-      L.fill(0); L[0] = 2;
+      for (let i = 0; i < 900; i++) __pf.drive(1, 16.7);
       __pf.startOnlineHost(__pf.app.onlineSetup);
     });
     const hostMid = await hp.evaluate(() => __pf.app.onlineMid);
-    await RG.waitFor((mid) => __pf.net.snaps.mid >= mid, hostMid, 5000);
+    await RG.waitFor((mid) => __pf.app.rb !== null && __pf.app.rb.mid >= mid, hostMid, 5000);
     const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
     const play = async (n) => {
       for (let i = 0; i < n; i++) {
@@ -939,8 +1047,9 @@ try {
     };
     await play(16);
     // per message, sound or key (not per frame): the message handler, audio nodes, key events
+    // (and net.js send: a JSON control message, a pause or a replay skip)
     const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)') || k.startsWith('online/net.js:onMessage') ||
-      k.startsWith('online/net.js:ws.onmessage') || k.startsWith('online/snap.js:take');
+      k.startsWith('online/net.js:ws.onmessage') || k.startsWith('online/snap.js:take') || k.startsWith('online/net.js:send:');
     const windows = [];
     for (let i = 0; i < 3; i++) {
       await cdp.send('HeapProfiler.collectGarbage');
@@ -970,15 +1079,24 @@ try {
       for (const [k, v] of w.evTop) console.log(`        ${String(v).padStart(7)} B  ${k} (per message / sound / key)`);
     }
     const rates = windows.map((w) => w.perFrame).sort((a, b) => a - b);
-    const sent = await hp.evaluate(() => ({ snaps: __pf.hostSnap.sent, dropped: __pf.hostSnap.dropped }));
-    check('no per-frame allocation on the host\'s online match path (snapshots and the guest\'s input; best of three windows under 32 B/frame)',
-      rates[0] < 32, `B/frame best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; ${sent.snaps} snapshots sent`);
-    const rate = await hp.evaluate(async () => {
-      const s0 = __pf.hostSnap.sent, f0 = __pf.app.frames, t0 = performance.now();
+    const st = () => { const s = __pf.app.rb; return { rollbacks: s.rollbacks, rolled: s.rolledTicks, max: s.maxRollback, stalls: __pf.rb.stalls, desyncs: s.desyncs, checked: s.checked,
+      resyncs: s.resyncs, cur: s.cur, skipped: __pf.rb.skipped, nd: __pf.net.desyncs }; };
+    const sh = await hp.evaluate(st), sg = await gp.evaluate(st);
+    check('no per-frame allocation on the host\'s online match path (rollback: the inputs both ways, rollbacks and re-simulation; best of three windows under 32 B/frame)',
+      rates[0] < 32, `B/frame best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; host rollbacks ${sh.rollbacks} (${sh.rolled} ticks re-simulated, longest ${sh.max})`);
+    check('no desyncs in natural play (both keyboards, about a minute): every checkpoint hash compared equal on both computers',
+      sh.desyncs === 0 && sg.desyncs === 0 && sh.checked > 20 && sg.checked > 20 && sh.resyncs === 0 && sg.resyncs === 0,
+      `checkpoints compared host ${sh.checked} guest ${sg.checked}; desyncs ${sh.desyncs}/${sg.desyncs}; rollbacks host ${sh.rollbacks} (max ${sh.max}) guest ${sg.rollbacks} (max ${sg.max}); stalled frames ${sh.stalls}/${sg.stalls}; events not presented twice ${sh.skipped}/${sg.skipped}`);
+    const rateOf = (page) => page.evaluate(async () => {
+      const s = __pf.app.rb, s0 = s.sent, r0 = s.received, f0 = __pf.app.frames, t0 = performance.now();
       await new Promise((r) => setTimeout(r, 2000));
-      return { snaps: (__pf.hostSnap.sent - s0) / ((performance.now() - t0) / 1000), fps: (__pf.app.frames - f0) / ((performance.now() - t0) / 1000) };
+      const dt = (performance.now() - t0) / 1000;
+      return { sent: (s.sent - s0) / dt, got: (s.received - r0) / dt, fps: (__pf.app.frames - f0) / dt };
     });
-    check('the host sends a snapshot every frame up to 60 a second', rate.snaps > 0.85 * Math.min(rate.fps, 60) && rate.snaps < 64, `${f1(rate.snaps)} snapshots/s at ${f1(rate.fps)} fps`);
+    const [rh, rg] = await Promise.all([rateOf(hp), rateOf(gp)]);
+    check('the inputs go both ways at about 60 messages a second each way (one a frame with a new tick, never more than the 60 ticks a second)',
+      rh.sent > 0.85 * Math.min(rh.fps, 60) && rh.sent < 62 && rg.sent > 0.85 * Math.min(rg.fps, 60) && rg.sent < 62 && rh.got > 45 && rg.got > 45,
+      `host sends ${f1(rh.sent)}/s (gets ${f1(rh.got)}) at ${f1(rh.fps)} fps, guest ${f1(rg.sent)}/s (gets ${f1(rg.got)}) at ${f1(rg.fps)} fps`);
     await cdp.detach();
   }
 
@@ -1049,14 +1167,14 @@ try {
     await RG.frames(10);
     const hm = await hp.evaluate(() => {
       const m = __pf.match, t = m.teams[0];
-      return { engine: m.mode, app: __pf.app.mode, c1: t.ctrl === __pf.input.slots[0], c2: t.h2.ctrl === __pf.input.slots[1], cpu: m.teams[1].ctrl === null,
+      return { engine: m.mode, app: __pf.app.mode, c1: t.ctrl === __pf.rbSlots[0], c2: t.h2.ctrl === __pf.rbSlots[1], cpu: m.teams[1].ctrl === null,
         info: m.info.map((x) => x.name).join('-'), coop: __pf.app.onlineSetup.coop, fouls: m.fouls !== null, two: __pf.input.twoPlayer };
     });
     const gm = await gp.evaluate(() => {
       const m = __pf.match, t = m.teams[0];
       return { coop: t.h2.ctrl !== null, cpu: m.teams[1].ctrl === null, info: m.info.map((x) => x.name).join('-'), hud: __pf.app.hudSide, fouls: m.fouls !== null };
     });
-    check('TOGETHER kick-off: the host runs the engine\'s co-op (mode 1p, its keys P1, the guest\'s slot team 0\'s second human, team 1 the CPU); the guest builds the same (start says coop)',
+    check('TOGETHER kick-off: both computers run the engine\'s co-op (mode 1p, the host P1, the guest team 0\'s second human, team 1 the CPU; start says coop)',
       okK && hm.engine === '1p' && hm.app === 'online' && hm.c1 && hm.c2 && hm.cpu && hm.coop === true && !hm.two && gm.coop && gm.cpu && gm.info === hm.info && gm.hud === -1 && gm.fouls === hm.fouls,
       JSON.stringify({ hm, gm }));
     // the guest's HUD at kick-off (both forwards near the centre): P1's WHITE marker, its own
@@ -1098,7 +1216,7 @@ try {
     await hp.evaluate(() => {
       const w = window.__co = { v1: 0, v2: 0, n1: 0, n2: 0 };
       __pf.app.tickHook = (m) => {
-        const t = m.teams[0], s0 = __pf.input.slots[0], s1 = __pf.input.slots[1];
+        const t = m.teams[0], s0 = t.ctrl, s1 = t.h2.ctrl;      // (the inputs as the host's match used them)
         if (s1.mx > 0.5) { w.v2 += t.players[t.h2.selected].vx; w.n2++; }
         if (s0.mx < -0.5) { w.v1 += t.players[t.selected].vx; w.n1++; }
       };
@@ -1146,7 +1264,7 @@ try {
   // the protocol check: another build on the other computer
   {
     // (a) a guest page with another protocol number: both screens say it and leave the room
-    await gp.evaluate(() => { __pf.net.protocol = 3; });
+    await gp.evaluate((v) => { __pf.net.protocol = v; }, PROTOCOL + 1);
     await RH.toOnline();
     await RH.press('Enter');
     await RH.waitFor(() => __pf.net.status === 'room');
@@ -1162,11 +1280,11 @@ try {
     const nh = await RH.ui(), ng = await RG.ui();
     await RH.pal('version-host');
     await RG.pal('version-guest');
-    check('protocol: a guest of another build (its number 3, the host\'s 2): both screens say UPDATE THE GAME ON BOTH COMPUTERS (RELOAD THE PAGE ON BOTH; which has the older copy) and leave the room',
+    check(`protocol: a guest of another build (its number ${PROTOCOL + 1}, the host's ${PROTOCOL}): both screens say UPDATE THE GAME ON BOTH COMPUTERS (RELOAD THE PAGE ON BOTH; which has the older copy) and leave the room`,
       okH && okG && /UPDATE THE GAME/.test(th) && /ON BOTH COMPUTERS/.test(th) && /RELOAD THE PAGE ON BOTH/.test(th) && /THIS COMPUTER HAS THE OLDER COPY/.test(th) &&
       /UPDATE THE GAME/.test(tg) && /ON BOTH COMPUTERS/.test(tg) && /THE OTHER COMPUTER HAS AN OLDER COPY/.test(tg) && nh.status === 'idle' && ng.status === 'idle' &&
       nh.app === 7 && ng.app === 7, `host ${nh.screen}/${nh.status} guest ${ng.screen}/${ng.status}`);
-    await gp.evaluate(() => { __pf.net.protocol = 2; });
+    await gp.evaluate((v) => { __pf.net.protocol = v; }, PROTOCOL);
     await RH.press('Enter'); await RG.press('Enter');
     const back = (await RH.ui()).screen === 'menu' && (await RG.ui()).screen === 'menu';
     // (b) an older build hosting (a raw client sending what Phase 5's host sent: no hi, hello first)
@@ -1183,8 +1301,8 @@ try {
     const okOld = await RG.waitFor(() => __pf.online.screen === 'version', null, 4000);
     const leftA = await A.wait((m) => m.t === 'left', 3000);
     const tOld = await RG.texts();
-    check('protocol: an older build hosting (no hi, its hello first): the guest says UPDATE THE GAME ON BOTH COMPUTERS (the other has the older copy) and leaves (the old host is told left); the guest had said hi with 2',
-      back && room && joined && hi && hi.v === 2 && okOld && leftA && /UPDATE THE GAME/.test(tOld) && /THE OTHER COMPUTER HAS AN OLDER COPY/.test(tOld),
+    check(`protocol: an older build hosting (no hi, its hello first): the guest says UPDATE THE GAME ON BOTH COMPUTERS (the other has the older copy) and leaves (the old host is told left); the guest had said hi with ${PROTOCOL}`,
+      back && room && joined && hi && hi.v === PROTOCOL && okOld && leftA && /UPDATE THE GAME/.test(tOld) && /THE OTHER COMPUTER HAS AN OLDER COPY/.test(tOld),
       `joined ${!!joined} hi ${JSON.stringify(hi)} left ${!!leftA}`);
     await RG.press('Enter');
     // (c) an older build joining: it says nothing until the host's pick; the host gives up after 3 s
@@ -1203,8 +1321,8 @@ try {
     const leftB = await B.wait((m) => m.t === 'left', 3000);
     const tSil = await RH.texts();
     await RH.pal('version-old-guest');
-    check('protocol: an older build joining (silent: Phase 5\'s guest waits for the host\'s pick): the host, which said hi and hello with 2, says UPDATE THE GAME ON BOTH COMPUTERS after about 3 s and leaves',
-      jB && hiB && hiB.v === 2 && helloB && helloB.v === 2 && okSil && ms > 1500 && ms < 6000 && leftB && /UPDATE THE GAME/.test(tSil),
+    check(`protocol: an older build joining (silent: Phase 5's guest waits for the host's pick): the host, which said hi and hello with ${PROTOCOL}, says UPDATE THE GAME ON BOTH COMPUTERS after about 3 s and leaves`,
+      jB && hiB && hiB.v === PROTOCOL && helloB && helloB.v === PROTOCOL && okSil && ms > 1500 && ms < 6000 && leftB && /UPDATE THE GAME/.test(tSil),
       `after ${ms} ms, left ${!!leftB}`);
     await hp.evaluate(() => __pf.title()); await gp.evaluate(() => __pf.title());
   }
@@ -1292,7 +1410,7 @@ try {
     const tmh = await RCH.litTexts(), tmg = await RCG.litTexts();
     await RCH.pal('host-mode');
     await RCG.pal('guest-mode');
-    check('static site + relay: the guest joins through the relay; the version check passes on both (paired, the other side\'s protocol 2); the mode screens show PING n MS',
+    check(`static site + relay: the guest joins through the relay; the version check passes on both (paired, the other side's protocol ${PROTOCOL}); the mode screens show PING n MS`,
       okM && vH.st === 'paired' && vH.v === vH.p && vG.st === 'paired' && vG.v === vG.p && vG.via === true && PING_RE.test(tmh) && PING_RE.test(tmg),
       JSON.stringify({ vH, vG, ping: [PING_RE.exec(tmh), PING_RE.exec(tmg)].map((m) => m && m[0]) }));
     // VERSUS: picks, the match-up, a short match
@@ -1310,20 +1428,27 @@ try {
     await RCH.press('Enter');
     const okK = await RCG.waitFor(() => __pf.app.screen === 1 && __pf.app.online === 2, null, 8000);
     await RCH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 10000);
-    const s0 = await CG.page.evaluate(() => __pf.net.snaps.got), i0 = await CH.page.evaluate(() => __pf.net.remote.got);
+    const t0 = Date.now();
+    const fr = (p) => p.evaluate(() => __pf.app.frames);
+    const fh0 = await fr(CH.page), fg0 = await fr(CG.page);
+    const s0 = await CG.page.evaluate(() => __pf.app.rb.received), i0 = await CH.page.evaluate(() => __pf.app.rb.received);
     await CG.page.keyboard.down('KeyD');
     await sleep(1200);
-    const held = await CH.page.evaluate(() => __pf.input.slots[1].mx);
+    const held = await CH.page.evaluate(() => __pf.match.teams[1].ctrl.mx);
     await CG.page.keyboard.up('KeyD');
     await sleep(300);
-    const s1 = await CG.page.evaluate(() => __pf.net.snaps.got), i1 = await CH.page.evaluate(() => __pf.net.remote.got);
-    const gd = await CG.page.evaluate(() => ({ delay: __pf.net.snaps.delay, adapt: __pf.net.snaps.adapt, jitter: __pf.net.snaps.jitter, via: __pf.net.viaCloud, inMatch: __pf.net.inMatch, mode: __pf.app.mode }));
+    const s1 = await CG.page.evaluate(() => __pf.app.rb.received), i1 = await CH.page.evaluate(() => __pf.app.rb.received);
+    const fh = (await fr(CH.page)) - fh0, fg = (await fr(CG.page)) - fg0;
+    const t1 = Date.now();
+    const gd = await CG.page.evaluate(() => ({ via: __pf.net.viaCloud, inMatch: __pf.net.inMatch, mode: __pf.app.mode, desyncs: __pf.app.rb.desyncs, checked: __pf.app.rb.checked,
+      stalls: __pf.rb.stalls, frames: __pf.app.frames, rollbacks: __pf.app.rb.rollbacks, max: __pf.app.rb.maxRollback }));
     const mh = await matchState(CH.page), mg = await matchState(CG.page);
     await RCG.pal('match');
-    check('static site + relay: a short match - snapshots reach the guest (about 60 a second) and its input the host (RIGHT held moves team 1: mx 1); same clubs and clock',
-      okK && s1 - s0 > 50 && i1 - i0 > 5 && held === 1 && mh.info === mg.info && Math.abs(mh.time - mg.time) < 1, `snapshots +${s1 - s0}, inputs +${i1 - i0}, mx ${held}, ${mh.info} / ${mg.info}`);
-    check('static site + relay: the guest\'s delay starts at 0.15 s through the cloud and adapts to the measured jitter (lower on a calm link, never under 35 ms)',
-      gd.adapt === true && gd.delay < 0.15 && gd.delay >= 0.035 && gd.jitter >= 0 && gd.via === true && gd.inMatch === true && gd.mode === 'guest', JSON.stringify(gd));
+    check('static site + relay: a short match - the inputs go both ways through the relay (a message each frame from each side; RIGHT held on the guest moves team 1 on the host: mx 1); same clubs and clock',
+      okK && s1 - s0 >= 0.6 * fh && i1 - i0 >= 0.6 * fg && s1 - s0 > 15 && i1 - i0 > 15 && held === 1 && mh.info === mg.info && Math.abs(mh.time - mg.time) < 0.5,
+      `host's +${s1 - s0} to the guest in ${fh} host frames, guest's +${i1 - i0} to the host in ${fg} guest frames (${((t1 - t0) / 1000).toFixed(2)} s), mx ${held}, ${mh.info} / ${mg.info}; guest stalled frames ${gd.stalls}, rollbacks ${gd.rollbacks} (max ${gd.max})`);
+    check('static site + relay: through the cloud (viaCloud, inMatch), no desyncs',
+      gd.via === true && gd.inMatch === true && gd.mode === 'guest' && gd.desyncs === 0, JSON.stringify(gd));
     // the guest leaves: OPPONENT LEFT on the host
     await RCG.press('Escape');
     await RCG.press('KeyQ');

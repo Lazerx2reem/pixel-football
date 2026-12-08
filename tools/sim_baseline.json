@@ -285,24 +285,24 @@
   "ticks": 17048
  },
  "fouls/1p": {
-  "hash": "8f29f667",
+  "hash": "bc872ac0",
   "score": "1-18",
-  "ticks": 17093
+  "ticks": 17183
  },
  "fouls/2p": {
-  "hash": "71cf333a",
-  "score": "2-3",
-  "ticks": 12968
+  "hash": "040c2cca",
+  "score": "2-2",
+  "ticks": 12660
  },
  "fouls/demo": {
-  "hash": "30686229",
-  "score": "0-1",
-  "ticks": 11879
+  "hash": "c0d9c463",
+  "score": "0-0",
+  "ticks": 12032
  },
  "fouls/coop": {
-  "hash": "cf3f39cc",
-  "score": "1-23",
-  "ticks": 18416
+  "hash": "e923c5e5",
+  "score": "1-17",
+  "ticks": 16903
  },
  "fouls/cage": {
   "hash": "bc083dc2",
@@ -325,9 +325,9 @@
   "ticks": 16300
  },
  "tactics/1p": {
-  "hash": "fd247df4",
-  "score": "0-13",
-  "ticks": 14974
+  "hash": "3e246904",
+  "score": "0-14",
+  "ticks": 15275
  },
  "tactics/coop": {
   "hash": "edf6084c",
@@ -345,9 +345,9 @@
   "ticks": 16584
  },
  "subs/club": {
-  "hash": "a24bf79f",
-  "score": "1-16",
-  "ticks": 16089
+  "hash": "68f4c9f5",
+  "score": "1-14",
+  "ticks": 15764
  },
  "subs/1p": {
   "hash": "21da72a5",
