@@ -615,15 +615,23 @@ games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay
 4. Both see the match-up; the host chooses the weather, the time of day and the pitch (grass
    or the cage) and kicks off.
 
-- **Playing.** The host's computer runs the match. The friend's screen shows it a moment
-  behind: it starts at a tenth of a second on the same Wi-Fi (0.15 s through the relay), then
-  measures how evenly the updates arrive and keeps just enough buffer for that (35-250 ms;
-  usually 50-100 ms on a good connection). The friend's screen sends the
-  friend's keys back, so each of you plays with player 1's controls on your own device: the
-  keyboard (WASD or the arrows), a pad, or touch. The lobby shows the connection's round trip
-  (PING 48 MS). The host's goal replays play on both screens. Together, the host is P1 (the
-  WHITE marker with a 1) and the friend P2 (YELLOW, with a 2), as when two play together on
-  one computer.
+- **Playing.** Both devices run the match, so your own player answers your keys at once,
+  the same as playing on one computer, for the host and the friend alike. Each device sends
+  its player's input to the other one 60 times a second. Until the other player's input
+  arrives, a device assumes they are still doing what they were doing. When their real input
+  turns out different, the match quietly corrects itself ("rollback").
+  - On a good connection you will not notice. On a slow one, the other player's runner may
+    sometimes jump a step.
+  - If the other device falls more than 0.2 s behind, the match waits for it, and after half
+    a second shows WAITING FOR THE OTHER PLAYER.
+  - The two matches compare notes twice a second. If they ever differ (two browsers can round
+    a number differently), the host's match puts the friend's right.
+
+  Each of you plays with player 1's controls on your own device: the keyboard (WASD or the
+  arrows), a pad, or touch. The lobby shows the connection's round trip (PING 48 MS). Goal
+  replays (the host's REPLAYS setting) play on both screens, and either of you can skip them.
+  Half-time can be skipped by either of you. Together, the host is P1 (the WHITE marker with
+  a 1) and the friend is P2 (YELLOW, with a 2), as when two play together on one computer.
 - **Shoot-outs and fouls** follow the host's settings (**SHOOT-OUTS**, **FOULS**). A level
   match goes to penalties on both screens, and each of you takes your own kicks and keeps your
   own goal with your keys (together, you share your side's kicks and saves as on one
@@ -704,8 +712,9 @@ leaving checks against it.
    push: the website then plays online with nothing to run.
 
 **The free plan's limits** (Workers Free: 100,000 Durable Object requests and 13,000 GB-s a
-day) come to about 6 hours of online matches a day in total, across everyone using the
-relay. Past that, new connections fail until 00:00 UTC and the game says CAN'T REACH THE GAME
+day; WebSocket messages count 20 to a request) come to about 4.5 hours of online matches a
+day in total, across everyone using the relay. A match sends about 120 messages a second
+through it: 60 each way, one per tick. Past that, new connections fail until 00:00 UTC and the game says CAN'T REACH THE GAME
 SERVER; `npm run server` still works on a Wi-Fi.
 
 ## Deploy to GitHub Pages
@@ -751,10 +760,13 @@ src/
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
   online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to a relay (the page's
-                 own server, else the cloud relay) and the protocol check, snap.js the host's
-                 snapshots (the replay frame layout + HUD
-                 + co-op, shoot-out, penalty and foul fields + events, 60 a second, binary) and
-                 the guest's input, ui.js / screens.js the lobby (VERSUS / TOGETHER VS CPU)
+                 own server, else the cloud relay) and the protocol check; rollback.js both
+                 computers run the match (numbered inputs both ways, prediction, rollback and
+                 re-simulation, the stall, time sync, state hashes and the host's resync);
+                 state.js the match state codec it saves, restores and resyncs with; snap.js
+                 the older snapshot mode (ONLINE_MODE 'snap' in main.js: the host's snapshots,
+                 60 a second, and the guest's input); ui.js / screens.js the lobby (VERSUS /
+                 TOGETHER VS CPU)
   sim/           the game itself, no DOM or GL (runs under Node for the balance test)
     match.js     rules, players, ball physics
     pens.js      penalty shoot-outs (opt-in: cup ties, the SHOOT-OUTS setting) and a
@@ -823,6 +835,8 @@ tools/
   career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
   ws_test.mjs          the online server's WebSocket framing (npm run test:ws)
   snap_test.mjs        online play's snapshot layout, the protocol check and net.js's connection, under Node (npm run test:snap)
+  rollback_test.mjs    online rollback under Node: the state codec (coverage, round trips, hidden classes), two peers through a fake link, stalls, desync recovery, time sync, cost (npm run test:rollback)
+  rollback_modes.mjs   its match modes and seeded human-like inputs
   relay_test.mjs       the cloud relay under Node with fakes of the Workers runtime (npm run test:relay; --live <ws url>)
   online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
   playtest_career.mjs  headless browser run through every career screen
@@ -908,6 +922,7 @@ npm run test:saves               # save files: export, import, refusals, rollbac
 npm run test:music               # the title and menu music; writes .playtest/music/title.wav and menus.wav
 npm run test:ws                  # the online server's WebSocket framing, under a second
 npm run test:snap                # online play's snapshots (co-op, shoot-outs, fouls), the protocol check, net.js's relays and ping
+npm run test:rollback            # online rollback: the state codec, two peers through a fake link, desync recovery, cost (Node, about a minute)
 npm run test:relay               # the cloud relay (relay/) under Node, no network, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
 npm run icons                    # re-render icons/ (only when the art changes)
@@ -957,7 +972,7 @@ prompts, costs and the log of every generation.
 - No offside, and restarts other than free kicks are simple resets, by design. Fouls are
   lenient and give no cards (the FOULS setting turns them off).
 - Online play is for two players. It goes through the cloud relay once it is deployed (its
-  free plan allows about 6 hours of matches a day in total); until then, and on a Wi-Fi with
+  free plan allows about 4.5 hours of matches a day in total); until then, and on a Wi-Fi with
   no internet, the host's computer runs `npm run server` (see Online).
 - Career mode has injuries, suspensions (from bookings drawn after each match, not shown
   as cards on the pitch), contracts and a youth academy, but no loans and no substitutions
