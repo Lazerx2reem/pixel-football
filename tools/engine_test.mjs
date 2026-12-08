@@ -2821,6 +2821,8 @@ function drivePro(m, team, pro, slot, st) {
       while (m.state !== ST.FULLTIME && g++ < 60 * 900) {
         if (m.state === ST.HALFTIME) m.skip = true;
         stepMatch(m);
+        // (both sides may change in the same tick: the HUD note then shows the later one, side 1)
+        const both = m.tactics.cur[0] !== cur[0] && m.tactics.cur[1] !== cur[1];
         for (let t = 0; t < 2; t++) {
           if (m.tactics.cur[t] === cur[t]) continue;
           const hs = m.halfSeconds, played = (m.half === 1 ? 0 : 0.5) + (hs - m.time) / hs * 0.5, d = m.score[t] - m.score[1 - t];
@@ -2828,7 +2830,7 @@ function drivePro(m, team, pro, slot, st) {
           if (k === 2) { att++; if (!(played >= TACTIC.lateFrom && d < 0)) wrong++; }
           else if (k === 0) { def++; if (!(played >= TACTIC.holdFrom && d === 1)) wrong++; }
           else wrong++;
-          if (m.tactics.note[0] !== t || m.tactics.note[1] !== k || m.tactics.note[2] !== m.tick) wrong++;
+          if (m.tactics.note[2] !== m.tick || (m.tactics.note[0] === t ? m.tactics.note[1] !== k : !(both && t === 0))) wrong++;
           cur[t] = k;
         }
       }
@@ -3522,6 +3524,20 @@ function drivePro(m, team, pro, slot, st) {
     const quick = 100 - pct(claimLong, claimN);
     need(worst >= 90 && quick >= 97, `loose balls: the nearest AI player (or a human's player nearer) is on a slow loose ball in >= 90% of ticks for every side (${parts.join(', ')}); ` +
       `${quick.toFixed(1)}% of ${claimN} loose balls owned within 1.5 s (>= 97%)`);
+  }
+  // support and the defenders moving up: the all-AI sides (demo and the club proxy, both sides).
+  // Before the change: ahead 0.66, >=2 7%, box 2%, bunch 11%, defenders' slope 0.36, adv 0.31.
+  {
+    const A = newAcc();
+    for (const kind of ['demo', 'proxy']) { addAcc(A, S[kind][0]); addAcc(A, S[kind][1]); }
+    const ahead = A.ahead / A.supT, two = pct(A.ahead2, A.supT), box = pct(A.box, A.ftT), bunch = pct(A.bunch, A.setT);
+    const slope = slopeOf(A), dadv = A.defAdv / A.defN, back = pct(A.back, A.supT);
+    need(ahead >= 0.85 && two >= 15 && box >= 10 && bunch <= 14,
+      `support, the carrier past halfway: ${ahead.toFixed(2)} mates within 120 px level or ahead (>= 0.85), two or more in ${two.toFixed(1)}% of ticks (>= 15%), ` +
+      `a mate within 75 px of goal in ${box.toFixed(1)}% of final-third ticks (>= 10%), two outfielders within 22 px in ${bunch.toFixed(1)}% of settled ticks (<= 14%)`);
+    need(slope >= 0.48 && dadv >= 0.38 && back >= 90,
+      `defenders move up: their mean position follows the ball at slope ${slope.toFixed(2)} (>= 0.48), at ${dadv.toFixed(3)} of the pitch with the carrier past halfway (>= 0.38), ` +
+      `one mate kept >= 67 px behind the carrier in ${back.toFixed(1)}% of those ticks (>= 90%)`);
   }
   report('x', ok && nanSeen === 0, `team AI: ${R.join('; ')}`);
 }

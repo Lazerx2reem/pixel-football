@@ -35,6 +35,9 @@ const OUT = 23;                  // out: segDist() / nearestOpp() distance
 // the opt-in `stamina`) included, so the AI's predictions use a tired player's real pace.
 const GA = 24, GK = 25, WSPD = 26;
 let _pass = null;
+// Support roles for this tick (supportRoles; docs/specs/prio-2-team-ai.md 2): the anchor kept
+// back, the runner arriving for the strike, the link offering the short pass (null: none).
+let _anc = null, _run = null, _lnk = null;
 
 const DR_N = 7;
 const DR_COS = new Float32Array(DR_N), DR_SIN = new Float32Array(DR_N);
@@ -393,14 +396,80 @@ function keeperThink(m, team, opp, p, dt) {
 }
 
 // ---- off the ball -----------------------------------------------------------
+// Our outfielder `owner` has the ball: give the other outfielders the AI plays (not a human's
+// player, not one out of a drill) a support role each -> _anc / _run / _lnk. The anchor is the
+// deeper of the two defenders not on the ball; of the rest, the more advanced is the runner and
+// the other the link (one left alone: the runner past halfway, else the link). No memory: once
+// given, the roles pull the players apart, so they hold.
+function supportRoles(team, owner, human, human2) {
+  const side = team.side, ps = team.players;
+  let a = null;
+  for (let i = 1; i < 3; i++) {
+    const p = ps[i];
+    if (p === owner || i === human || i === human2 || p.off) continue;
+    if (a === null || (p.x - a.x) * side < 0) a = p;
+  }
+  let r = null, l = null;
+  for (let i = 1; i < 5; i++) {
+    const p = ps[i];
+    if (p === owner || p === a || i === human || i === human2 || p.off) continue;
+    if (r === null) r = p;
+    else if ((p.x - r.x) * side > 0) { l = r; r = p; } else l = p;
+  }
+  if (r !== null && l === null && (owner.x - ownGoalX(team)) * side < FIELD.w * 0.5) { l = r; r = null; }
+  _anc = a; _run = r; _lnk = l;
+}
+
+// The role spot of p (role 1 anchor, 2 runner, 3 link) around the carrier: -> S[TX], S[TY].
+// Needs home(team, p.idx) in S[HX] (the runner never goes deeper than his formation spot).
+function roleSpot(team, opp, p, carrier, role) {
+  const side = team.side, own = ownGoalX(team), W = FIELD.w, sk = team.skill;
+  const cadv = (carrier.x - own) * side / W;
+  let adv, y;
+  if (role === 1) {
+    // one covering player back: behind the carrier (closer with an attacking tactic: its push),
+    // goal side of their most advanced outfielder, central and leaning to the ball's side
+    adv = cadv - TEAMAI.anchorGap + (sk.push - FORMATION.attackPush) * TEAMAI.pushK;
+    let od = 1;
+    for (let i = 1; i < 5; i++) { const o = opp.players[i]; const oa = (o.x - own) * side / W; if (oa < od) od = oa; }
+    if (adv > od - TEAMAI.anchorOpp) adv = od - TEAMAI.anchorOpp;
+    adv = Math.min(Math.max(adv, TEAMAI.anchorMin), TEAMAI.anchorMax);
+    y = FIELD.cy + (carrier.y - FIELD.cy) * TEAMAI.anchorY;
+  } else if (role === 2) {
+    // arriving for the strike: ahead of the carrier in the other channel (a central carrier: the
+    // side he is on, so he never runs across him), then the far side of the box once the carrier
+    // is in the final stretch
+    const away = Math.abs(carrier.y - FIELD.cy) < TEAMAI.linkMid ? (p.y >= carrier.y ? 1 : -1) : (carrier.y >= FIELD.cy ? -1 : 1);
+    if (cadv >= TEAMAI.boxFrom) {
+      adv = 1 - TEAMAI.boxX / W;
+      y = FIELD.cy + away * TEAMAI.boxY;
+    } else {
+      const hadv = (S[HX] - own) * side / W;
+      adv = Math.min(Math.max(cadv + TEAMAI.runAhead, hadv), TEAMAI.runMax);
+      y = FIELD.cy + away * TEAMAI.runY * FIELD.h;
+    }
+  } else {
+    // the short pass: a little ahead, to the inside (a central carrier: the side he is on)
+    const sgn = Math.abs(carrier.y - FIELD.cy) < TEAMAI.linkMid ? (p.y >= carrier.y ? 1 : -1) : (carrier.y > FIELD.cy ? -1 : 1);
+    adv = cadv + TEAMAI.linkX / W;
+    y = carrier.y + sgn * TEAMAI.linkY;
+  }
+  S[TX] = own + side * adv * W;
+  S[TY] = y;
+}
+
 function supportThink(m, team, opp, p, carrier, dt) {
   const a = p.ai, sk = team.skill, rng = m.rng, side = team.side;
   const own = ownGoalX(team);
+  const role = p === _anc ? 1 : p === _run ? 2 : p === _lnk ? 3 : 0;
   a.supT -= dt;
   if (a.supT <= 0) {
     a.supT = 0.35 + 0.25 * rng.next();
     S[HPH] = sk.push; home(team, p.idx);
-    const hx = S[HX], hy = S[HY];
+    let hx = S[HX], hy = S[HY];
+    // with a role (an outfielder on the ball), sample around the role spot instead
+    if (role > 0) { roleSpot(team, opp, p, carrier, role); hx = S[TX]; hy = S[TY]; }
+    const cadv = (carrier.x - own) * side / FIELD.w;
     let best = -1e9, sx = hx, sy = hy;
     for (let k = 0; k < 6; k++) {
       let cx, cy, sc = 0;
@@ -419,11 +488,17 @@ function supportThink(m, team, opp, p, carrier, dt) {
       }
       sc += Math.min(Math.max(clear, 0), 20) / 20 * 0.4;
       const advN = (cx - own) * side / FIELD.w;
-      sc += advN * 0.35;
+      if (role > 0) {
+        // stay near the role spot; the anchor stays behind the carrier
+        sc -= Math.sqrt((cx - hx) * (cx - hx) + (cy - hy) * (cy - hy)) / TEAMAI.spotK;
+        if (role === 1 && advN > cadv - TEAMAI.anchorBehind) sc -= 0.5;
+      } else {
+        sc += advN * 0.35;
+        if (p.idx === 1 && advN > S[BXN]) sc -= 0.5;      // one defender always stays behind the ball
+      }
       if (advN > 0.955) sc -= 0.4;
       const dc = Math.sqrt((cx - carrier.x) * (cx - carrier.x) + (cy - carrier.y) * (cy - carrier.y));
       if (dc < 40) sc -= 0.5; else if (dc > 190) sc -= 0.3;
-      if (p.idx === 1 && advN > S[BXN]) sc -= 0.5;      // one defender always stays behind the ball
       for (let j = 1; j < 5; j++) {
         const q = team.players[j];
         if (q === p || q === carrier) continue;
@@ -434,8 +509,25 @@ function supportThink(m, team, opp, p, carrier, dt) {
     }
     a.supX = sx; a.supY = sy;
   }
-  const d = Math.sqrt((a.supX - p.x) * (a.supX - p.x) + (a.supY - p.y) * (a.supY - p.y));
-  S[TX] = a.supX; S[TY] = a.supY; moveTo(p, d > 40, 5);
+  // with a role he moves with the carrier between picks (the spot leads by his run; not the
+  // runner's spot in the box, which is the goal's), and keeps out of the carrier's way
+  let tx = a.supX, ty = a.supY;
+  if (role > 0) {
+    if (role !== 2 || (carrier.x - own) * side < TEAMAI.boxFrom * FIELD.w) { tx += carrier.vx * TEAMAI.lead; ty += carrier.vy * TEAMAI.lead; }
+    // (clear of where he is and of where his run takes him in TEAMAI.clearT s)
+    for (let k = 0; k < 2; k++) {
+      const qx = carrier.x + carrier.vx * TEAMAI.clearT * k, qy = carrier.y + carrier.vy * TEAMAI.clearT * k;
+      const dx = tx - qx, dy = ty - qy, dd = Math.sqrt(dx * dx + dy * dy);
+      if (dd < TEAMAI.clearR) {
+        if (dd < 1) { tx = qx; ty = qy + (qy > FIELD.cy ? -TEAMAI.clearR : TEAMAI.clearR); }
+        else { tx = qx + dx / dd * TEAMAI.clearR; ty = qy + dy / dd * TEAMAI.clearR; }
+      }
+    }
+    tx = Math.min(Math.max(tx, FIELD.x0 + 10), FIELD.x1 - 10);
+    ty = Math.min(Math.max(ty, FIELD.y0 + 10), FIELD.y1 - 10);
+  }
+  const d = Math.sqrt((tx - p.x) * (tx - p.x) + (ty - p.y) * (ty - p.y));
+  S[TX] = tx; S[TY] = ty; moveTo(p, d > 40, 5);
 }
 
 function defendThink(team, opp, p, owner) {
@@ -602,7 +694,7 @@ export function thinkTeam(m, team, dt) {
   const recv = team.recv, recv2 = team.h2.recv;
   // auto-switch's loose-ball hand-over (match.js h.lchase): the player control was just handed to
   // keeps running to the ball under the AI until the human steers elsewhere (lc2: co-op's P2)
-  const lc = team.lchase, lc2 = team.h2.lchase;
+  let lc = team.lchase, lc2 = team.h2.lchase;
   // feel: the opposition carrier is the player a human controls -> our chaser jockeys him
   const ot = owner !== null ? owner.team : null;
   const jock = m.feel && theyHave && (ot.ctrl && ot.players[ot.selected] === owner ||
@@ -670,8 +762,9 @@ export function thinkTeam(m, team, dt) {
     if (g2.on && !g2.back && !theyHave && g2.to.state === PS.NORMAL && g2.to.idx !== human && g2.to.idx !== human2) chaser = g2.to;
     if (recv !== null) chaser = recv;
     if (recv2 !== null) chaser = recv2;
-    if (lc !== null) chaser = lc;
-    if (lc2 !== null) chaser = lc2;
+    // (a hand-over gives way to a mate clearly quicker to the ball: the human's player is his again)
+    if (lc !== null) { if (mate !== null && mate.ai.it < lc.ai.it - LOOSE_CLEAR) { team.lchase = null; lc = null; } else chaser = lc; }
+    if (lc2 !== null) { if (mate !== null && mate.ai.it < lc2.ai.it - LOOSE_CLEAR) { team.h2.lchase = null; lc2 = null; } else chaser = lc2; }
     // Second man: goal-side cover.
     const dxg = gx - pc.x, dyg = gy - pc.y, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
     // (A human side's cover man steps in and challenges once the ball nears our box.)
@@ -704,6 +797,8 @@ export function thinkTeam(m, team, dt) {
   team.chaser = chaser; team.cover = cover;
   S[PHASE] = weHave ? sk.push : theyHave ? -sk.drop : 0;
   S[BXN] = bxN; S[BYN] = byN;
+  _anc = null; _run = null; _lnk = null;
+  if (weHave && !owner.keeper) supportRoles(team, owner, human, human2);
 
   for (let i = 0; i < 5; i++) {
     if (i === human && team.players[i] !== recv && team.players[i] !== lc ||
@@ -722,6 +817,8 @@ export function thinkTeam(m, team, dt) {
     if (p.keeper) { keeperThink(m, team, opp, p, dt); continue; }
     if (owner === p) { carrierThink(m, team, opp, p, dt); continue; }
     a.act = ACT.NONE;
+    // without the ball: the next spell with it picks a support spot at once
+    if (!weHave) a.supT = 0;
     if (p.state !== PS.NORMAL) continue;
 
     if (p === recv || p === recv2) {

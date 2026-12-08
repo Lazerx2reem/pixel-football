@@ -16,7 +16,9 @@
 //             "ahead" = mean number of outfield mates within 120 px of the carrier and level with
 //             or ahead of him (adv >= his - 15 px); ">=2" the share of those ticks with two or more;
 //             "box" = share of final-third ticks (carrier adv >= 0.67) with a mate within 75 px of
-//             the goal he attacks; "bunch" = share of ticks with two outfielders within 22 px.
+//             the goal he attacks; "bunch" = share of the ticks the carrier has held it 0.6 s or
+//             more (the players have had time to spread) with two of the side's outfielders
+//             within 22 px of each other.
 //   defenders "def adv" = the mean adv of the side's defenders (slots 1 and 2, not the carrier)
 //             in those ticks; "slope" = least-squares slope of the defenders' mean adv on the
 //             ball's adv over every tick the side has the ball (how far they move up with it);
@@ -32,7 +34,9 @@
 //             "sit" = seconds per match the ball lies loose, slow (< 30 px/s) and on the ground,
 //             with no pass on; "chase" = share of slow-loose ticks (< 60 px/s, no pass on) where
 //             this side's nearest outfielder that no human plays is within 9 px of the ball or
-//             running at it (>= 35 px/s toward it), or a human's player nearer it is.
+//             running at it (>= 35 px/s toward it), or a close second (within 1.5 x his distance
+//             + 10 px: the AI picks its chaser by the time to meet a moving ball), or a human's
+//             player nearer it is.
 // Exit 0 always (information). tools/engine_test.mjs check (x) imports playShape / newAcc and
 // reads the same numbers.
 
@@ -90,7 +94,7 @@ function driveBot(m, slot, bot) {
 
 export function newAcc() {
   return {
-    supT: 0, ahead: 0, ahead2: 0, ftT: 0, box: 0, bunch: 0, defAdv: 0, defN: 0, back: 0, depth: 0,
+    supT: 0, ahead: 0, ahead2: 0, ftT: 0, box: 0, bunch: 0, setT: 0, defAdv: 0, defN: 0, back: 0, depth: 0,
     sx: 0, sy: 0, sxx: 0, sxy: 0, sn: 0,
     holdT: 0, goalside: 0, freeRun: 0,
     slowT: 0, chase: 0,
@@ -125,7 +129,7 @@ function sample(m, t, A) {
         if (pa < deepest) deepest = pa;
       }
       A.ahead += ah; if (ah >= 2) A.ahead2++;
-      if (minPair < 22) A.bunch++;
+      if (o.ai.holdT >= 0.6) { A.setT++; if (minPair < 22) A.bunch++; }
       if (deepest <= oa - 67 / W) A.back++;
       A.depth += (oa - deepest) * W;
       if (dn > 0) { A.defAdv += dsum / dn; A.defN++; }
@@ -171,12 +175,13 @@ function sample(m, t, A) {
       if (best !== null) {
         A.slowT++;
         let ok = going(best, b, bd);
-        // a human's player nearer the ball and running at it counts too
+        // a close second (the AI picks its chaser by the time to meet a moving ball, not by
+        // distance), or a human's player nearer the ball, running at it counts too
         for (let i = 1; i < 5 && !ok; i++) {
           const p = ps[i];
-          if (!humanP(team, p) || p.state !== PS.NORMAL) continue;
+          if (p.off || p.state !== PS.NORMAL) continue;
           const d = Math.hypot(p.x - b.x, p.y - b.y);
-          if (d < bd && going(p, b, d)) ok = true;
+          if ((humanP(team, p) ? d < bd : d <= bd * 1.5 + 10) && going(p, b, d)) ok = true;
         }
         if (ok) A.chase++;
       }
@@ -242,7 +247,7 @@ for (const kind of ['demo', 'proxy', 'casual', 'idle']) {
     : [[`${kind}: mates side`, S[0]], [`${kind}: CPU side`, S[1]]];
   for (const [name, A] of rows) {
     const slope = slopeOf(A);
-    console.log(`${name.padEnd(20)} ${(A.ahead / A.supT).toFixed(2).padStart(5)}  ${pc(A.ahead2, A.supT).padStart(6)} ${pc(A.box, A.ftT).padStart(6)} ${pc(A.bunch, A.supT).padStart(6)}` +
+    console.log(`${name.padEnd(20)} ${(A.ahead / A.supT).toFixed(2).padStart(5)}  ${pc(A.ahead2, A.supT).padStart(6)} ${pc(A.box, A.ftT).padStart(6)} ${pc(A.bunch, A.setT).padStart(6)}` +
       `  ${(A.defAdv / A.defN).toFixed(3)}  ${slope.toFixed(2).padStart(5)} ${pc(A.back, A.supT).padStart(6)} ${(A.depth / A.supT).toFixed(0).padStart(5)}` +
       ` | ${pc(A.goalside, A.holdT).padStart(7)}  ${pc(A.freeRun, A.holdT).padStart(6)} | ${pc(A.chase, A.slowT).padStart(6)} |` +
       ` ${(claimS / claimN).toFixed(2).padStart(5)}  ${pc(claimLong, claimN).padStart(6)} ${(sit / N).toFixed(2).padStart(6)} s  | ${(goals / N).toFixed(2)} ${(shots / N).toFixed(1)}`);
