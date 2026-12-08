@@ -48,6 +48,23 @@ export function createPossession() {
   };
 }
 
+// Which sides have a player within POSS.near px of the ball: bit 1 team 0, bit 2 team 1. Its own
+// small function with one path, called on every live frame whether the ball is loose or not, so
+// the engine optimises it early and keeps it optimised (trackPossession's rare branches send that
+// function back to the interpreter now and then; a scan inside it, or one run only while the ball
+// was loose, stayed in the baseline tiers, where every fractional value read is boxed: hundreds of
+// bytes a frame on the online host and in the touch check's first seconds).
+function nearBall(m) {
+  const b = m.ball, ps = m.players, r2 = POSS.near * POSS.near;
+  let near = 0;
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i];
+    const dx = p.x - b.x, dy = p.y - b.y;
+    if (!p.off && dx * dx + dy * dy <= r2) near |= p.team.idx + 1;
+  }
+  return near;
+}
+
 export function trackPossession(pt, m, held, frame) {
   if (pt.frame === frame && pt.match === m) return;
   pt.frame = frame;
@@ -75,17 +92,8 @@ export function trackPossession(pt, m, held, frame) {
     if (o !== null) pt.side = o.team.idx;
     return;
   }
-  // Who is at the ball: scanned on every live frame, not only while it is loose, so the engine
-  // optimises this function early (a loop that ran only now and then stayed in the baseline
-  // tiers, where every fractional value read is boxed: about 500 B a frame on the online host).
-  const ps = m.players, r2 = POSS.near * POSS.near;
-  let near = 0;
-  for (let i = 0; i < ps.length; i++) {
-    const p = ps[i];
-    if (p.off) continue;
-    const dx = p.x - b.x, dy = p.y - b.y;
-    if (dx * dx + dy * dy <= r2) near |= p.team.idx === 0 ? 1 : 2;
-  }
+  // Who is at the ball, on every live frame (see nearBall)
+  const near = nearBall(m);
   if (o === null) {
     // loose: both sides at a slow ball on the ground in this frame
     if (near === 3 && b.z <= POSS.nearZ && b.vx * b.vx + b.vy * b.vy < POSS.slow * POSS.slow) pt.contest = true;

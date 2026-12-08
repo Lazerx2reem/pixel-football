@@ -464,8 +464,19 @@ function freeKickCall(r, m, y) {
 // scoreboard at 103..217 and the touch pause button right of it) with a bar in the winner's team
 // colour, "<TEAM> BALL" and his name (m.pname; the team alone without names) in that colour; and
 // for POSS.ring s a ring of pixels round his feet in the team colour, widening as it fades out.
-const RING_N = 24, RING_COS = new Float32Array(RING_N), RING_SIN = new Float32Array(RING_N);
-for (let i = 0; i < RING_N; i++) { RING_COS[i] = Math.cos(i * 2 * Math.PI / RING_N); RING_SIN[i] = Math.sin(i * 2 * Math.PI / RING_N); }
+// The ring's pixel offsets, prebuilt for every size it takes (rx 6..11, ry 2..4): the loop that
+// draws it adds small integers only (this code runs a second at a time, often before the engine
+// has optimised it, and there every fractional product would be boxed).
+const RING_N = 24, RING_RX0 = 6, RING_NRX = 6, RING_RY0 = 2, RING_NRY = 3;
+const RING_DX = new Int8Array(RING_NRX * RING_NRY * RING_N), RING_DY = new Int8Array(RING_NRX * RING_NRY * RING_N);
+for (let a = 0; a < RING_NRX; a++) {
+  for (let c = 0; c < RING_NRY; c++) {
+    for (let i = 0; i < RING_N; i++) {
+      const j = (a * RING_NRY + c) * RING_N + i, th = i * 2 * Math.PI / RING_N;
+      RING_DX[j] = Math.round(Math.cos(th) * (RING_RX0 + a)); RING_DY[j] = Math.round(Math.sin(th) * (RING_RY0 + c));
+    }
+  }
+}
 const PO_X = 4, PO_Y = 3;
 export function drawPossession(r, m, scene, pt) {
   const p = pt.who;
@@ -479,8 +490,9 @@ export function drawPossession(r, m, scene, pt) {
     const y = (Math.round(p.py + (p.y - p.py) * alpha) - scene.camY) | 0;
     const k = el / POSS.ring, rx = (6 + Math.round(5 * k)) | 0, ry = (2 + Math.round(2 * k)) | 0;
     if ((Math.floor(el * 20) & 1) === 0 || k < 0.5) {
+      const j0 = ((rx - RING_RX0) * RING_NRY + (ry - RING_RY0)) * RING_N;
       for (let i = 0; i < RING_N; i++) {
-        const px = (x + Math.round(RING_COS[i] * rx)) | 0, py = (y + Math.round(RING_SIN[i] * ry)) | 0;
+        const px = x + RING_DX[j0 + i], py = y + RING_DY[j0 + i];
         rect(r, px, py + 1, 2, 1, C.INK, 1);
         rect(r, px, py, 2, 1, tint, 1);
       }
