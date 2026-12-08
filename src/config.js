@@ -390,6 +390,28 @@ export const TEAMAI = {
   looseNear: 0.12,
   looseOn: 35,
   chaseCos: 0.5,
+  // Support roles (ai.js supportRoles / roleSpot), an outfielder on the ball. adv = progress from
+  // our goal line, 0..1 of the pitch length; px are world px.
+  anchorGap: 0.26,       // the anchor: this far behind the carrier (adv)...
+  pushK: 2,              // ...less by pushK x (the profile's push - FORMATION.attackPush): tactics
+  anchorOpp: 0.04,       // ...goal side of their most advanced outfielder by this
+  anchorMin: 0.12,       // ...and within these
+  anchorMax: 0.52,
+  anchorBehind: 0.15,    // his sampled spot must stay this far behind the carrier
+  anchorY: 0.35,         // across: centre + this x the carrier's offset from it
+  runAhead: 0.2,         // the runner: this far ahead of the carrier (at least his formation spot)...
+  runMax: 0.85,
+  runY: 0.22,            // ...in the other channel (x the pitch height from the centre)...
+  boxFrom: 0.6,          // ...and once the carrier is past this, the far side of the box:
+  boxX: 52,              // px out from the goal line
+  boxY: 20,              // px off centre
+  linkX: 12,             // the link: px ahead of the carrier...
+  linkY: 46,             // ...and px to the inside (a carrier within linkMid px of the centre:
+  linkMid: 20,           // the side the link is on; the runner's channel likewise)
+  spotK: 120,            // a sampled spot scores -distance / spotK from the role spot
+  lead: 0.3,             // between picks the spot moves with the carrier's run (s of it)
+  clearR: 34,            // and stays this many px from the carrier, now and clearT s along his run
+  clearT: 0.5,
 };
 
 // Formation, normalised to the pitch and written for a team attacking right.

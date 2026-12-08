@@ -1,13 +1,13 @@
-easy   vs idle    W/D/L   0/  0/ 40   goals 0.00-14.97   shots 0.0-20.0   poss 33%
-easy   vs casual  W/D/L  40/  0/  0   goals 5.80-0.80   shots 16.2-1.4   poss 59%
-easy   vs sharp   W/D/L  40/  0/  0   goals 5.45-0.05   shots 22.4-0.1   poss 48%
-normal vs idle    W/D/L   0/  0/ 40   goals 0.00-17.88   shots 0.0-27.6   poss 43%
-normal vs casual  W/D/L  31/  5/  4   goals 3.60-1.40   shots 10.4-3.9   poss 53%
-normal vs sharp   W/D/L  40/  0/  0   goals 3.02-0.20   shots 12.3-0.2   poss 36%
-hard   vs idle    W/D/L   0/  0/ 40   goals 0.00-22.48   shots 0.0-38.0   poss 44%
-hard   vs casual  W/D/L  12/  6/ 22   goals 2.50-3.60   shots 6.8-7.4   poss 46%
-hard   vs sharp   W/D/L  24/ 13/  3   goals 1.05-0.40   shots 6.5-1.0   poss 28%
-demo (cpu v cpu): 1.63 goals, 4.9 shots per match
+easy   vs idle    W/D/L   0/  0/ 40   goals 0.00-16.05   shots 0.0-20.7   poss 36%
+easy   vs casual  W/D/L  40/  0/  0   goals 6.35-1.00   shots 17.9-1.9   poss 63%
+easy   vs sharp   W/D/L  40/  0/  0   goals 6.42-0.07   shots 27.3-0.1   poss 49%
+normal vs idle    W/D/L   0/  0/ 40   goals 0.00-17.00   shots 0.0-28.2   poss 43%
+normal vs casual  W/D/L  28/  7/  5   goals 4.47-2.52   shots 10.4-5.2   poss 55%
+normal vs sharp   W/D/L  33/  6/  1   goals 3.00-0.60   shots 15.2-0.8   poss 37%
+hard   vs idle    W/D/L   0/  0/ 40   goals 0.00-21.18   shots 0.0-38.5   poss 45%
+hard   vs casual  W/D/L   8/  5/ 27   goals 2.50-4.15   shots 6.7-10.3   poss 51%
+hard   vs sharp   W/D/L  16/ 13/ 11   goals 1.38-1.18   shots 8.3-1.8   poss 28%
+demo (cpu v cpu): 2.60 goals, 7.1 shots per match
 easy: winnable=true losable=true
 normal: winnable=true losable=true
 hard: winnable=true losable=true
