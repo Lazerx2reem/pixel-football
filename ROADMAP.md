@@ -209,7 +209,7 @@ How the lanes work:
    - **What it is:** both computers run the match. The inputs are numbered and go both ways, at most 60 messages a second each way. A side predicts the other's input (the last one, presses dropped), and when the real one differs it restores and re-simulates. The stall is at ROLLBACK_MAX 12 ticks, with WAITING after 0.5 s. Time sync uses GGPO's frame advantage, at most 4% slower. Every 30 confirmed ticks both sides hash the state; on a mismatch the host sends its full state (`net.desyncs`). PROTOCOL 3. The 7.1 snapshot path stays behind `ONLINE_MODE = 'snap'` in src/main.js.
    - **Files:** src/online/state.js (the codec: 1772 doubles for a versus match, free kicks' `m.fk` included; every leaf of the match graph checked, so a field another lane adds fails test:rollback until it is saved), src/online/rollback.js (the session), src/main.js (`rbFrame`, `rbOnTick`: replay recording, the event dedupe, commentary, camera), net.js (K_RB / K_STATE to `net.rb`). src/sim is untouched (fingerprint 73/73, sim_matches identical).
    - **Out of the input stream:** pause stays host-driven (`{t:'pause'}`; the guest holds). Replays are local to each computer: the same tick on both, every frame confirmed, the host's REPLAYS setting, a skip ends both (`{t:'rskip'}`). The kick-off choices travel in `start` (now with `rb`, `auto`, `replays`). OK at half time is a command bit in the input.
-   - **Measured:** re-simulating 12 ticks takes about 0.1 ms (Node, this machine; the state is restored every tick to keep restore hot). Own input shows on own screen after 1 tick, on both computers (test:online). No desyncs in natural play. Rollbacks on the LAN: a few a second, at most 7-10 ticks.
+   - **Measured:** re-simulating 12 ticks takes about 0.07 ms (Node, this machine; the state is restored every tick to keep restore hot). Own input shows on own screen after 1 tick, on both computers (test:online). No desyncs in natural play. Rollbacks on the LAN: a few a second, at most 7-10 ticks. Host allocation 27-45 B/frame (passes on the best window, under 32; the sim's dictionary-mode team object is part of what is left). sw v27 (main merged in at v26 with free kicks). Suites: test:rollback 42, test:online 83, test:snap 46.
    - **For the play-test:** the feel of the other player's runner on a slow link (corrections of up to 0.2 s); desyncs between different browsers (Chrome / Safari: Math.sin / cos / exp may round differently; the hash catches it and the host resyncs); WAITING when one tab is in the background.
 
 ## Working rules (apply to every phase)
@@ -263,7 +263,7 @@ How the lanes work:
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
-| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow | 79 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow; rollback (latency, desyncs, replays, message rate) and the snap fallback | 83 |
 | `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |

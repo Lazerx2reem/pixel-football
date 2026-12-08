@@ -246,6 +246,22 @@ including re-simulated ticks.
   message handler, and the session copies the values out. A K_STATE message is about 14 KB.
   It goes only after a desync, or after a test's rebase.
 
+**Allocation (test:online, the host, best of three windows under 32 B/frame).** What it took:
+- The input words live in typed arrays, never in closure variables or return values (an int32
+  past 2^30 is boxed in Chrome), and the clock rate is written into a Float64Array.
+- The codec's restore runs every tick (restoring the state just saved changes nothing), so it
+  stays optimised for the rollbacks, and the session warms it up 400 times at kick-off.
+- No getters in the session's object literal: an accessor puts the object in dictionary mode,
+  where every double stored (s.ahead, each tick) is a new heap number.
+- The sim's team object is in dictionary mode for the same reason (its ctrl2 / selected2
+  accessors; src/sim is not touched), so restoreTeam writes its two double fields only when
+  they differ.
+- Measured last run: 26.7 / 31.8 / 45.3 B/frame (best / median / worst; before these fixes
+  75-112). What is left is attributed to main.js runFrame (the inlined frame, the session and
+  the re-simulated sim ticks). The sim writes doubles to the dictionary-mode team itself, and
+  the 1P celebration check in npm test shows runFrame at 17-26 B/frame too, so part of it
+  predates rollback. The check passes, but with little margin.
+
 **Fallback.** `ONLINE_MODE = 'snap'` in src/main.js brings back the 7.1 snapshot path,
 unchanged. The host's choice goes in the `start` message (`rb`), and the guest follows it.
 Tests switch it per match with `__pf.app.onlineMode`.
