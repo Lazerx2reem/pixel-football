@@ -159,7 +159,11 @@ other outfielders the AI plays:
   casual human with the shipped mates) earns more stars almost everywhere: GIANT KILLERS 1+
   star 30% -> 52%, IN THE CAGE 55% -> 70%, CLEAN HANDS 3 stars 25% -> 55%. Only CLEAN HANDS
   broke the test's band (3 stars in at most half), so its side changed from CASTLEMERE (5
-  star) to GULLSTONE (4 star): 1+ 78%, 3 stars 32%. The rest were left alone.
+  star) to a 4-star side. GULLSTONE gave 32% before the merge with main's free kicks, which
+  make every challenge easier for the bot again (main alone: CLEAN HANDS 25% -> 43%, with the
+  team AI 55% on GULLSTONE); FENWICK (4 star) gives 1+ 85%, 3 stars 42% on the merged code. The
+  rest were left alone, though several are now much easier for the bot (GIANT KILLERS 1+ star
+  30% before both changes, 45% with the free kicks, 88% with both).
 - **Career manager matches: the mates pick up runners only.** Career's played matches give
   the human's mates `humanProfile` (no pressing) and no mateDefend: "the human does the
   defending". With full marking for them the career calibration's casual bot won 61.6% at
