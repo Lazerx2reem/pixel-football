@@ -540,9 +540,11 @@ function supportThink(m, team, opp, p, carrier, dt) {
 // 2) for anyone in our half (TEAMAI.markFrom), a forward only for a runner in our part of the pitch
 // (TEAMAI.trackFrom, deeper with a defensive tactic: the profile's drop). Free = not the chaser or
 // the cover, not a human's, on his feet. "Nearest" is measured from halfway between where he is
-// and his last target, so a marker keeps his man.
+// and his last target, so a marker keeps his man. A human side without mateDefend (career
+// manager: the human does the defending) picks up only the runners.
 function markAssign(team, opp, owner, chaser, cover, human, human2) {
   const side = team.side, own = ownGoalX(team), W = FIELD.w, pc = team.perc;
+  const runOnly = human >= 0 && team.lock < 0 && !team.mateDefend;
   const bD = (pc.x - own) * (pc.x - own) + (pc.y - FIELD.cy) * (pc.y - FIELD.cy);
   const track = TEAMAI.trackFrom + (team.skill.drop - FORMATION.defendDrop) * TEAMAI.dropK;
   MK[1] = 0; MK[2] = 0; MK[3] = 0; MK[4] = 0;
@@ -563,6 +565,7 @@ function markAssign(team, opp, owner, chaser, cover, human, human2) {
     const oAdv = (o.x - own) * side / W;
     if (oAdv > TEAMAI.markFrom) continue;
     const runner = td < 1e9 && oAdv < track;
+    if (runOnly && !runner) continue;
     let bi = 0, bd = 1e9;
     for (let i = 1; i < 5; i++) {
       const p = team.players[i];

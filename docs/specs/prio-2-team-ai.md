@@ -158,6 +158,27 @@ other outfielders the AI plays:
   star 30% -> 52%, IN THE CAGE 55% -> 70%, CLEAN HANDS 3 stars 25% -> 55%. Only CLEAN HANDS
   broke the test's band (3 stars in at most half), so its side changed from CASTLEMERE (5
   star) to GULLSTONE (4 star): 1+ 78%, 3 stars 32%. The rest were left alone.
+- **Career manager matches: the mates pick up runners only.** Career's played matches give
+  the human's mates `humanProfile` (no pressing) and no mateDefend: "the human does the
+  defending". With full marking for them the career calibration's casual bot won 61.6% at
+  hard (band: at most 50%; 39.4% before). A human side outside lock mode without mateDefend
+  now marks only the runners (opponents nearer our goal than the ball): 40.6%. Club, cup,
+  challenge and co-op matches have mateDefend on and keep full marking; the CPU and career
+  Pro mates too.
+- **Career ratings re-measured.** `PAR` in src/career/model.js (the mean raw rating per slot
+  type over CPU matches, which the calibration measures) moved from [61.1, 62.5, 70.3] to
+  [62.0, 65.1, 67.3]: defenders now do more, forwards are marked. The mean ratings are back to
+  6.50 / 6.51 / 6.50.
+- **Open: the career PAS band fails.** `npm run calibrate` checks that a side with PAS 85
+  beats one with PAS 70 (W - L at least +5 points). It was +10.8; it is now about 0 (-1.2 at
+  500 matches; -3.6 to +3.6 over the variants below at 1000). Marking is the cause: with no
+  marking it is +13.2, with runners-only marking for everyone +2.5. PAS maps to the decision
+  interval and the pass error; passes are still 98% completed, but a faster, more accurate
+  passer no longer gains when every forward has a man goal side of him. Tried, none reliably
+  past +5: a looser marker (`goalSide` 18 / 22 / 26; 26 also drops goals under the 70 v 70
+  band), a flatter or reversed decide curve, a stronger pass-error effect, and a penalty for
+  passing to a tightly marked mate. Left failing and reported, for a decision: re-map PAS in
+  the career model to something the new AI rewards, loosen marking, or change the band.
 - **A trade-off on counters.** The human's mates now push up behind an attack, so on a lost
   ball they are further from goal: in the casual-human match the human side's back two were
   goal side 70% of defending ticks (86.5% before) and a free runner showed in 16% (11%),
