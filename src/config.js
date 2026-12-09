@@ -405,13 +405,26 @@ export const TEAMAI = {
   boxFrom: 0.6,          // ...and once the carrier is past this, the far side of the box:
   boxX: 52,              // px out from the goal line
   boxY: 20,              // px off centre
-  linkX: 12,             // the link: px ahead of the carrier...
+  linkX: 12,             // the link: px ahead of the carrier (a defender: linkBack px behind,
+  linkBack: 26,          // and no further up than linkDefMax: the edge of the final third)...
+  linkDefMax: 0.66,
   linkY: 46,             // ...and px to the inside (a carrier within linkMid px of the centre:
   linkMid: 20,           // the side the link is on; the runner's channel likewise)
   spotK: 120,            // a sampled spot scores -distance / spotK from the role spot
   lead: 0.3,             // between picks the spot moves with the carrier's run (s of it)
   clearR: 34,            // and stays this many px from the carrier, now and clearT s along his run
   clearT: 0.5,
+  // Holding the back (ai.js markAssign / defendThink), the other side on the ball or loose.
+  markFrom: 0.5,         // opponents further than this from our goal (adv: in their half) are nobody's man
+  trackFrom: 0.5,        // a forward picks up a runner nearer our goal than this and the ball...
+  dropK: 3,              // ...deeper with a defensive tactic: + dropK x (drop - FORMATION.defendDrop)
+  goalSide: 11,          // a marker stands this many px goal side of his man...
+  ballSide: 4,           // ...nudged this many px toward the ball...
+  goalMin: 5,            // ...and at least this far nearer our goal line than him...
+  markLead: 0.25,        // ...measured from where his man's run takes him in this many s
+  markSprint: 24,        // he sprints beyond this from his spot (or when beaten)...
+  markArrive: 3,         // ...and eases off only within this of it
+  zoneBehind: 0.06,      // a free defender holds at least this far (adv) behind the ball
 };
 
 // Formation, normalised to the pitch and written for a team attacking right.

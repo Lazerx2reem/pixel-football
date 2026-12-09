@@ -3538,6 +3538,12 @@ function drivePro(m, team, pro, slot, st) {
     need(slope >= 0.48 && dadv >= 0.38 && back >= 90,
       `defenders move up: their mean position follows the ball at slope ${slope.toFixed(2)} (>= 0.48), at ${dadv.toFixed(3)} of the pitch with the carrier past halfway (>= 0.38), ` +
       `one mate kept >= 67 px behind the carrier in ${back.toFixed(1)}% of those ticks (>= 90%)`);
+    // holding the back, the other side on the ball in our half. Before: goal side 94-96%, a free
+    // runner 20-21% of the time.
+    const gs = pct(A.goalside, A.holdT), fr = pct(A.freeRun, A.holdT);
+    need(gs >= 88 && fr <= 17,
+      `holding the back: the two outfielders nearest our goal both goal side of the ball in ${gs.toFixed(1)}% of ticks (>= 88%), ` +
+      `an opposing runner goal side of the ball with nobody goal side of him within 40 px in ${fr.toFixed(1)}% (<= 17%)`);
   }
   report('x', ok && nanSeen === 0, `team AI: ${R.join('; ')}`);
 }

@@ -25,10 +25,12 @@
 //             "back" = share of support ticks with an outfield mate >= 67 px behind the carrier
 //             (one covering player); "depth" = the mean distance (px) the deepest outfield mate
 //             is behind the carrier.
-//   holding   the other side has the ball in this side's half: "goalside" = share of ticks with
-//             this side's two deepest outfielders both goal side of the ball; "free run" = share
-//             of ticks with an opposing outfielder (not the carrier) nearer this side's goal than
-//             the ball and no outfielder of this side goal side of him within 40 px.
+//   holding   the other side has the ball in this side's half. Goal side = nearer the centre of
+//             this side's goal (between it and the goal, not only nearer the goal line).
+//             "goalside" = share of ticks with this side's two outfielders nearest its goal both
+//             goal side of the ball; "free run" = share of ticks with an opposing outfielder (not
+//             the carrier) goal side of the ball and no outfielder of this side within 40 px of
+//             him and goal side of him.
 //   loose     "claim" = the mean time (s) from the ball coming loose to someone owning it, over
 //             episodes that end with an owner; ">1.5s" the share of those longer than 1.5 s;
 //             "sit" = seconds per match the ball lies loose, slow (< 30 px/s) and on the ground,
@@ -51,7 +53,7 @@ const W = FIELD.w;
 function makeBot() { return { chargeT: 0, want: 0, switchCd: 0 }; }
 // tools/difficulty_calibrate.mjs driveBot (= sim_matches 'casual': runs at goal and shoots,
 // switches by hand); null bot = idle pad.
-function driveBot(m, slot, bot) {
+export function driveBot(m, slot, bot) {
   slot.mx = 0; slot.my = 0; slot.pass = false; slot.shoot = false; slot.sprint = false;
   slot.passPressed = false; slot.shootPressed = false; slot.sprintPressed = false;
   if (bot === null) return;
@@ -141,10 +143,11 @@ function sample(m, t, A) {
     }
   } else if (o !== null && adv(team, b.x) <= 0.5) {
     A.holdT++;
-    const ba = adv(team, b.x);
+    const gx = ownGoalX(team), gd = (x, y) => Math.hypot(x - gx, y - FIELD.cy);
+    const ba = gd(b.x, b.y);
     let a1 = 1e9, a2 = 1e9;
     for (let i = 1; i < 5; i++) {
-      const a = adv(team, ps[i].x);
+      const a = gd(ps[i].x, ps[i].y);
       if (a < a1) { a2 = a1; a1 = a; } else if (a < a2) a2 = a;
     }
     if (a2 < ba) A.goalside++;
@@ -152,12 +155,12 @@ function sample(m, t, A) {
     for (let j = 1; j < 5 && !free; j++) {
       const q = opp.players[j];
       if (q === o) continue;
-      const qa = adv(team, q.x);
+      const qa = gd(q.x, q.y);
       if (qa >= ba) continue;
       let marked = false;
       for (let i = 1; i < 5; i++) {
         const p = ps[i];
-        if (adv(team, p.x) < qa && Math.hypot(p.x - q.x, p.y - q.y) < 40) { marked = true; break; }
+        if (gd(p.x, p.y) < qa && Math.hypot(p.x - q.x, p.y - q.y) < 40) { marked = true; break; }
       }
       if (!marked) free = true;
     }
