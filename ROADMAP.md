@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); free kicks (priority item 6) merged; Phase 7.2 (rollback netcode) is built and verified on branch `phase7-2-rollback` (main merged in), not merged into main or pushed; then the PRIORITY list below (the user's play-test feedback).
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 73 cases; sw.js VERSION v27 on the 7.2 branch (v26 on main); 22 achievements; 28 test suites (table below).
+- **Current numbers:** fingerprint 73 cases; sw.js VERSION v28 on the team-AI branch (v27 on main); 22 achievements; 28 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ## PRIORITY: the user's play-test feedback (11 Dec 2026)
