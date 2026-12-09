@@ -11,6 +11,7 @@ import { Rng } from './rng.js';
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
 import { thinkTeam } from './ai.js';
 import { makePens, startPens, stepPens, startPenalty, stepPenalty, penFlight, flightKeeper } from './pens.js';
+import { makeFreeKick, stepFreeKick } from './freekick.js';
 
 // V8 only gives a property an unboxed-double shape if it is born holding a non-integer.
 // A field that starts as the integer 0 and later receives 0.25 changes the object's hidden
@@ -123,7 +124,7 @@ function otherSel(team, h) {
 }
 
 // The human record controlling p now (the team for P1, team.h2 for P2), or null.
-function humanOf(team, p) {
+export function humanOf(team, p) {   // (used by freekick.js)
   if (team.ctrl !== null && team.players[team.selected] === p) return team;
   const h2 = team.h2;
   if (h2.ctrl !== null && team.players[h2.selected] === p) return h2;
@@ -330,6 +331,7 @@ export function createMatch(opts) {
     feel: !!opts.feel,              // opt-in `feel` (see above)
     cage: !!opts.cage,              // opt-in `cage` (see above)
     fouls: opts.fouls ? new Uint8Array(2) : null,   // opt-in `fouls`: fouls committed per team (see above)
+    fk: opts.fouls ? makeFreeKick() : null,         // opt-in `fouls`: a free kick's set-up and taker (freekick.js)
     drill: opts.drill ? makeDrill(opts.drill) : null,     // opt-in `drill` (see above)
     stamina: !!opts.stamina,        // opt-in `stamina` (see above)
     tactics: tac,                   // opt-in `tactics` (see above, makeTactics)
@@ -758,7 +760,7 @@ function cpuSub(m, t) {
 // Play restarts after a stoppage (stepMatch: the kick-off after a goal or half time, a dead ball's
 // restart or a penalty's set piece): each side's queued picks, in the order made (one no longer
 // possible is dropped), then the CPU's.
-function stoppageSubs(m) {
+export function stoppageSubs(m) {   // (used by freekick.js)
   const b = m.bench;
   for (let t = 0; t < 2; t++) {
     const q = b.qn[t], o = t * SUBS.max;
@@ -827,6 +829,8 @@ function touch(m, p) {
   m.teams[0].h2.recv = null; m.teams[1].h2.recv = null;
   const t = p.team;
   if (t.lastTouch !== p) { t.prevTouch = t.lastTouch; t.lastTouch = p; }
+  const fk = m.fk;      // fouls: anyone else's touch frees a free kick's taker to play it again
+  if (fk !== null && fk.last !== null && fk.last !== p) fk.last = null;
 }
 
 function clearClaims(m) {
@@ -836,6 +840,7 @@ function clearClaims(m) {
 // Dead ball / restart / end of half: nothing in flight carries over.
 function clearPlay(m) {
   m.passFrom = null; m.shotBy = null;
+  if (m.fk !== null) m.fk.last = null;     // fouls: a free kick's taker may touch it again
   m.teams[0].call = 0; m.teams[1].call = 0;
   stopSkills(m.teams[0]); stopSkills(m.teams[1]);
 }
@@ -968,7 +973,7 @@ export function takeBall(m, p) {
 // Co-op: p (not a keeper) has the ball. A player one of the humans controls stays his; anyone
 // else (a loose ball, a tackle, an AI mate's pass) goes to the human whose player is further
 // from the ball - the nearer one is probably well placed. Ties: P1.
-function coopTake(m, team, p) {
+export function coopTake(m, team, p) {   // (used by freekick.js)
   const h2 = team.h2;
   if (p.idx === team.selected || p.idx === h2.selected) return;
   const b = m.ball, a = team.players[team.selected], c = team.players[h2.selected];
@@ -1265,7 +1270,7 @@ export function updatePlayer(m, p, dt) {   // (used by pens.js)
   else if (p.y > FIELD.y1 - 1) { p.y = FIELD.y1 - 1; if (p.vy > 0) p.vy = 0; }
 }
 
-function separatePlayers(m) {
+export function separatePlayers(m) {   // (used by freekick.js)
   const ps = m.players, min = PLAYER.radius * 2;
   for (let i = 0; i < 10; i++) {
     const a = ps[i];
@@ -1707,7 +1712,7 @@ function giveFoul(m, p, o) {
   if (inOwnArea(team, o)) {
     r.kind = 2; r.x = o.x; r.y = o.y;
   } else {
-    r.kind = 1;
+    r.kind = 1; m.fk.phase = 0; m.fk.taker = null;      // the free kick's set-up (freekick.js)
     let x = Math.min(Math.max(o.x, FIELD.x0 + 12), FIELD.x1 - 12);
     let y = Math.min(Math.max(o.y, FIELD.y0 + 7), FIELD.y1 - 7);
     const gx = ownGoalX(team), dx = x - gx, dy = y - FIELD.cy, d = Math.sqrt(dx * dx + dy * dy);
@@ -1759,11 +1764,13 @@ export function stageFoul(m, pen, ti) {
 export function possession(m) {   // (used by pens.js)
   const b = m.ball, rng = m.rng, ps = m.players;
   const fouls = m.fouls !== null;
+  // fouls: a free kick's taker (m.fk.last) may not play it again until someone else has touched it
+  const fl = fouls ? m.fk.last : null;
 
   // Slide tackles knock the ball loose.
   for (let i = 0; i < 10; i++) {
     const p = ps[i];
-    if (p.state !== PS.SLIDE || p.slideHit || p.off) continue;
+    if (p.state !== PS.SLIDE || p.slideHit || p.off || p === fl) continue;
     const hx = p.x + p.sdx * 3 - b.x, hy = p.y + p.sdy * 3 - b.y;
     if (b.z >= 7 || hx * hx + hy * hy >= PLAYER.slideHitR * PLAYER.slideHitR) {
       if (fouls && !p.slideFoul && slideMiss(m, p)) return;
@@ -1823,7 +1830,7 @@ export function possession(m) {   // (used by pens.js)
   let best = null, bd = 1e9, bestGk = false;
   for (let i = 0; i < 10; i++) {
     const p = ps[i];
-    if (p.kickCd > 0 || p.off) continue;
+    if (p.kickCd > 0 || p.off || p === fl) continue;
     const gk = p.keeper && inOwnArea(p.team, b);
     if (p.state !== PS.NORMAL && !(gk && p.state === PS.DIVE)) continue;
     if (b.z > (gk ? KEEPER.reachZ : PLAYER.controlZ)) continue;
@@ -2082,7 +2089,7 @@ function autoSwitch(m, team, h) {
 }
 
 // h: the human (the team for P1, team.h2 for P2): his slot drives his selected player.
-function humanCmd(m, team, h) {
+export function humanCmd(m, team, h) {   // (used by freekick.js)
   const s = h.ctrl, b = m.ball;
   const p = team.players[h.selected];
   const c = p.cmd;
@@ -2204,12 +2211,10 @@ function simulate(m, dt, live) {
   }
 }
 
-// A throw-in, corner or goal kick (ballOut), or a free kick (fouls: restart.kind 1, from
-// giveFoul): the taker faces the middle, at a free kick the opponents' goal.
+// A throw-in, corner or goal kick (ballOut): the taker faces the middle. (A free kick, fouls'
+// restart.kind 1, is freekick.js's.)
 function doRestart(m) {
   const r = m.restart, b = m.ball, team = m.teams[r.team];
-  const free = r.kind === 1;
-  r.kind = 0;
   stopSkills(m.teams[0]); stopSkills(m.teams[1]);
   let taker = team.players[0];
   if (r.keeper) {
@@ -2223,7 +2228,7 @@ function doRestart(m) {
     }
   }
   resetPlayer(taker, r.x, r.y);
-  let fx = (free ? oppGoalX(team) : FIELD.cx) - r.x, fy = FIELD.cy - r.y;
+  let fx = FIELD.cx - r.x, fy = FIELD.cy - r.y;
   const fl = Math.sqrt(fx * fx + fy * fy) || 1;
   taker.fx = fx / fl; taker.fy = fy / fl;
   resetBall(b, r.x + taker.fx * 4, r.y + taker.fy * 4);
@@ -2316,8 +2321,15 @@ export function stepMatch(m) {
       }
       break;
     case ST.DEAD:
+      // fouls: a free kick (restart.kind 1) is its set-up and the kick itself, all in DEAD
+      // (freekick.js: the call is a still dead ball, as any other)
+      if (m.restart.kind === 1) {
+        if (m.fk.phase === 0) simulate(m, dt, false);
+        stepFreeKick(m, dt);
+        break;
+      }
       simulate(m, dt, false);
-      // (fouls: after a foul the call stands FOUL.delay; a penalty is the set piece ST.PENALTY)
+      // (fouls: after a foul in the area the call stands FOUL.delay; the penalty is the set piece ST.PENALTY)
       if (m.stateT >= (m.restart.kind !== 0 ? FOUL.delay : MATCH.deadDelay) && m.drill === null) {
         if (m.bench !== null) stoppageSubs(m);      // subs: as play restarts
         if (m.restart.kind === 2) startPenalty(m); else doRestart(m);
