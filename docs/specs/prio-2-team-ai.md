@@ -153,6 +153,11 @@ other outfielders the AI plays:
   36.5% for the old NORMAL): the human's mates got the support runs and the loose balls too,
   and the "not worse" band only asks that the human side is not hurt. Left as it is and
   flagged: the user asked for better mates.
+- **Challenges got easier too; one was moved back into its band.** The challenge bot (the
+  casual human with the shipped mates) earns more stars almost everywhere: GIANT KILLERS 1+
+  star 30% -> 52%, IN THE CAGE 55% -> 70%, CLEAN HANDS 3 stars 25% -> 55%. Only CLEAN HANDS
+  broke the test's band (3 stars in at most half), so its side changed from CASTLEMERE (5
+  star) to GULLSTONE (4 star): 1+ 78%, 3 stars 32%. The rest were left alone.
 - **A trade-off on counters.** The human's mates now push up behind an attack, so on a lost
   ball they are further from goal: in the casual-human match the human side's back two were
   goal side 70% of defending ticks (86.5% before) and a free runner showed in 16% (11%),
