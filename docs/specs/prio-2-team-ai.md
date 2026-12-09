@@ -109,4 +109,55 @@ other outfielders the AI plays:
   auto-switch hand-over runs the new player to the ball and gives way to the stick.
 
 ## Decisions taken
-(filled in while building)
+- **One table of knobs.** The names above (`LOOSE.*`, `DEF.*`) became one export, `TEAMAI` in
+  src/config.js, every value commented. The loose-ball pair kept today's 0.3 s (`looseClear`)
+  and added `looseKeep` 0.15 s (hysteresis for a mate already going) and `looseNear` 0.12 s (the
+  human's player counts as "on it" when that close in time, whatever his velocity).
+- **The hand-over is new state.** `h.lchase` (on `team` and on `team.h2`) is created in
+  makeHuman / makeTeam and cleared by stopHuman, switchSelection, autoSelect and a per-tick
+  `checkChase` (ball owned, a pass on, not his player any more, not NORMAL). A stick within
+  `chaseCos` (60 degrees) of the ball or under 0.3 of full tilt keeps the AI running him; any
+  button, or the stick pushed further off, hands him back at once. The hand-over also gives way
+  to a mate quicker by `looseClear`, so an auto-switched player who turns out slower does not
+  keep the ball waiting. **The rollback lane's codec must save `lchase`** (a player reference,
+  like `recv`).
+- **Three roles while we have the ball, not a free search.** The carrier's mates get one role
+  each: **anchor** (the deeper defender, never the human's player): `anchorGap` behind the
+  carrier, more with a defensive tactic, never past their most advanced outfielder, between
+  adv 0.12 and 0.52; **runner** (the most advanced of the rest): ahead of the ball in the
+  channel away from the carrier, and in the box (`boxFrom` adv 0.6, `boxX` 52 px from the line)
+  once the carrier is in the final third; **link** (the other): a short pass inside the
+  carrier, a little behind him if he is a defender. A central carrier keeps each mate on his
+  own side, so two do not swap channels and meet. The sampled search around the role's spot
+  and the steering stay as they were; the target leads the carrier by 0.3 s and keeps
+  `clearR` 34 px from him now and 0.5 s along his run, which is what stopped the bunching.
+  A keeper carrying the ball gets no roles (his distribution is the UI lane's).
+- **No offside.** The game has no offside rule, so "onside-ish" from the plan is not
+  modelled: the runner's depth is capped by `runMax` (adv 0.85) instead.
+- **Marking is runners first.** Threats are ordered: opponents nearer our goal than the ball
+  first, then the rest, each by distance to goal; a threat past `markFrom` (adv 0.5 of their
+  attack) is left to zonal cover. `markFrom` went from 0.62 (first try) to 0.5: further up it
+  pulled the back two out of shape. The tracking depth follows the tactic's `drop`
+  (`dropK`), so DEFENSIVE tracks deeper. The marker is goal side by `goalSide` 11 px of where
+  his man will be in 0.25 s, nudged to the ball's side, and sprints when beaten.
+- **The measures were redefined once while building.** "Goal side" is by distance to the goal
+  centre (not x alone, which counted a defender out wide as goal side), and the loose-ball
+  "chase" counts a close second (within 1.5x + 10 px) as going. The old code was re-measured
+  with the same definitions; the numbers in the spec's "Today" are the first definitions, the
+  report and the ROADMAP use the final ones for both.
+- **The human's side now plays better than before, and the levels were retuned.** With the
+  step 3 AI the calibration's casual human at NORMAL went from GD -0.18 to about +0.8, and the
+  proxy gap ROOKIE -> EASY grew out of its band (0.93 > 0.91). LEVELS ROOKIE..HARD were moved
+  toward the next level (the per-level values, not the shape of the table; EXPERT unchanged)
+  until every band passed. The casual human at NORMAL is still ahead (+0.78, win 54.5% against
+  36.5% for the old NORMAL): the human's mates got the support runs and the loose balls too,
+  and the "not worse" band only asks that the human side is not hurt. Left as it is and
+  flagged: the user asked for better mates.
+- **A trade-off on counters.** The human's mates now push up behind an attack, so on a lost
+  ball they are further from goal: in the casual-human match the human side's back two were
+  goal side 70% of defending ticks (86.5% before) and a free runner showed in 16% (11%),
+  while for the all-AI sides free runners fell from about 21% to 13%.
+  The markers sprint back when beaten; a deeper `anchorGap` or `trackFrom` would buy it back
+  at the cost of item 7.
+- **One engine test fixed.** Check (u) step 8 assumed only one side changes tactic in a tick;
+  with the new AI both sometimes do on the same tick, so the test now allows that.

@@ -27,11 +27,13 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
    - `T` toggles scanlines and vignette today (src/input.js UI.FX; README key table). That moves: SETTINGS only, or another key. Ask, or decide and record it.
    - Touch and gamepad need an equivalent. The README key tables and the training tutorial need updating.
 2. **Team-mates support the attacker.** When a team-mate carries the ball forward, the others follow and make support runs: options to pass to and someone arriving for the shot. The user: "the players should be following the striker so that they can support him as he goes for strike."
+   - **DONE (items 2, 4, 7, 8 together; spec docs/specs/prio-2-team-ai.md).** While a side has the ball its carrier's mates take three roles: a runner ahead in the far channel (in the box once the carrier is in the final third), a link for the short pass, and one defender kept back as the anchor. Demo: mates level or ahead within 120 px 0.66 -> 1.09, two or more 7% -> 28%, a mate in the box 2% -> 25%, bunching 10.8% -> 10.0%. Knobs in `TEAMAI` (config.js). Engine check (x), `npm run measure:support`.
 3. **Possession feedback on 50-50s.** When a contested ball is won, show clearly which team and player now has it, e.g. a short flash on the marker or a HUD tag with the player's name in the team colour.
 4. **Loose balls are collected.** When nobody has the ball, the closest player runs to it and takes it automatically:
    - CPU players, and team-mates of the human;
    - with auto-switch, control goes to that player.
    - The user: "the closest player should run to the ball and automatically get the ball". Today a loose ball can sit unclaimed.
+   - **DONE.** The human side's nearest AI mate now goes whenever the human's player is not going for it (not only when 0.3 s quicker); after an auto-switch for a loose ball the new player runs to it under the AI until he has it, or the stick points away, or a button is pressed (`h.lchase`). Nearest player going: idle-pad side 80% -> 97.5%, a loose ball sits 0.19 -> 0.07 s; claimed within 1.5 s 99.5%. The keeper and the 0.6 s wait are unchanged.
 5. **The keeper's distribution, shown.** When the goalkeeper has the ball:
    - an arrow shows which player he will pass to and in which direction;
    - with the power of the throw or kick as it builds and as he releases it.
@@ -40,7 +42,9 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
    - Add a gap between the award and the kick (the players set up, the whistle).
    - The taker's first touch must be a pass to a team-mate (or a shot, if allowed; decide in the spec), not a dribble.
 7. **Defenders push up in attack.** When their side attacks, the defenders move up with play, keeping the team compact, to support the midfielders and strikers.
+   - **DONE.** The defenders' line follows the ball at slope 0.36 -> 0.55 and sits at adv 0.31 -> 0.41 while the carrier is in the other half; one defender (the anchor) stays back, deeper with a DEFENSIVE tactic.
 8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
+   - **DONE.** Runners (opponents nearer our goal than the ball) are picked up first, each by the nearest free defender, who stands goal side of where his man is going; the rest hold a zonal line goal side of the ball. All-AI sides: a free runner 21% -> 13% of defending ticks, goal side 94% -> 91-96%. Trade-off: the human's mates push up more, so on a counter they are caught upfield more often (casual-human match: goal side 86.5% -> 70%). LEVELS ROOKIE..HARD retuned so `calibrate:difficulty` keeps its bands; the human side is now stronger at NORMAL (casual bot GD -0.18 -> +0.78).
 
 ### Phase 1 and the first play-test fixes
 - **Phase 1 is DONE:** match stats page, commentary ticker, records + 16 achievements, installable app (PWA), and the EXTRAS menu with RECORDS / ACHIEVEMENTS / SETTINGS.
@@ -236,7 +240,7 @@ How the lanes work:
 | Script | What | Count now |
 |---|---|---|
 | `npm test` (port 8137) | main browser playtest | 119 |
-| `npm run test:engine` | engine checks (a)–(w) | all pass |
+| `npm run test:engine` | engine checks (a)–(x) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
@@ -268,6 +272,7 @@ How the lanes work:
 | `npm run measure:fouls` | fouls and penalties per match by level (not a pass/fail) | – |
 | `npm run measure:stamina` | fatigue per role (not a pass/fail) | – |
 | `npm run measure:subs` | CPU subs per match (not a pass/fail) | – |
+| `npm run measure:support` | team shape: support runs, defenders' line, goal side, loose balls (not a pass/fail) | – |
 
 - **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161, 8163 and 8165.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).

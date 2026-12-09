@@ -47,6 +47,17 @@ that confirms does not also shoot when play goes on.
   moves to the best-placed outfield player. It never picks the keeper, never takes over
   while you are sliding or while your own pass is on its way, and waits 0.6 s after any
   switch, yours included. Not in a career Pro match, where you are always your one player.
+  When it switches you to a loose ball, **your new player keeps running to it by himself**
+  until he has it; push the stick away from the ball or press any button to take him over.
+- **How your team-mates play** (and the CPU's players, the same way):
+  - **A loose ball** is chased by whoever is nearest. Your team-mates leave it to you while
+    you are running for it yourself, unless one of them is clearly quicker to it.
+  - **With the ball**, the others move up with the carrier: one runs ahead in the far
+    channel (into the box once you are near goal), one stays close for a short pass, and one
+    defender stays back to cover. A DEFENSIVE tactic keeps him deeper.
+  - **Without the ball**, the defenders first pick up any runner who is closer to their goal
+    than the ball, staying between him and the goal; the others hold a line goal side of the
+    ball.
 - **Shoot**: the longer you hold, the harder and higher the shot. Shots charged past about
   a third start wide and curl in toward the goal.
 - **Sprint / tackle**: hold to sprint. Press it close to a ball you do not have to slide
