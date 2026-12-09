@@ -285,29 +285,29 @@
   "ticks": 19036
  },
  "fouls/1p": {
-  "hash": "b3f2d49f",
-  "score": "3-17",
-  "ticks": 17072
+  "hash": "54f96490",
+  "score": "3-16",
+  "ticks": 16873
  },
  "fouls/2p": {
-  "hash": "49650c30",
-  "score": "0-1",
-  "ticks": 11728
+  "hash": "c453a23d",
+  "score": "2-2",
+  "ticks": 12613
  },
  "fouls/demo": {
-  "hash": "3af92438",
-  "score": "0-1",
-  "ticks": 12063
+  "hash": "c7f003c0",
+  "score": "1-1",
+  "ticks": 12626
  },
  "fouls/coop": {
-  "hash": "125083c3",
+  "hash": "27fafede",
   "score": "0-19",
-  "ticks": 16944
+  "ticks": 17135
  },
  "fouls/cage": {
-  "hash": "1dc59e55",
+  "hash": "adb096ee",
   "score": "2-4",
-  "ticks": 12861
+  "ticks": 12952
  },
  "start/1p/h2": {
   "hash": "5cc8f6ce",
@@ -350,9 +350,9 @@
   "ticks": 16120
  },
  "subs/1p": {
-  "hash": "03d79159",
-  "score": "0-13",
-  "ticks": 15172
+  "hash": "2d76dab4",
+  "score": "1-14",
+  "ticks": 15816
  },
  "subs/coop": {
   "hash": "860deee3",

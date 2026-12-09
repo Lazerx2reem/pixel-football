@@ -119,8 +119,10 @@ other outfielders the AI plays:
   `chaseCos` (60 degrees) of the ball or under 0.3 of full tilt keeps the AI running him; any
   button, or the stick pushed further off, hands him back at once. The hand-over also gives way
   to a mate quicker by `looseClear`, so an auto-switched player who turns out slower does not
-  keep the ball waiting. **The rollback lane's codec must save `lchase`** (a player reference,
-  like `recv`).
+  keep the ball waiting. The rollback codec (src/online/state.js) saves `lchase` as a player
+  index in the human record's spare slot, next to `recv`, so the state size is unchanged. The
+  marking table (`MK`) and the support roles are module scratch, rebuilt every tick before they
+  are read, so nothing in them carries over between ticks.
 - **Three roles while we have the ball, not a free search.** The carrier's mates get one role
   each: **anchor** (the deeper defender, never the human's player): `anchorGap` behind the
   carrier, more with a defensive tactic, never past their most advanced outfielder, between
@@ -185,5 +187,9 @@ other outfielders the AI plays:
   while for the all-AI sides free runners fell from about 21% to 13%.
   The markers sprint back when beaten; a deeper `anchorGap` or `trackFrom` would buy it back
   at the cost of item 7.
+- **Two seeded tests moved.** The extras suite's career with the league and the cup won is seed
+  9105 (9104 no longer won the cup), and the career subs check's abandoned match is seed 92 (91's
+  second half had no restart for the queued pick). Both are the simulated results moving, not a
+  change in what is checked.
 - **One engine test fixed.** Check (u) step 8 assumed only one side changes tactic in a tick;
   with the new AI both sometimes do on the same tick, so the test now allows that.

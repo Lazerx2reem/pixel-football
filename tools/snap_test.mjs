@@ -20,6 +20,7 @@ import {
   X_PKKT, X_PKTK, X_PKKP, X_PKAIM, X_PKEND, X_PKT0, X_PKT1, X_PKH, X_RKIND, X_FOUL0, X_FOUL1, X_EVN, X_EV,
   DELAY, DELAY_CLOUD, DELAY_MIN, DELAY_MAX, DELAY_MARGIN, JIT_N, SNAP_HZ,
 } from '../src/online/snap.js';
+import { K_RB, K_STATE, BITS_STATE } from '../src/online/rollback.js';
 import { createNet, PROTOCOL, ROLE, RELAY_URL, PING, PING_LOBBY, PING_MATCH, relayList, roleUrl, pageAddress } from '../src/online/net.js';
 import { FRAME_FLOATS } from '../src/replay.js';
 
@@ -45,7 +46,7 @@ function check(name, ok, detail) {
     `extras ${X.length}, X_EV ${X_EV}, SNAP_FLOATS ${SNAP_FLOATS}`);
   check('layout: a snapshot is 136 floats (544 bytes) with no events and 256 at most (1 KB)', X_EV === 136 && SNAP_FLOATS === 256, `${X_EV} / ${SNAP_FLOATS}`);
   check('pkFirst: the HUD\'s window of the latest five kicks', pkFirst(0, 0) === 0 && pkFirst(5, 4) === 0 && pkFirst(6, 5) === 1 && pkFirst(7, 8) === 3 && pkFirst(40, 40) === 35);
-  check('the protocol is 2 (Phase 5\'s build was 1)', PROTOCOL === 2);
+  check('the protocol is 3 (Phase 5\'s build was 1, 6.9\'s 2; 7.2 rollback\'s messages)', PROTOCOL === 3);
 }
 
 // ---- helpers -------------------------------------------------------------------------------------
@@ -244,6 +245,16 @@ function stepTo(m, pred, max) { let n = 0; while (!pred(m) && n++ < max) stepMat
     check('guest: says hi with its protocol as soon as it is paired; the host\'s hi (the same number) passes the check; lobby messages then reach the inbox',
       hi && hi.v === PROTOCOL && n.status === 'paired' && n.peerV === PROTOCOL && n.inbox.length === 1 && n.inbox[0].t === 'hello' && !ws.closed, JSON.stringify(n.inbox));
     check('guest: a snapshot before the check is not read, one after it is', before === 0 && n.snaps.got === 1, `${before} ${n.snaps.got}`);
+    // rollback (7.2): K_RB / K_STATE go to net.rb (an Int32Array over the whole message), only when set
+    const got = [];
+    const rbBin = (k) => { const b = new ArrayBuffer(48); new Float32Array(b, 0, 1)[0] = k; new Int32Array(b)[1] = 9; return b; };
+    ws.msg(rbBin(K_RB));                     // no session: dropped
+    n.rb = { receive(i) { got.push(i); } };
+    ws.msg(rbBin(K_RB)); ws.msg(rbBin(K_STATE)); ws.msg(snapBin());
+    check('rollback messages (K_RB, K_STATE) go to net.rb as an Int32Array over the message (none without a session); snapshots still go to net.snaps',
+      got.length === 2 && got[0] instanceof Int32Array && got[0].length === 12 && got[0][1] === 9 && got[1][0] === BITS_STATE && n.snaps.got === 2, `${got.length} ${n.snaps.got}`);
+    n.leave();
+    check('...leave() drops the session (net.rb null)', n.rb === null);
   }
   // another protocol number
   {
@@ -254,7 +265,7 @@ function stepTo(m, pred, max) { let n = 0; while (!pred(m) && n++ < max) stepMat
     ws.msg({ t: 'joined', code: 'ABCD' });
     ws.msg({ t: 'hi', v: PROTOCOL + 1 });
     ws.msg({ t: 'hello', v: PROTOCOL + 1, edits: 'x', diff: 2 });
-    check('another protocol (the host\'s hi says 3): status version, peerV 3, the socket closed, nothing in the inbox',
+    check(`another protocol (the host's hi says ${PROTOCOL + 1}): status version, peerV ${PROTOCOL + 1}, the socket closed, nothing in the inbox`,
       n.status === 'version' && n.peerV === PROTOCOL + 1 && ws.closed && n.inbox.length === 0, `${n.status} ${n.peerV}`);
     n.leave();
     check('...leave() clears it (idle, peerV -1)', n.status === 'idle' && n.peerV === -1);

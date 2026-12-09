@@ -245,8 +245,18 @@ export const FOUL = {
   wonMul: 0.5,           // kind: a slide that won the ball through the carrier from behind
   standMul: 0.3,         // kind: a standing challenge from behind
   areaMul: 2,            // in the fouler's own area (a penalty): the chance x this
-  delay: 1.2,            // the dead ball after a foul (the FREE KICK / PENALTY call) before the kick
+  delay: 1.2,            // a penalty: the dead ball after the foul (the PENALTY call) before its set piece
   kickGap: 6,            // a free kick by the fouling side's area: its spot at least this far outside the D
+  // A free kick's set-up (src/sim/freekick.js; docs/specs/prio-3-free-kicks.md), in ST.DEAD from the foul:
+  fkPlace: 0.5,          // s: the call (everyone stops); then the ball is placed and the players walk to their spots
+  fkReady: 2.0,          // s: the whistle; the kick can be taken (a pass or a shot, never a dribble)
+  fkDist: 40,            // px: the fouling side stays this far from the ball until the kick (9.15 m on a 105 m pitch, 448 px)
+  fkWallFrom: 150,       // px: a spot this close to the fouling side's goal centre gets a wall...
+  fkWallN: 2,            // ...of this many outfield players, side by side, fkDist from the ball toward the goal...
+  fkWallRoom: 18,        // ...when that leaves them at least this far from the goal centre (room for the keeper)
+  fkMateR: 48,           // px: the taker's team-mates' short options, either side of the ball
+  fkCpuWait: 0.6,        // s after the whistle: a CPU taker plays his pass
+  fkHumanMax: 8,         // s after the whistle: a human who has not played it (and is not charging) has it played for him
 };
 
 // ---- Fatigue (match.js tire / halfRest; opt-in createMatch option `stamina`) ----------------
