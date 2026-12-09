@@ -38,6 +38,9 @@ let _pass = null;
 // Support roles for this tick (supportRoles; docs/specs/prio-2-team-ai.md 2): the anchor kept
 // back, the runner arriving for the strike, the link offering the short pass (null: none).
 let _anc = null, _run = null, _lnk = null;
+// Marking for this tick (markAssign; docs/specs/prio-2-team-ai.md 3): per outfielder (1..4) the
+// opponent (1..4) he picks up, 0 none. Scratch, rebuilt every tick: no memory in the match.
+const MK = new Int8Array(5);
 
 const DR_N = 7;
 const DR_COS = new Float32Array(DR_N), DR_SIN = new Float32Array(DR_N);
@@ -449,9 +452,10 @@ function roleSpot(team, opp, p, carrier, role) {
       y = FIELD.cy + away * TEAMAI.runY * FIELD.h;
     }
   } else {
-    // the short pass: a little ahead, to the inside (a central carrier: the side he is on)
+    // the short pass: to the inside (a central carrier: the side he is on), a little ahead - or,
+    // a defender, a little behind: he supports from there and is nearer home if it breaks down
     const sgn = Math.abs(carrier.y - FIELD.cy) < TEAMAI.linkMid ? (p.y >= carrier.y ? 1 : -1) : (carrier.y > FIELD.cy ? -1 : 1);
-    adv = cadv + TEAMAI.linkX / W;
+    adv = p.role === 1 ? Math.min(cadv - TEAMAI.linkBack / W, TEAMAI.linkDefMax) : cadv + TEAMAI.linkX / W;
     y = carrier.y + sgn * TEAMAI.linkY;
   }
   S[TX] = own + side * adv * W;
@@ -530,29 +534,78 @@ function supportThink(m, team, opp, p, carrier, dt) {
   S[TX] = tx; S[TY] = ty; moveTo(p, d > 40, 5);
 }
 
+// We do not have the ball: who picks up whom -> MK. The opposition's outfielders other than the
+// carrier, most dangerous first - runners (nearer the centre of our goal than the ball) before the
+// rest, each group nearest our goal first - each by the nearest free player: a defender (slot 1 or
+// 2) for anyone in our half (TEAMAI.markFrom), a forward only for a runner in our part of the pitch
+// (TEAMAI.trackFrom, deeper with a defensive tactic: the profile's drop). Free = not the chaser or
+// the cover, not a human's, on his feet. "Nearest" is measured from halfway between where he is
+// and his last target, so a marker keeps his man.
+function markAssign(team, opp, owner, chaser, cover, human, human2) {
+  const side = team.side, own = ownGoalX(team), W = FIELD.w, pc = team.perc;
+  const bD = (pc.x - own) * (pc.x - own) + (pc.y - FIELD.cy) * (pc.y - FIELD.cy);
+  const track = TEAMAI.trackFrom + (team.skill.drop - FORMATION.defendDrop) * TEAMAI.dropK;
+  MK[1] = 0; MK[2] = 0; MK[3] = 0; MK[4] = 0;
+  let taken = 0;
+  for (let n = 0; n < 4; n++) {
+    let tj = -1, td = 1e18;
+    for (let j = 1; j < 5; j++) {
+      if ((taken & (1 << j)) !== 0) continue;
+      const o = opp.players[j];
+      if (o === owner || o.off) continue;
+      let d = (o.x - own) * (o.x - own) + (o.y - FIELD.cy) * (o.y - FIELD.cy);
+      if (d >= bD) d += 1e9;                  // not a runner: after the runners
+      if (d < td) { td = d; tj = j; }
+    }
+    if (tj < 0) break;
+    taken |= 1 << tj;
+    const o = opp.players[tj];
+    const oAdv = (o.x - own) * side / W;
+    if (oAdv > TEAMAI.markFrom) continue;
+    const runner = td < 1e9 && oAdv < track;
+    let bi = 0, bd = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const p = team.players[i];
+      if (MK[i] !== 0 || p === chaser || p === cover || i === human || i === human2 || p.off || p.state !== PS.NORMAL) continue;
+      if (p.role !== 1 && !runner) continue;
+      const mx = (p.x + p.ai.supX) * 0.5 - o.x, my = (p.y + p.ai.supY) * 0.5 - o.y;
+      const d = mx * mx + my * my;
+      if (d < bd) { bd = d; bi = i; }
+    }
+    if (bi > 0) MK[bi] = tj;
+  }
+}
+
+// Off the ball while we do not have it. A marker (MK) stands goal side of his man, nudged toward
+// the ball, never level with him; a defender with nobody to mark holds his formation spot (the
+// team's drop), goal side of the ball; a forward with nobody holds his spot.
 function defendThink(team, opp, p, owner) {
   S[HPH] = S[PHASE]; home(team, p.idx);
   let tx = S[HX], ty = S[HY];
-  if (p.role === 1) {
-    // Mark the most dangerous free opponent near our zone, goal-side.
-    let best = null, bd = 75;
-    for (let i = 1; i < 5; i++) {
-      const o = opp.players[i];
-      if (o === owner || o === team.marked) continue;
-      const d = Math.sqrt((o.x - S[HX]) * (o.x - S[HX]) + (o.y - S[HY]) * (o.y - S[HY]));
-      if (d < bd) { bd = d; best = o; }
+  const side = team.side, own = ownGoalX(team), pc = team.perc;
+  const mk = MK[p.idx];
+  let sprint = false;
+  if (mk > 0) {
+    // (where his man will be in TEAMAI.markLead s: a runner is not left to run off him)
+    const o = opp.players[mk], ox = o.x + o.vx * TEAMAI.markLead, oy = o.y + o.vy * TEAMAI.markLead;
+    const dx = own - ox, dy = FIELD.cy - oy, dl = Math.sqrt(dx * dx + dy * dy) || 1;
+    tx = ox + (dx / dl) * TEAMAI.goalSide; ty = oy + (dy / dl) * TEAMAI.goalSide;
+    const bx = pc.x - ox, by = pc.y - oy, bl = Math.sqrt(bx * bx + by * by);
+    if (bl > 1) { tx += (bx / bl) * TEAMAI.ballSide; ty += (by / bl) * TEAMAI.ballSide; }
+    if ((tx - ox) * side > -TEAMAI.goalMin) tx = ox - side * TEAMAI.goalMin;
+    sprint = (p.x - o.x) * side > -TEAMAI.goalMin;          // beaten: get back goal side
+    // a man trailing the ball (further from our goal than it): hold the back line at his width
+    if ((o.x - own) * (o.x - own) + (o.y - FIELD.cy) * (o.y - FIELD.cy) >= (pc.x - own) * (pc.x - own) + (pc.y - FIELD.cy) * (pc.y - FIELD.cy)) {
+      const bAdv = (pc.x - own) * side / FIELD.w;
+      if ((tx - own) * side / FIELD.w > bAdv - TEAMAI.zoneBehind) tx = own + side * Math.max(bAdv - TEAMAI.zoneBehind, 0.04) * FIELD.w;
     }
-    if (best !== null) {
-      if (p.idx === 1) team.marked = best;
-      const gx = ownGoalX(team);
-      const dx = gx - best.x, dy = FIELD.cy - best.y, dl = Math.sqrt(dx * dx + dy * dy) || 1;
-      tx = (best.x + (dx / dl) * 12) * 0.7 + S[HX] * 0.3;
-      ty = (best.y + (dy / dl) * 12) * 0.7 + S[HY] * 0.3;
-    }
+  } else if (p.role === 1) {
+    const bAdv = (pc.x - own) * side / FIELD.w;
+    if ((tx - own) * side / FIELD.w > bAdv - TEAMAI.zoneBehind) tx = own + side * Math.max(bAdv - TEAMAI.zoneBehind, 0.04) * FIELD.w;
   }
   p.ai.supX = tx; p.ai.supY = ty;
   const d = Math.sqrt((tx - p.x) * (tx - p.x) + (ty - p.y) * (ty - p.y));
-  S[TX] = tx; S[TY] = ty; moveTo(p, d > 50, 5);
+  S[TX] = tx; S[TY] = ty; moveTo(p, sprint || d > (mk > 0 ? TEAMAI.markSprint : 50), mk > 0 ? TEAMAI.markArrive : 5);
 }
 
 // Close the carrier down; timid teams stand off, bold ones dive in (and may slide).
@@ -795,6 +848,7 @@ export function thinkTeam(m, team, dt) {
     }
   }
   team.chaser = chaser; team.cover = cover;
+  if (!weHave) markAssign(team, opp, owner, chaser, cover, human, human2);
   S[PHASE] = weHave ? sk.push : theyHave ? -sk.drop : 0;
   S[BXN] = bxN; S[BYN] = byN;
   _anc = null; _run = null; _lnk = null;
