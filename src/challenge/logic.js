@@ -183,7 +183,9 @@ export const CHALLENGES = [
   make({
     id: 'clean-hands', name: 'CLEAN HANDS',
     brief: ['A WHOLE MATCH AGAINST EXPERT. DEFEND FIRST:', 'KEEP A CLEAN SHEET, THEN NICK ONE IF YOU CAN.'],
-    home: 1, away: 8, level: 4,
+    // Your side was CASTLEMERE (5 star) until the team AI's support and marking, with the free
+    // kicks, made the win to nil come in over half of the bot's games; FENWICK (4 star): 42%.
+    home: 2, away: 8, level: 4,
     rules: [margin(0), clean(), margin(1)],
     goals: [['A DRAW', 'DRAW'], ['A CLEAN SHEET', 'CLEAN SHEET'], ['A WIN WITH A CLEAN SHEET', 'WIN TO NIL']],
   }),

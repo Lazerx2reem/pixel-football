@@ -1904,7 +1904,8 @@ try {
     const scripted = (on) => page.evaluate(([on, ms]) => {
       const ST = __pf.ST, inp = __pf.input;
       __pf.replay.off = !on;
-      __pf.start('1p', 'easy', { seed: 8642, halfSeconds: 60 });
+      // (seed 8642 until the team AI of priority items 2/4/7/8: it then scored only twice)
+      __pf.start('1p', 'easy', { seed: 8645, halfSeconds: 60 });
       const m = __pf.match, c0 = __pf.replay.count;
       inp.down.fill(0); inp.latch.fill(0);
       const hash = (t) => { let x = Math.imul(t + 0x9e37, 0x85ebca6b) >>> 0; x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35) >>> 0; x ^= x >>> 16; return x / 4294967296; };
