@@ -1901,11 +1901,12 @@ try {
 
     // 5. Identical results: one seeded 1P match with scripted input (a function of the tick),
     // played to full time frame by frame with replays on and with replays off.
-    const scripted = (on) => page.evaluate(([on, ms]) => {
+    const scripted = (on, seed) => page.evaluate(([on, ms, seed]) => {
       const ST = __pf.ST, inp = __pf.input;
       __pf.replay.off = !on;
-      // (seed 8642 until the team AI of priority items 2/4/7/8: it then scored only twice)
-      __pf.start('1p', 'easy', { seed: 8645, halfSeconds: 60 });
+      // (seed 8642 until the team AI of priority items 2/4/7/8: it then scored only twice; the
+      // caller now searches from 8645 for a match with three goals, as each sim change moves them)
+      __pf.start('1p', 'easy', { seed, halfSeconds: 60 });
       const m = __pf.match, c0 = __pf.replay.count;
       inp.down.fill(0); inp.latch.fill(0);
       const hash = (t) => { let x = Math.imul(t + 0x9e37, 0x85ebca6b) >>> 0; x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35) >>> 0; x ^= x >>> 16; return x / 4294967296; };
@@ -1935,12 +1936,13 @@ try {
           ball: [m.ball.x, m.ball.y], p: m.players.map((p) => [p.x, p.y]) }),
         score: Array.from(m.score), goals: n, frames, rframes, replays: __pf.replay.count - c0, ft: m.state === ST.FULLTIME,
       };
-    }, [on, MS]);
-    const ron = await scripted(true);
-    const roff = await scripted(false);
+    }, [on, MS, seed]);
+    let seed = 8645, roff = await scripted(false, seed);
+    for (let k = 0; k < 8 && roff.goals < 3; k++) roff = await scripted(false, ++seed);
+    const ron = await scripted(true, seed);
     check('identical results: the same seeded 1P match (scripted input, many goals) played to full time with replays on and off ends with the same score, glog, pstat, ticks and positions',
       ron.ft && roff.ft && ron.res === roff.res && ron.goals >= 3 && ron.replays === ron.goals && roff.replays === 0 && ron.frames > roff.frames,
-      `score ${ron.score.join('-')} / ${roff.score.join('-')}, ${ron.goals} goals, ${ron.replays} replays (${ron.rframes} replay frames); ${ron.frames} frames on, ${roff.frames} off; identical ${ron.res === roff.res}`);
+      `seed ${seed}: score ${ron.score.join('-')} / ${roff.score.join('-')}, ${ron.goals} goals, ${ron.replays} replays (${ron.rframes} replay frames); ${ron.frames} frames on, ${roff.frames} off; identical ${ron.res === roff.res}`);
 
     // 6. No per-frame allocation during a replay, and in live play with replays on (the method
     // and threshold of the live-play check above: best of three windows under 32 B/frame).
