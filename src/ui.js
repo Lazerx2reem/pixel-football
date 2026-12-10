@@ -486,17 +486,25 @@ for (let e = 0; e < POSS_RING_T; e++) {
   RING_AT[e * 3 + 2] = ((Math.floor(e / 3) & 1) === 0 || k < 0.5) ? 1 : 0;
 }
 const PO_X = 4, PO_Y = 3;
+// A player's feet on screen (interpolated, whole pixels) into FEET. Its own small one-path function,
+// called by drawPossession on every frame (for nobody's ring too, on the first player), so the engine
+// optimises it early: the fractional sums stay out of the code that runs only a second at a time
+// (unoptimised there, each would be boxed).
+const FEET = new Int32Array(2);
+function feetAt(p, scene) {
+  const alpha = scene.alpha;
+  FEET[0] = Math.round(p.px + (p.x - p.px) * alpha) - scene.camX;
+  FEET[1] = Math.round(p.py + (p.y - p.py) * alpha) - scene.camY;
+}
 export function drawPossession(r, m, scene, pt) {
   const p = pt.who;
+  feetAt(p !== null ? p : m.players[0], scene);
   if (p === null) return;
   const info = m.info || TEAM_INFO, t = p.team.idx, tint = info[t].chip, el = pt.el;
   // the ring, under everything else of the HUD's (drawn first); its size and blink per tick from
   // RING_AT (whole numbers only: see the ring table above)
   if (el >= 0 && el < POSS_RING_T && !p.off) {
-    const alpha = scene.alpha;
-    // (| 0: whole numbers passed to rect / logMark go as small integers, never boxed)
-    const x = (Math.round(p.px + (p.x - p.px) * alpha) - scene.camX) | 0;
-    const y = (Math.round(p.py + (p.y - p.py) * alpha) - scene.camY) | 0;
+    const x = FEET[0], y = FEET[1];
     const rx = RING_AT[el * 3], ry = RING_AT[el * 3 + 1];
     if (RING_AT[el * 3 + 2] !== 0) {
       const j0 = ((rx - RING_RX0) * RING_NRY + (ry - RING_RY0)) * RING_N;
