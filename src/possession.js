@@ -17,17 +17,18 @@
 //
 // API:
 //   createPossession() -> pt
-//   trackPossession(pt, m, held, frame)  once per rendered frame (frame: a counter, so an extra
-//       render in the same frame does nothing), after the caller put the frame's real seconds in
-//       pt.t[1] (a typed array: a fractional argument would be boxed on every call); held: the
-//       match is not running (paused, a menu): the clock of the tag stands still
+//   trackPossession(pt, m, frame, now)  once per rendered frame (frame: a counter, so an extra
+//       render in the same frame does nothing; now: the game's tick count, whole ticks that stop
+//       while the match is held (paused, a menu) and never go back (not m.tick: a snapshot guest's
+//       match does not carry it, and a rollback takes it back) - no fractional sums, which the
+//       baseline tiers would box every frame)
 //   pt.who   the winner (a player of m) while the tag shows, else null
-//   pt.t     [0] seconds since the win, [1] in: this frame's seconds (Float64Array: no boxing)
+//   pt.tick0 `now` at the win; pt.el ticks since it (the HUD's ring reads it)
 //   pt.wins  how many wins this match (tests)
 // Fixed fields, no allocation per frame.
 
 import { ST } from './sim/defs.js';
-import { KICK } from './config.js';
+import { KICK, SIM_HZ } from './config.js';
 
 export const POSS = {
   near: 14,        // px from the ball that counts as in the contest
@@ -36,6 +37,8 @@ export const POSS = {
   ring: 0.6,       // s the ring round the winner's feet pulses
   slow: 100,       // px/s: a loose ball slower than this can be a 50-50 (passes start at 105+)
 };
+// the same in match ticks (the tag's clock)
+export const POSS_SHOW_T = Math.round(POSS.show * SIM_HZ), POSS_RING_T = Math.round(POSS.ring * SIM_HZ);
 
 export function createPossession() {
   return {
@@ -44,7 +47,7 @@ export function createPossession() {
     side: -1,                // the side that last had the ball (-1: nobody yet)
     contest: false,          // while loose: both sides were at the ball in one frame
     who: null, wins: 0,
-    t: new Float64Array(2),
+    tick0: 0, el: 0,
   };
 }
 
@@ -65,18 +68,19 @@ function nearBall(m) {
   return near;
 }
 
-export function trackPossession(pt, m, held, frame) {
+export function trackPossession(pt, m, frame, now) {
   if (pt.frame === frame && pt.match === m) return;
   pt.frame = frame;
   const b = m.ball, o = b.owner;
   if (pt.match !== m) {
     pt.match = m; pt.live = false; pt.owner = o; pt.side = o !== null ? o.team.idx : -1;
-    pt.contest = false; pt.who = null; pt.wins = 0; pt.t[0] = 0;
+    pt.contest = false; pt.who = null; pt.wins = 0; pt.tick0 = now; pt.el = 0;
     return;
   }
-  if (pt.who !== null && !held) {
-    pt.t[0] += pt.t[1];
-    if (pt.t[0] >= POSS.show) pt.who = null;
+  if (pt.who !== null) {
+    const el = now - pt.tick0;
+    pt.el = el;
+    if (el >= POSS_SHOW_T || el < 0) pt.who = null;
   }
   if (m.state !== ST.PLAY) {
     // a stoppage: the restart's taker (if he has it already) is the side with the ball; no tag
@@ -105,35 +109,37 @@ export function trackPossession(pt, m, held, frame) {
   const won = (pt.side >= 0 && w !== pt.side) || (pt.owner === null && pt.contest);
   pt.owner = o; pt.side = w;
   pt.contest = false;
-  if (won) { pt.who = o; pt.t[0] = 0; pt.wins++; }
+  if (won) { pt.who = o; pt.tick0 = now; pt.el = 0; pt.wins++; }
 }
 
 // ---- the keeper's distribution (docs/specs/prio-1-ui.md item 5) ------------------------------------
 // The HUD's arrow and power bar read the keeper's plan from the sim (p.ai.passTo, p.ai.holdT) while
 // he holds the ball; this watch only notices the release, to show the strength he gave it for
-// KEEPER_HUD.rel s. createKeeperWatch() -> kw; trackKeeper(kw, m, held, frame) once per rendered
-// frame, after the caller put the frame's seconds in kw.t[1]. kw.rel: the keeper who has just let
-// it go (null: none), kw.t[0] seconds since, kw.t[2] the ball's speed then over KICK.passMax (0..1).
+// KEEPER_HUD.rel s. createKeeperWatch() -> kw; trackKeeper(kw, m, frame, now) once per rendered frame
+// (now as for trackPossession). kw.rel: the keeper who has just let it go (null: none), kw.tick0
+// `now` at the release,
+// kw.s[0] the ball's speed then over KICK.passMax (0..1).
 export const KEEPER_HUD = { rel: 0.6 };
+const REL_T = Math.round(KEEPER_HUD.rel * SIM_HZ);
 
 export function createKeeperWatch() {
-  return { match: null, frame: -1, k: null, rel: null, t: new Float64Array(3) };
+  return { match: null, frame: -1, k: null, rel: null, tick0: 0, s: new Float64Array(1) };
 }
 
-export function trackKeeper(kw, m, held, frame) {
+export function trackKeeper(kw, m, frame, now) {
   if (kw.frame === frame && kw.match === m) return;
   kw.frame = frame;
   if (kw.match !== m) { kw.match = m; kw.k = null; kw.rel = null; return; }
-  if (kw.rel !== null && !held) {
-    kw.t[0] += kw.t[1];
-    if (kw.t[0] >= KEEPER_HUD.rel) kw.rel = null;
+  if (kw.rel !== null) {
+    const el = now - kw.tick0;
+    if (el >= REL_T || el < 0) kw.rel = null;
   }
   const b = m.ball, o = b.owner, live = m.state === ST.PLAY;
   const k = live && o !== null && o.keeper && o.holding ? o : null;
   if (kw.k !== null && k === null && live && o !== kw.k && b.lastTouch === kw.k) {
     // he let it go: the strength of his throw or kick
     const s = Math.sqrt(b.vx * b.vx + b.vy * b.vy) / KICK.passMax;
-    kw.rel = kw.k; kw.t[0] = 0; kw.t[2] = s > 1 ? 1 : s;
+    kw.rel = kw.k; kw.tick0 = now; kw.s[0] = s > 1 ? 1 : s;
   }
   if (!live) kw.rel = null;
   kw.k = k;

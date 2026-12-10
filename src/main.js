@@ -1811,14 +1811,12 @@ async function boot() {
       // a pad (whichever was used last; none with the touch controls showing)
       setTeamHint(!chal && !touch.visible && (tacSide(cur) >= 0 || subSide(cur) >= 0) ? (input.lastPad ? 2 : 1) : 0);
       // 50-50 feedback (src/possession.js): read from the match once a frame; drawn while play is on
-      poss.t[1] = T[FDT];
-      trackPossession(poss, cur, held || result, app.frames);
+      trackPossession(poss, cur, app.frames, app.ticks);
       if (!held && !result) drawPossession(renderer, cur, scene, poss);
       // the keeper's arrow and power (his plan is the AI's: on a rollback guest, which runs the
       // match itself, too; not on a snapshot guest, whose match only mirrors the host's)
       if (!guest || app.rb !== null) {
-        keeperW.t[1] = T[FDT];
-        trackKeeper(keeperW, cur, held || result, app.frames);
+        trackKeeper(keeperW, cur, app.frames, app.ticks);
         if (!held && !result) drawKeeper(renderer, cur, scene, keeperW);
       }
       drawHud(renderer, cur, scene, !held, career ? app.side : app.hudSide);
