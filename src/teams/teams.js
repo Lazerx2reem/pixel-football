@@ -80,15 +80,17 @@ const BENCH_SHEET = 10;     // their kit sheets: 10 + side * 3 + j (procgen KIT_
 // set, every value moving together): against the old 3 levels (career DIFF) in its all-AI
 // proxy, EXPERT ~ old HARD, NORMAL ~ halfway between old EASY and old NORMAL, even steps, and
 // the CPU wins the ball less on every lower level.
+// Retuned with the team-AI changes (docs/specs/prio-2-team-ai.md): ROOKIE..HARD each moved part
+// of the way toward the next level's values (0.5 / 0.3 / 0.25 / 0.24), EXPERT unchanged.
 export const LEVELS = [
-  { name: 'ROOKIE', engine: 'easy', reaction: 0.023, decide: 0.009, aimErr: 1.061, passErr: 1.041, speed: 0.989, keeper: -0.023,
-    aggression: 0.667, slide: 0.613, pressDist: 1.211, tak: 0.736, mate: { aggression: 0.45, slide: 1.2 } },
-  { name: 'EASY', engine: 'easy', reaction: -0.002, decide: -0.012, aimErr: 0.966, passErr: 0.968, speed: 1.001, keeper: 0.002,
-    aggression: 0.814, slide: 0.792, pressDist: 1.116, tak: 0.862, mate: { aggression: 0.4, slide: 1.1 } },
-  { name: 'NORMAL', engine: 'normal', reaction: -0.022, decide: -0.028, aimErr: 0.894, passErr: 0.912, speed: 1.011, keeper: 0.022,
-    aggression: 0.926, slide: 0.928, pressDist: 1.044, tak: 0.958, mate: { aggression: 0.35, slide: 1.0 } },
-  { name: 'HARD', engine: 'hard', reaction: -0.037, decide: -0.041, aimErr: 0.835, passErr: 0.867, speed: 1.019, keeper: 0.037,
-    aggression: 1.017, slide: 1.039, pressDist: 0.986, tak: 1.036, mate: { aggression: 0.3, slide: 0.9 } },
+  { name: 'ROOKIE', engine: 'easy', reaction: 0.01, decide: -0.001, aimErr: 1.014, passErr: 1.005, speed: 0.995, keeper: -0.01,
+    aggression: 0.74, slide: 0.703, pressDist: 1.164, tak: 0.799, mate: { aggression: 0.425, slide: 1.15 } },
+  { name: 'EASY', engine: 'easy', reaction: -0.008, decide: -0.017, aimErr: 0.944, passErr: 0.951, speed: 1.004, keeper: 0.008,
+    aggression: 0.848, slide: 0.833, pressDist: 1.094, tak: 0.891, mate: { aggression: 0.385, slide: 1.07 } },
+  { name: 'NORMAL', engine: 'normal', reaction: -0.026, decide: -0.031, aimErr: 0.879, passErr: 0.901, speed: 1.013, keeper: 0.026,
+    aggression: 0.949, slide: 0.956, pressDist: 1.03, tak: 0.978, mate: { aggression: 0.337, slide: 0.975 } },
+  { name: 'HARD', engine: 'hard', reaction: -0.042, decide: -0.045, aimErr: 0.818, passErr: 0.854, speed: 1.021, keeper: 0.042,
+    aggression: 1.044, slide: 1.072, pressDist: 0.969, tak: 1.059, mate: { aggression: 0.3, slide: 0.876 } },
   { name: 'EXPERT', engine: 'hard', reaction: -0.056, decide: -0.057, aimErr: 0.764, passErr: 0.811, speed: 1.028, keeper: 0.056,
     aggression: 1.129, slide: 1.175, pressDist: 0.914, tak: 1.132, mate: { aggression: 0.3, slide: 0.8 } },
 ];

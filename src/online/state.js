@@ -108,7 +108,7 @@ function saveHuman(h, F, i) {
   const g = h.giveGo;
   F[i++] = g.on ? 1 : 0; F[i++] = pref(g.from); F[i++] = pref(g.to); F[i++] = g.t; F[i++] = g.back ? 1 : 0;
   F[i++] = pref(h.recv);
-  F[i++] = 0;                                                 // (spare)
+  F[i++] = pref(h.lchase);                                    // auto-switch's loose-ball hand-over
   return i;
 }
 function restoreHuman(h, F, i, ps) {
@@ -121,7 +121,7 @@ function restoreHuman(h, F, i, ps) {
   r = F[i++]; g.to = r < 0 ? null : ps[r];
   g.t = F[i++]; g.back = F[i++] !== 0;
   r = F[i++]; h.recv = r < 0 ? null : ps[r];
-  i++;
+  r = F[i++]; h.lchase = r < 0 ? null : ps[r];
   return i;
 }
 
