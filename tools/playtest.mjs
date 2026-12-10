@@ -615,8 +615,7 @@ try {
       const m = __pf.match, { ST } = __pf, b = m.ball;
       let g = 0; while (m.state !== ST.PLAY && g++ < 900) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
       const pt = createPossession(); let f = 0;
-      pt.t[1] = 1 / 60;
-      const tr = () => trackPossession(pt, m, false, ++f);
+      const tr = () => trackPossession(pt, m, ++f, f);
       const A = m.teams[0].players[3], A2 = m.teams[0].players[4], O = m.teams[1].players[3];
       for (const p of m.players) { p.x = p.px = 100 + p.gi * 30; p.y = p.py = 80; }
       A.x = A.px = 200; A.y = A.py = 200; A2.x = A2.px = 290; A2.y = A2.py = 200; O.x = O.px = 250; O.y = O.py = 280;
@@ -658,6 +657,7 @@ try {
       const w0 = __pf.poss.wins;
       takeBall(m, O);
       __pf.drive(4, F);
+      window.__possO = O;                      // (a test-page global: the later check compares)
       __pf.scene.snap(m, O);
       const L = __pf.layout();
       return { w0, w1: __pf.poss.wins, who: __pf.poss.who === O, team: m.info[1].name, name: m.pname ? m.pname[O.gi] : '',
@@ -665,10 +665,14 @@ try {
     });
     const pal = await palCheck();
     await page.screenshot({ path: resolve(OUT, '05h-fifty-fifty.png') });
-    const later = await page.evaluate(() => { __pf.drive(70, 1000 / 60); const L = __pf.layout(); return { who: __pf.poss.who, plate: L.items.some((i) => i.k === 't' && i.s === 'BALL' && i.y === 6) }; });
+    // (70 frames on: that tag is gone - no tag, or a newer win's own, the AI playing on)
+    const later = await page.evaluate(() => {
+      __pf.drive(70, 1000 / 60); const L = __pf.layout(), w = __pf.poss.who;
+      return { who: w === null ? null : w === window.__possO ? 'same' : 'other', wins: __pf.poss.wins, plate: L.items.some((i) => i.k === 't' && i.s === 'BALL' && i.y === 6) };
+    });
     check('50-50 HUD: a turnover in live frames shows "<TEAM> BALL" and the winner\'s name top left with the ring at his feet, palette-exact; gone after a second',
       live.w1 === live.w0 + 1 && live.who && live.text.includes(live.team) && live.text.includes('BALL') && (!live.name || live.text.includes(live.name)) &&
-      live.ring && live.plate && pal.off === 0 && later.who === null && !later.plate, JSON.stringify(Object.assign({}, live, { text: live.text.slice(0, 8), off: pal.off, later })));
+      live.ring && live.plate && pal.off === 0 && ((later.wins === live.w1 && later.who === null && !later.plate) || later.wins > live.w1), JSON.stringify(Object.assign({}, live, { text: live.text.slice(0, 8), off: pal.off, later })));
   }
   // The keeper's distribution (prio item 5): the human side's keeper given the ball in his hands in
   // live play. While he holds it the HUD draws the arrow to his planned receiver (its head by the

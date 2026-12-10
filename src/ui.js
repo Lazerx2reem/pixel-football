@@ -13,7 +13,7 @@ import { NPERS, benchPerson, queuedFor } from './sim/match.js';
 import { PK, PK_HIST } from './sim/pens.js';
 import { UI } from './input.js';
 import { titleHelp } from './keys.js';
-import { POSS, KEEPER_HUD } from './possession.js';
+import { POSS_RING_T } from './possession.js';
 
 const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_MUTE = UI.MUTE;
 
@@ -477,19 +477,28 @@ for (let a = 0; a < RING_NRX; a++) {
     }
   }
 }
+// per tick of the ring (POSS.ring s): rx (6..11) and ry (2..4) widening as it fades, and whether it
+// shows (it blinks, 3 ticks on and 3 off, in its second half)
+const RING_AT = new Int8Array(POSS_RING_T * 3);
+for (let e = 0; e < POSS_RING_T; e++) {
+  const k = e / POSS_RING_T;
+  RING_AT[e * 3] = 6 + Math.round(5 * k); RING_AT[e * 3 + 1] = 2 + Math.round(2 * k);
+  RING_AT[e * 3 + 2] = ((Math.floor(e / 3) & 1) === 0 || k < 0.5) ? 1 : 0;
+}
 const PO_X = 4, PO_Y = 3;
 export function drawPossession(r, m, scene, pt) {
   const p = pt.who;
   if (p === null) return;
-  const info = m.info || TEAM_INFO, t = p.team.idx, tint = info[t].chip, el = pt.t[0];
-  // the ring, under everything else of the HUD's (drawn first)
-  if (el < POSS.ring && !p.off) {
+  const info = m.info || TEAM_INFO, t = p.team.idx, tint = info[t].chip, el = pt.el;
+  // the ring, under everything else of the HUD's (drawn first); its size and blink per tick from
+  // RING_AT (whole numbers only: see the ring table above)
+  if (el >= 0 && el < POSS_RING_T && !p.off) {
     const alpha = scene.alpha;
     // (| 0: whole numbers passed to rect / logMark go as small integers, never boxed)
     const x = (Math.round(p.px + (p.x - p.px) * alpha) - scene.camX) | 0;
     const y = (Math.round(p.py + (p.y - p.py) * alpha) - scene.camY) | 0;
-    const k = el / POSS.ring, rx = (6 + Math.round(5 * k)) | 0, ry = (2 + Math.round(2 * k)) | 0;
-    if ((Math.floor(el * 20) & 1) === 0 || k < 0.5) {
+    const rx = RING_AT[el * 3], ry = RING_AT[el * 3 + 1];
+    if (RING_AT[el * 3 + 2] !== 0) {
       const j0 = ((rx - RING_RX0) * RING_NRY + (ry - RING_RY0)) * RING_N;
       for (let i = 0; i < RING_N; i++) {
         const px = x + RING_DX[j0 + i], py = y + RING_DY[j0 + i];
@@ -571,7 +580,7 @@ export function drawKeeper(r, m, scene, kw) {
   const kr = kw.rel;
   if (kr !== null && !kr.off) {
     const x = (Math.round(kr.px + (kr.x - kr.px) * alpha) - camX) | 0, y = (Math.round(kr.py + (kr.y - kr.py) * alpha) - camY) | 0;
-    KB[0] = kw.t[2]; KB[1] = kw.t[2];
+    KB[0] = kw.s[0]; KB[1] = kw.s[0];
     keeperBar(r, x, y);
   }
 }

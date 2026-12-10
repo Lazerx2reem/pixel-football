@@ -250,7 +250,7 @@ How the lanes work:
 ## Test suites and ports
 | Script | What | Count now |
 |---|---|---|
-| `npm test` (port 8137) | main browser playtest | NPMCOUNT |
+| `npm test` (port 8137) | main browser playtest | 124 |
 | `npm run test:engine` | engine checks (a)–(y) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
