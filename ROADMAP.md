@@ -45,7 +45,7 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
 7. **Defenders push up in attack.** When their side attacks, the defenders move up with play, keeping the team compact, to support the midfielders and strikers.
    - **DONE.** The defenders' line follows the ball at slope 0.36 -> 0.55 and sits at adv 0.31 -> 0.41 while the carrier is in the other half; one defender (the anchor) stays back, deeper with a DEFENSIVE tactic.
 8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
-   - **DONE.** Runners (opponents nearer our goal than the ball) are picked up first, each by the nearest free defender, who stands goal side of where his man is going; the rest hold a zonal line goal side of the ball. All-AI sides: a free runner 21% -> 13% of defending ticks, goal side 94% -> 91-96%. Trade-off: the human's mates push up more, so on a counter they are caught upfield more often (casual-human match: goal side 86.5% -> 70%). LEVELS ROOKIE..HARD retuned so `calibrate:difficulty` keeps its bands; the human side is now stronger at NORMAL (casual bot GD -0.18 -> +0.78), and the challenges are easier for the bot; CLEAN HANDS moved to a 4-star side (FENWICK) to stay in its band; with the free kicks the other challenges are much easier for the bot too (GIANT KILLERS 1+ star 30% -> 88%), worth a look. Career manager mates (no mateDefend) pick up runners only, which keeps the career bands; career PAR re-measured. **Open:** `npm run calibrate`'s PAS band fails (PAS 85 v 70 W - L about 0, needs +5): marking took away what a faster passer gained; options in the spec.
+   - **DONE.** Runners (opponents nearer our goal than the ball) are picked up first, each by the nearest free defender, who stands goal side of where his man is going; the rest hold a zonal line goal side of the ball. All-AI sides: a free runner 21% -> 13% of defending ticks, goal side 94% -> 91-96%. Trade-off: the human's mates push up more, so on a counter they are caught upfield more often (casual-human match: goal side 86.5% -> 70%). LEVELS ROOKIE..HARD retuned so `calibrate:difficulty` keeps its bands; the human side is now stronger at NORMAL (casual bot GD -0.18 -> +0.78), and the challenges are easier for the bot; CLEAN HANDS moved to a 4-star side (FENWICK) to stay in its band; with the free kicks the other challenges are much easier for the bot too (GIANT KILLERS 1+ star 30% -> 88%), worth a look. Career manager mates (no mateDefend) pick up runners only, which keeps the career bands; career PAR re-measured. The career PAS band (PAS 85 v 70) fell to about 0 under the marking; PAS now also sets the pass pace (`KICK.pasSpeed`), back to +10.8.
 
 ### Phase 1 and the first play-test fixes
 - **Phase 1 is DONE:** match stats page, commentary ticker, records + 16 achievements, installable app (PWA), and the EXTRAS menu with RECORDS / ACHIEVEMENTS / SETTINGS.
@@ -253,7 +253,7 @@ How the lanes work:
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
 | `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 45 |
-| `npm run calibrate` | career balance bands | PASS except PAS 85 v 70 (open, see PRIORITY 8) |
+| `npm run calibrate` | career balance bands | PASS |
 | `npm run calibrate:difficulty` | 5 club levels evenly spaced | PASS |
 | `npm run test:records` | records/achievements | 52 |
 | `npm run test:tournament` | cup logic | 15 |

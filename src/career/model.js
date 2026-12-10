@@ -298,8 +298,8 @@ export function difficultyProfile(profile, diff) {
 // ---- Ratings ------------------------------------------------------------------------------
 // Mean raw rating per slot type (GK, DF, FW) over CPU matches at 70 (career_calibrate).
 // Re-measured with the team AI of docs/specs/prio-2-team-ai.md (was [61.1, 62.5, 70.3]): the
-// defenders now step up and pick up runners, the forwards get marked.
-export const PAR = [62.0, 65.1, 67.3];
+// defenders now step up and pick up runners, the forwards get marked (and PAS sets the pass pace).
+export const PAR = [61.5, 64.8, 67.8];
 
 // The unshifted rating (spec 5.4 `raw`); matchRating = clamp(round(65 + raw - PAR), 30, 100).
 export function rawRating(row, slot, gf, ga) {
