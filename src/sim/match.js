@@ -1097,6 +1097,8 @@ function doPass(m, p) {
   dx = tx - p.x; dy = ty - p.y; d = Math.sqrt(dx * dx + dy * dy) || 1;
   spd = Math.min(Math.max(pBase + pPer * d, pMin), pMax);
   if (through) spd = Math.min(spd * KICK.throughSpeedMul, Math.max(KICK.throughMax, spd));
+  // (the passer's quality: pas 1 changes nothing; career and club players carry their PAS here)
+  spd *= Math.min(Math.max(1 + KICK.pasSpeed * (1 - p.pas), KICK.pasSpeedMin), KICK.pasSpeedMax);
   dx /= d; dy /= d;
   const err = c.passTo ? c.err : (rng.next() * 2 - 1) * (0.02 * p.pas);   // = rng.sym(), written out
   const cs = Math.cos(err), sn = Math.sin(err);

@@ -51,12 +51,12 @@ async function waitForServer() {
 function careerStates() {
   const manager = F.newCareer({ seed: 9100, mode: 'manager', difficulty: 1, club: 2 });
   const pro = F.newCareer({ seed: 9200, mode: 'player', difficulty: 1, club: 7, pro: { first: FIRST_NAMES[0], name: 'TESTER', pos: 2, look: 3 } });
-  // season-1 review with the league and the cup won: the first seed from 9105 that wins both (9104
-  // until the team AI of priority items 2/4/7/8 changed the simulated results; 9105 is main's). A sim
+  // season-1 review with the league and the cup won: the first seed from 9104 that wins both (9105
+  // for a while with the team AI of priority items 2/4/7/8, 9104 again with PAS's pass pace). A sim
   // change reshuffles the seasons, so it searches on (about 2 s a season) rather than failing on a
   // seed that no longer wins.
   let champs = null, champsWon = false;
-  for (let seed = 9105; seed < 9165 && !champsWon; seed++) {
+  for (let seed = 9104; seed < 9164 && !champsWon; seed++) {
     champs = F.newCareer({ seed, mode: 'manager', difficulty: 1, club: 0 });
     while (champs.phase === 'season') F.playRound(champs, null);
     const h = champs.history[champs.history.length - 1];
