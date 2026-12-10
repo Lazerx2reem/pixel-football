@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); free kicks (priority item 6) merged; Phase 7.2 (rollback netcode) is built and verified on branch `phase7-2-rollback` (main merged in), not merged into main or pushed; then the PRIORITY list below (the user's play-test feedback).
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 73 cases; sw.js VERSION v27 on the 7.2 branch (v26 on main); 22 achievements; 28 test suites (table below).
+- **Current numbers:** fingerprint 73 cases; sw.js VERSION v28 on the team-AI branch (v27 on main); 22 achievements; 28 test suites (table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ## PRIORITY: the user's play-test feedback (11 Dec 2026)
@@ -27,11 +27,13 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
    - `T` toggles scanlines and vignette today (src/input.js UI.FX; README key table). That moves: SETTINGS only, or another key. Ask, or decide and record it.
    - Touch and gamepad need an equivalent. The README key tables and the training tutorial need updating.
 2. **Team-mates support the attacker.** When a team-mate carries the ball forward, the others follow and make support runs: options to pass to and someone arriving for the shot. The user: "the players should be following the striker so that they can support him as he goes for strike."
+   - **DONE (items 2, 4, 7, 8 together; spec docs/specs/prio-2-team-ai.md).** While a side has the ball its carrier's mates take three roles: a runner ahead in the far channel (in the box once the carrier is in the final third), a link for the short pass, and one defender kept back as the anchor. Demo: mates level or ahead within 120 px 0.66 -> 1.09, two or more 7% -> 28%, a mate in the box 2% -> 25%, bunching 10.8% -> 10.0%. Knobs in `TEAMAI` (config.js). Engine check (x), `npm run measure:support`.
 3. **Possession feedback on 50-50s.** When a contested ball is won, show clearly which team and player now has it, e.g. a short flash on the marker or a HUD tag with the player's name in the team colour.
 4. **Loose balls are collected.** When nobody has the ball, the closest player runs to it and takes it automatically:
    - CPU players, and team-mates of the human;
    - with auto-switch, control goes to that player.
    - The user: "the closest player should run to the ball and automatically get the ball". Today a loose ball can sit unclaimed.
+   - **DONE.** The human side's nearest AI mate now goes whenever the human's player is not going for it (not only when 0.3 s quicker); after an auto-switch for a loose ball the new player runs to it under the AI until he has it, or the stick points away, or a button is pressed (`h.lchase`). Nearest player going: idle-pad side 80% -> 97.5%, a loose ball sits 0.19 -> 0.07 s; claimed within 1.5 s 99.5%. The keeper and the 0.6 s wait are unchanged.
 5. **The keeper's distribution, shown.** When the goalkeeper has the ball:
    - an arrow shows which player he will pass to and in which direction;
    - with the power of the throw or kick as it builds and as he releases it.
@@ -41,7 +43,9 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
    - The taker's first touch must be a pass to a team-mate (or a shot, if allowed; decide in the spec), not a dribble.
    - **DONE (11 Dec, branch worktree-agent-a3dd177950ca84f33, not merged or play-tested).** Spec and decisions: docs/specs/prio-3-free-kicks.md. The free kick stays `ST.DEAD` (restart.kind 1, the clock stopped) from the foul to the kick: the call (0.5 s), then the ball placed, the taker at it, the fouling side 40 px off (`FOUL.fkDist`; a wall of two near goal, the rest marking goal-side), the taker's mates short and one behind; the whistle at 2.0 s and the line FREE KICK (- PASS OR SHOOT for a human). The taker cannot dribble: a human aims and passes or shoots (a direct shot is allowed: the spot is always outside the D, the defenders back); the CPU always passes, to the most open mate; an idle human's kick is played for him after 8 s. He cannot touch it again before someone else has. New src/sim/freekick.js, `m.fk`; sw v26. Fingerprint: 66/73 identical, the 7 cases with a free kick in them rewritten. Instant goals (`measure:fouls`, the kicking side scoring within 5 s of the kick, per 100 free kicks): CPU NORMAL 3.8 -> 2.6, club NORMAL 10.6 -> 3.5. Rollback (7.2) must save and restore `m.fk` (phase, taker, last, tx, ty): done on the 7.2 branch.
 7. **Defenders push up in attack.** When their side attacks, the defenders move up with play, keeping the team compact, to support the midfielders and strikers.
+   - **DONE.** The defenders' line follows the ball at slope 0.36 -> 0.55 and sits at adv 0.31 -> 0.41 while the carrier is in the other half; one defender (the anchor) stays back, deeper with a DEFENSIVE tactic.
 8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
+   - **DONE.** Runners (opponents nearer our goal than the ball) are picked up first, each by the nearest free defender, who stands goal side of where his man is going; the rest hold a zonal line goal side of the ball. All-AI sides: a free runner 21% -> 13% of defending ticks, goal side 94% -> 91-96%. Trade-off: the human's mates push up more, so on a counter they are caught upfield more often (casual-human match: goal side 86.5% -> 70%). LEVELS ROOKIE..HARD retuned so `calibrate:difficulty` keeps its bands; the human side is now stronger at NORMAL (casual bot GD -0.18 -> +0.78), and the challenges are easier for the bot; CLEAN HANDS moved to a 4-star side (FENWICK) to stay in its band; with the free kicks the other challenges are much easier for the bot too (GIANT KILLERS 1+ star 30% -> 88%), worth a look. Career manager mates (no mateDefend) pick up runners only, which keeps the career bands; career PAR re-measured. **Open:** `npm run calibrate`'s PAS band fails (PAS 85 v 70 W - L about 0, needs +5): marking took away what a faster passer gained; options in the spec.
 
 ### Phase 1 and the first play-test fixes
 - **Phase 1 is DONE:** match stats page, commentary ticker, records + 16 achievements, installable app (PWA), and the EXTRAS menu with RECORDS / ACHIEVEMENTS / SETTINGS.
@@ -244,12 +248,12 @@ How the lanes work:
 | Script | What | Count now |
 |---|---|---|
 | `npm test` (port 8137) | main browser playtest | 121 |
-| `npm run test:engine` | engine checks (a)–(w) | all pass |
+| `npm run test:engine` | engine checks (a)–(x) | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
 | `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 45 |
-| `npm run calibrate` | career balance bands | PASS |
+| `npm run calibrate` | career balance bands | PASS except PAS 85 v 70 (open, see PRIORITY 8) |
 | `npm run calibrate:difficulty` | 5 club levels evenly spaced | PASS |
 | `npm run test:records` | records/achievements | 52 |
 | `npm run test:tournament` | cup logic | 15 |
@@ -277,6 +281,7 @@ How the lanes work:
 | `npm run measure:fouls` | fouls and penalties per match by level (not a pass/fail) | – |
 | `npm run measure:stamina` | fatigue per role (not a pass/fail) | – |
 | `npm run measure:subs` | CPU subs per match (not a pass/fail) | – |
+| `npm run measure:support` | team shape: support runs, defenders' line, goal side, loose balls (not a pass/fail) | – |
 
 - **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161, 8163 and 8165.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).

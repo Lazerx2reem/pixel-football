@@ -3,7 +3,7 @@
 // drills (r: the opt-in `drill` and p.off), the indoor cage (s: the opt-in `cage`), fouls,
 // free kicks and penalties (t: the opt-in `fouls`), fatigue and in-match tactics (u: the opt-in
 // `stamina` and `tactics`), goal celebrations (v: the opt-in `celebrate`) and substitutions (w:
-// the opt-in `bench`).
+// the opt-in `bench`) and the team AI (x: loose balls, support runs, holding the back).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -22,6 +22,7 @@ import { readFileSync } from 'node:fs';
 import { tacticProfiles, MAP, teamSetup, tacticOf } from '../src/career/model.js';
 import * as Teams from '../src/teams/teams.js';
 import * as F from '../src/career/flow.js';
+import { playShape, newAcc, addAcc, slopeOf } from './support_measure.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const t0 = Date.now();
@@ -2953,6 +2954,8 @@ function drivePro(m, team, pro, slot, st) {
       while (m.state !== ST.FULLTIME && g++ < 60 * 900) {
         if (m.state === ST.HALFTIME) m.skip = true;
         stepMatch(m);
+        // (both sides may change in the same tick: the HUD note then shows the later one, side 1)
+        const both = m.tactics.cur[0] !== cur[0] && m.tactics.cur[1] !== cur[1];
         for (let t = 0; t < 2; t++) {
           if (m.tactics.cur[t] === cur[t]) continue;
           const hs = m.halfSeconds, played = (m.half === 1 ? 0 : 0.5) + (hs - m.time) / hs * 0.5, d = m.score[t] - m.score[1 - t];
@@ -2960,7 +2963,7 @@ function drivePro(m, team, pro, slot, st) {
           if (k === 2) { att++; if (!(played >= TACTIC.lateFrom && d < 0)) wrong++; }
           else if (k === 0) { def++; if (!(played >= TACTIC.holdFrom && d === 1)) wrong++; }
           else wrong++;
-          if (m.tactics.note[0] !== t || m.tactics.note[1] !== k || m.tactics.note[2] !== m.tick) wrong++;
+          if (m.tactics.note[2] !== m.tick || (m.tactics.note[0] === t ? m.tactics.note[1] !== k : !(both && t === 0))) wrong++;
           cur[t] = k;
         }
       }
@@ -3545,6 +3548,137 @@ function drivePro(m, team, pro, slot, st) {
     need(a === b && nanSeen === 0, `deterministic: the same club match with a human and CPU subs, twice: ${a === b} (${a.split('/').slice(1).join(' / ')}); nan ${nanSeen}`);
   }
   report('w', ok && nanSeen === 0, `substitutions: ${R.join('; ')}`);
+}
+
+// ---- (x) team AI: loose balls, support runs, holding the back (docs/specs/prio-2-team-ai.md) ----
+// Scripted scenes for auto-switch's loose-ball hand-over (the pattern of (l)), then whole seeded
+// matches measured with tools/support_measure.mjs (the same numbers `npm run measure:support`
+// prints): loose balls claimed, the nearest AI player going for a loose ball, support around the
+// carrier past halfway, the defenders moving up with one kept back, the back goal side.
+{
+  const R = [];
+  let ok = true;
+  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
+  const C = { x: FIELD.cx - 60, y: FIELD.cy };
+  function scene(seed) {
+    const pad = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed, ctrl0: pad, autoSwitch: [true, false], feel: true });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    stepMatch(m);
+    return { m, pad, team: m.teams[0] };
+  }
+  function put(m, spots, ball) {
+    for (const p of m.players) {
+      const s = spots[p.gi];
+      const x = s ? C.x + s[0] : p.team.idx ? FIELD.x1 - 30 : FIELD.x0 + 40 + p.idx * 12;
+      const y = s ? C.y + s[1] : p.team.idx ? FIELD.y0 + 20 + p.idx * 40 : FIELD.y1 - 20;
+      p.x = p.px = x; p.y = p.py = y; p.vx = 0; p.vy = 0;
+    }
+    const b = m.ball;
+    b.owner = null; m.passTarget = null;
+    b.x = b.px = C.x + ball[0]; b.y = b.py = C.y + ball[1]; b.z = 0; b.vx = 0; b.vy = 0; b.vz = 0;
+  }
+  // 1 the hand-over: a loose ball, our selected no. 4 60 px away, mate no. 5 at 30 px. Auto-switch
+  // hands control to no. 5; with the pad idle he keeps running to the ball and takes it.
+  const sp = { 3: [0, 60], 4: [0, -30], 1: [-100, 40], 2: [-100, -40] };
+  {
+    const { m, team } = scene(43);
+    put(m, sp, [0, 0]);
+    let sw = -1, own = -1, lc = false;
+    for (let i = 0; i < 120 && own < 0; i++) {
+      if (sw < 0) put(m, sp, [0, 0]);
+      stepMatch(m);
+      if (sw < 0 && team.selected === 4) { sw = i; lc = team.lchase === team.players[4]; }
+      if (m.ball.owner === team.players[4]) own = i;
+    }
+    need(sw >= 0 && lc && own > sw && own - sw <= 40,
+      `hand-over: switched to no. 5 (tick ${sw}, lchase ${lc}), the pad idle, he ran on and took the ball ${own - sw} ticks later`);
+  }
+  // 2 the stick pushed away from the ball ends it: he goes where the stick says, lchase cleared
+  {
+    const { m, pad, team } = scene(43);
+    put(m, sp, [0, 0]);
+    let sw = -1;
+    for (let i = 0; i < 20 && sw < 0; i++) { put(m, sp, [0, 0]); stepMatch(m); if (team.selected === 4) sw = i; }
+    pad.mx = 0; pad.my = -1;                         // away from the ball (it is below him)
+    for (let i = 0; i < 20; i++) stepMatch(m);
+    const p = team.players[4];
+    need(sw >= 0 && team.lchase === null && p.vy < -30 && m.ball.owner !== p,
+      `steered away (stick up): hand-over ended (lchase ${team.lchase === null ? 'null' : 'set'}), he runs up at ${(-p.vy).toFixed(0)} px/s`);
+    pad.mx = 0; pad.my = 0;
+  }
+  // 3 the stick toward the ball keeps the AI's run (and a press of PASS ends it)
+  {
+    const { m, pad, team } = scene(43);
+    put(m, sp, [0, 0]);
+    let sw = -1;
+    for (let i = 0; i < 20 && sw < 0; i++) { put(m, sp, [0, 0]); stepMatch(m); if (team.selected === 4) sw = i; }
+    pad.mx = 0.3; pad.my = 1;                        // roughly at the ball
+    stepMatch(m);
+    const kept = team.lchase === team.players[4];
+    pad.passPressed = true; pad.pass = true; stepMatch(m); pad.passPressed = false; pad.pass = false;
+    need(sw >= 0 && kept && team.lchase === null, `stick roughly at the ball: kept (${kept}); PASS pressed: ended (${team.lchase === null})`);
+    pad.mx = 0; pad.my = 0;
+  }
+  // 4 without auto-switch nothing is handed over (lchase never set)
+  {
+    const pad = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 43, ctrl0: pad, feel: true });
+    let set = false;
+    play(m, { skip: true, after: (mm) => { if (mm.teams[0].lchase !== null || mm.teams[1].lchase !== null) set = true; } });
+    need(!set, `auto-switch off: no hand-over in a whole match (${set ? 'one seen' : 'none'})`);
+  }
+
+  // Seeded matches: 12 a scenario.
+  const NM = 12;
+  const S = {};
+  let claimN = 0, claimLong = 0;
+  for (const kind of ['demo', 'proxy', 'casual', 'idle']) {
+    const A = [newAcc(), newAcc()];
+    for (let i = 0; i < NM; i++) {
+      const r = playShape(kind, i);
+      addAcc(A[0], r.A[0]); addAcc(A[1], r.A[1]);
+      claimN += r.claimN; claimLong += r.claimLong;
+    }
+    S[kind] = A;
+  }
+  const pct = (n, d) => (100 * n / d);
+  // loose balls
+  {
+    const parts = [];
+    let worst = 100;
+    for (const kind of ['demo', 'proxy', 'casual', 'idle']) for (let t = 0; t < 2; t++) {
+      const A = S[kind][t];
+      const c = pct(A.chase, A.slowT);
+      if (c < worst) worst = c;
+      parts.push(`${kind}/${t} ${c.toFixed(1)}%`);
+    }
+    const quick = 100 - pct(claimLong, claimN);
+    need(worst >= 90 && quick >= 97, `loose balls: the nearest AI player (or a human's player nearer) is on a slow loose ball in >= 90% of ticks for every side (${parts.join(', ')}); ` +
+      `${quick.toFixed(1)}% of ${claimN} loose balls owned within 1.5 s (>= 97%)`);
+  }
+  // support and the defenders moving up: the all-AI sides (demo and the club proxy, both sides).
+  // Before the change: ahead 0.66, >=2 7%, box 2%, bunch 11%, defenders' slope 0.36, adv 0.31.
+  {
+    const A = newAcc();
+    for (const kind of ['demo', 'proxy']) { addAcc(A, S[kind][0]); addAcc(A, S[kind][1]); }
+    const ahead = A.ahead / A.supT, two = pct(A.ahead2, A.supT), box = pct(A.box, A.ftT), bunch = pct(A.bunch, A.setT);
+    const slope = slopeOf(A), dadv = A.defAdv / A.defN, back = pct(A.back, A.supT);
+    need(ahead >= 0.85 && two >= 15 && box >= 10 && bunch <= 14,
+      `support, the carrier past halfway: ${ahead.toFixed(2)} mates within 120 px level or ahead (>= 0.85), two or more in ${two.toFixed(1)}% of ticks (>= 15%), ` +
+      `a mate within 75 px of goal in ${box.toFixed(1)}% of final-third ticks (>= 10%), two outfielders within 22 px in ${bunch.toFixed(1)}% of settled ticks (<= 14%)`);
+    need(slope >= 0.48 && dadv >= 0.38 && back >= 90,
+      `defenders move up: their mean position follows the ball at slope ${slope.toFixed(2)} (>= 0.48), at ${dadv.toFixed(3)} of the pitch with the carrier past halfway (>= 0.38), ` +
+      `one mate kept >= 67 px behind the carrier in ${back.toFixed(1)}% of those ticks (>= 90%)`);
+    // holding the back, the other side on the ball in our half. Before: goal side 94-96%, a free
+    // runner 20-21% of the time.
+    const gs = pct(A.goalside, A.holdT), fr = pct(A.freeRun, A.holdT);
+    need(gs >= 88 && fr <= 17,
+      `holding the back: the two outfielders nearest our goal both goal side of the ball in ${gs.toFixed(1)}% of ticks (>= 88%), ` +
+      `an opposing runner goal side of the ball with nobody goal side of him within 40 px in ${fr.toFixed(1)}% (<= 17%)`);
+  }
+  report('x', ok && nanSeen === 0, `team AI: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
