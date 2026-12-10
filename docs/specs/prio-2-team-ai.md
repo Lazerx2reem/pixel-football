@@ -175,24 +175,32 @@ other outfielders the AI plays:
   type over CPU matches, which the calibration measures) moved from [61.1, 62.5, 70.3] to
   [62.0, 65.1, 67.3]: defenders now do more, forwards are marked. The mean ratings are back to
   6.50 / 6.51 / 6.50.
-- **Open: the career PAS band fails.** `npm run calibrate` checks that a side with PAS 85
-  beats one with PAS 70 (W - L at least +5 points). It was +10.8; it is now about 0 (-1.2 at
-  500 matches; -3.6 to +3.6 over the variants below at 1000). Marking is the cause: with no
-  marking it is +13.2, with runners-only marking for everyone +2.5. PAS maps to the decision
-  interval and the pass error; passes are still 98% completed, but a faster, more accurate
-  passer no longer gains when every forward has a man goal side of him. Tried, none reliably
-  past +5: a looser marker (`goalSide` 18 / 22 / 26; 26 also drops goals under the 70 v 70
-  band), a flatter or reversed decide curve, a stronger pass-error effect, and a penalty for
-  passing to a tightly marked mate. Left failing and reported, for a decision: re-map PAS in
-  the career model to something the new AI rewards, loosen marking, or change the band.
+- **PAS sets the pass pace (the PAS band).** `npm run calibrate` checks that a side with PAS 85
+  beats one with PAS 70 (W - L at least +5 points). With the new marking it fell from +10.8 to
+  about 0: with no marking it is +13.2, with runners-only marking for everyone +2.5. PAS mapped
+  to the decision interval and the pass error; passes were still 98% completed, but a faster,
+  more accurate passer no longer gained when every forward has a man goal side of him. Tried
+  first, none reliably past +5: a looser marker (`goalSide` 18 / 22 / 26), a flatter or
+  reversed decide curve, a stronger pass-error effect, and a penalty for passing to a tightly
+  marked mate. Decided (by the coordinator): re-map PAS, keep the marking. Now the passer's
+  `pas` multiplier (from the career model's PAS, as before) also sets the ball's pace in
+  doPass: x (1 + `KICK.pasSpeed` x (1 - pas)), within `pasSpeedMin` / `pasSpeedMax` (0.8 ..
+  1.25), so a good passer plays it firmer and it reaches his mate before the marker closes.
+  `pasSpeed` 1.0 (PAS 85 -> x1.25 at the clamp, PAS 50 -> x0.8). At 1000 matches: +6.1 at 0.5,
+  +10.1 at 1.0; at the band's 500: +10.8, every other career band still passing. pas 1 (every
+  player without ratings: demo, sims, tests) changes nothing, so the sim reference is
+  identical; club sides carry their players' PAS, so 2 fingerprint club cases moved and
+  calibrate:difficulty was re-run. No new field and no new rng draw. Ideas (b) (a PAS-scaled
+  marking penalty in the receiver choice) and (c) (through-ball interception) were not needed.
+- PAR re-measured once more with the pass pace: [61.5, 64.8, 67.8].
 - **A trade-off on counters.** The human's mates now push up behind an attack, so on a lost
   ball they are further from goal: in the casual-human match the human side's back two were
   goal side 70% of defending ticks (86.5% before) and a free runner showed in 16% (11%),
   while for the all-AI sides free runners fell from about 21% to 13%.
   The markers sprint back when beaten; a deeper `anchorGap` or `trackFrom` would buy it back
   at the cost of item 7.
-- **Two seeded tests moved.** The extras suite's career with the league and the cup won is seed
-  9105 (9104 no longer won the cup), and the career subs check's abandoned match is seed 92 (91's
+- **Two seeded tests moved.** The extras suite's career with the league and the cup won was seed
+  9105 while 9104 no longer won the cup, and is 9104 again since PAS sets the pass pace, and the career subs check's abandoned match is seed 92 (91's
   second half had no restart for the queued pick). Both are the simulated results moving, not a
   change in what is checked.
 - **One engine test fixed.** Check (u) step 8 assumed only one side changes tactic in a tick;

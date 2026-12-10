@@ -121,6 +121,8 @@ export const KICK = {
   passMax: 255,
   passLoftDist: 150,     // passes longer than this are chipped
   passLoftVz: 62,
+  pasSpeed: 1.0,         // a pass's pace x (1 + this x (1 - the passer's pas)): a good passer (pas < 1) plays it firmer
+  pasSpeedMin: 0.8, pasSpeedMax: 1.25,   // ...within these
   passCone: 0.55,        // cos of the half-angle searched for a receiver
   passLead: 0.75,
   shotMin: 185,
