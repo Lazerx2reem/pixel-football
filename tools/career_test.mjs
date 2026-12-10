@@ -1709,7 +1709,9 @@ function subsChecks() {
   // -- a page closed mid-match: abandon() runs out the same match (subs made and queued survive);
   //    recoverLive (no live match) simulates the original line-ups and says so
   {
-    const st = F.newCareer({ seed: 91, mode: 'manager', difficulty: 2, club: 4 });
+    // (seed 91 until the team AI of priority items 2/4/7/8: its second half then had no restart
+    // for the queued pick)
+    const st = F.newCareer({ seed: 92, mode: 'manager', difficulty: 2, club: 4 });
     F.closeWindow(st);
     while (!F.matchSpec(st)) F.playRound(st, null);
     const copy = clone(st);

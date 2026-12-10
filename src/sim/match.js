@@ -5,6 +5,7 @@
 import {
   DT, FIELD, WALL_PAD, BOARD_H, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, AI, FORMATION,
   WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R, STAMINA, TACTIC, SUBS, CELEBRATE,
+  TEAMAI,
 } from '../config.js';
 import { Rng } from './rng.js';
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
@@ -110,7 +111,7 @@ function makeHuman() {
     swf: new Float64Array(2), swTick: -10, swOwn: -1, swPassN: 0, swLost: false, swPass: false,
     skHeld: false, skUsed: true,
     giveGo: { on: false, from: null, to: null, t: D, back: false },
-    recv: null,
+    recv: null, lchase: null,
   };
   h.giveGo.t = 0;
   return h;
@@ -164,6 +165,10 @@ function makeTeam(idx, side, skill, ctrl) {
     // feel (m.feel): the receiver of this side's human pass while the AI runs him onto it
     // (doPass sets it; any touch, takeBall, a stoppage, a switch or a cleared passTarget ends it)
     recv: null,
+    // auto-switch's loose-ball hand-over (docs/specs/prio-2-team-ai.md 1): the player an automatic
+    // switch to a loose ball handed this human, run to the ball by the AI (ai.js thinkTeam) until
+    // he has it or the human steers elsewhere (humanCmd); checkChase / a stoppage / a switch end it
+    lchase: null,
   };
   const pc = team.perc;
   pc.x = FIELD.cx; pc.y = FIELD.cy; pc.z = pc.vx = pc.vy = pc.vz = 0; team.percDelay = 0;
@@ -852,6 +857,7 @@ function stopHuman(h) {
   if (h.giveGo.on) endGiveGo(h.giveGo);
   h.skUsed = true;
   h.recv = null;
+  h.lchase = null;
 }
 function stopSkills(team) { stopHuman(team); stopHuman(team.h2); }
 
@@ -1940,6 +1946,7 @@ function switchSelection(m, team, h) {
     h.selected = pick;
     if (h.giveGo.on) endGiveGo(h.giveGo);     // a manual switch cancels a one-two
     h.recv = null;                            // ...and a receive assist (feel)
+    h.lchase = null;                          // ...and a loose-ball hand-over
     emit(m, EV.SWITCH, team.idx, 0, 0);
     // A manual switch wins: no automatic one for a moment, and nothing pending.
     if (team.autoSwitch) { h.swf[0] = m.feel ? FEEL.swCooldown : SW_COOLDOWN; h.swLost = false; h.swPass = false; }
@@ -1987,6 +1994,7 @@ function autoSelect(m, team, h, pick) {
   h.selected = pick;
   if (h.giveGo.on) endGiveGo(h.giveGo);
   h.recv = null;
+  h.lchase = null;
   emit(m, EV.SWITCH, team.idx, 0, 0);
 }
 
@@ -2073,7 +2081,10 @@ function autoSwitch(m, team, h) {
       if (d < bd) { bd = d; best = i; }
     }
     const lpx = m.feel ? FEEL.swLoosePx : SW_LOOSE_PX, lk = m.feel ? FEEL.swLooseK : SW_LOOSE_K;
-    if (best > 0 && best !== h.selected && bd <= ds - lpx && bd <= ds * lk) autoSelect(m, team, h, best);
+    if (best > 0 && best !== h.selected && bd <= ds - lpx && bd <= ds * lk) {
+      autoSelect(m, team, h, best);
+      h.lchase = team.players[best];      // the hand-over: he keeps running to it (checkChase)
+    }
   }
 }
 
@@ -2091,6 +2102,17 @@ export function humanCmd(m, team, h) {   // (used by freekick.js)
     h.skHeld = skDown;
     if (s.passPressed) { h.recv = null; switchSelection(m, team, h); }
     return;
+  }
+  if (h.lchase === p) {
+    // The loose-ball hand-over: thinkTeam runs him to the ball (his cmd is the AI's) while the
+    // stick is idle or points at the ball (within TEAMAI.chaseCos) and no button is pressed.
+    if (!s.shoot && !s.shootPressed && !s.passPressed && !s.sprintPressed && s.skill !== true && s.skillPressed !== true) {
+      const sl = s.mx * s.mx + s.my * s.my;
+      if (sl < 0.09) return;
+      const dx = b.x - p.x, dy = b.y - p.y;
+      if (s.mx * dx + s.my * dy >= TEAMAI.chaseCos * Math.sqrt(sl * (dx * dx + dy * dy))) return;
+    }
+    h.lchase = null;
   }
   clearCmd(c);
   c.mx = s.mx; c.my = s.my; c.sprint = s.sprint; c.shoot = s.shoot;
@@ -2143,6 +2165,13 @@ function checkRecv(m, team, h) {
   if (r !== null && (m.ball.owner !== null || m.passTarget !== r || team.players[h.selected] !== r || r.state !== PS.NORMAL)) h.recv = null;
 }
 
+// The loose-ball hand-over lasts while the ball is loose with no pass on, he is the selected
+// player and on his feet. (h: the human, the team for P1 or team.h2 for P2)
+function checkChase(m, team, h) {
+  const r = h.lchase;
+  if (r !== null && (m.ball.owner !== null || m.passTarget !== null || team.players[h.selected] !== r || r.state !== PS.NORMAL)) h.lchase = null;
+}
+
 // Each human's steps run in order P1, then P2 (co-op), per team.
 // fouls: while a penalty kick is in flight (m.pk.flight) its keeper plays his penalty plan
 // (pens.js flightKeeper, after every other command), and the human keeping goal for it (pk.duty,
@@ -2152,6 +2181,7 @@ function simulate(m, dt, live) {
   if (live) {
     const fl = m.fouls !== null && m.pk.flight, kd = fl ? m.pk.duty : null;
     if (m.feel) { checkRecv(m, t0, t0); if (c2) checkRecv(m, t0, t0.h2); checkRecv(m, t1, t1); }
+    checkChase(m, t0, t0); checkChase(m, t0, t0.h2); checkChase(m, t1, t1);
     if (t0.autoSwitch) { if (kd !== t0) autoSwitch(m, t0, t0); if (c2 && kd !== t0.h2) autoSwitch(m, t0, t0.h2); }
     if (t1.autoSwitch && kd !== t1) autoSwitch(m, t1, t1);
     thinkTeam(m, t0, dt);

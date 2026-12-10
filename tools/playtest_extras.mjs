@@ -51,8 +51,9 @@ async function waitForServer() {
 function careerStates() {
   const manager = F.newCareer({ seed: 9100, mode: 'manager', difficulty: 1, club: 2 });
   const pro = F.newCareer({ seed: 9200, mode: 'player', difficulty: 1, club: 7, pro: { first: FIRST_NAMES[0], name: 'TESTER', pos: 2, look: 3 } });
-  // season-1 review with the league and the cup won (seed found by search; checked here)
-  const champs = F.newCareer({ seed: 9104, mode: 'manager', difficulty: 1, club: 0 });
+  // season-1 review with the league and the cup won (seed found by search; checked here; 9104
+  // until the team AI of priority items 2/4/7/8 changed the simulated results)
+  const champs = F.newCareer({ seed: 9105, mode: 'manager', difficulty: 1, club: 0 });
   while (champs.phase === 'season') F.playRound(champs, null);
   const h = champs.history[champs.history.length - 1];
   return { manager: encode(manager), pro: encode(pro), champs: encode(champs), champsWon: h.wonLeague === 1 && h.wonCup === 1 };
