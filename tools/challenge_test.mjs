@@ -299,7 +299,7 @@ const rateRows = [];
 
 // ---- the CPU bot: the daily over a range of dates ------------------------------------------------------
 {
-  const D = 120, N = 10, t0 = Date.UTC(2026, 11, 1);
+  const D = 120, N = 20, t0 = Date.UTC(2026, 11, 1);   // 20 games a day: 10 could all miss on a 40% day
   const byKind = {}, zero = [];
   let worst = { r: 2, date: '' };
   for (let d = 0; d < D; d++) {
