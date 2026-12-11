@@ -10,7 +10,7 @@
 
 import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL, TEAMAI } from '../config.js';
 import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
-import { sin as dsin, cos as dcos, exp as dexp, log as dlog } from './dmath.js';   // never Math.sin etc. (7.3)
+import { sin as dsin, cos as dcos, exp as dexp, logAt } from './dmath.js';   // never Math.sin etc. (7.3)
 
 // ---- scratch ----------------------------------------------------------------
 // Scratch values live in one Float64Array. The engine boxes a fractional number on the
@@ -96,7 +96,9 @@ function prepBall(pc) {
   S[BSP] = Math.sqrt(pc.vx * pc.vx + pc.vy * pc.vy);
   if (S[BSP] > 1) {
     S[BDX] = pc.vx / S[BSP]; S[BDY] = pc.vy / S[BSP];
-    S[BSTOP] = dlog(1 + S[GK] * S[BSP] / S[GA]) / S[GK];
+    S[BSTOP] = 1 + S[GK] * S[BSP] / S[GA];
+    logAt(S, BSTOP, BSTOP);                   // = log(S[BSTOP]), allocation-free (dmath.js)
+    S[BSTOP] /= S[GK];
   } else { S[BDX] = 0; S[BDY] = 0; S[BSP] = 0; S[BSTOP] = 0; }
 }
 

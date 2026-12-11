@@ -8,7 +8,7 @@ import {
   TEAMAI,
 } from '../config.js';
 import { Rng } from './rng.js';
-import { sin as dsin, cos as dcos, log as dlog } from './dmath.js';   // never Math.sin etc. (7.3)
+import { sin as dsin, cos as dcos, log as dlog, sinCosAt } from './dmath.js';   // never Math.sin etc. (7.3)
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
 import { thinkTeam } from './ai.js';
 import { makePens, startPens, stepPens, startPenalty, stepPenalty, penFlight, flightKeeper } from './pens.js';
@@ -1003,6 +1003,9 @@ function kick(m, p, dx, dy, speed, vz, spin) {
   emit(m, EV.KICK, speed, b.x, b.y);
 }
 
+// A kick's error angle and its sin / cos (dmath.js sinCosAt: no number crosses the call boxed).
+const KSC = new Float64Array(2);
+
 // Skill moves (only humanCmd sets c.through / c.giveGo, and only a one-two makes a return):
 //   c.through  a through-ball: the receiver is led by KICK.throughLead (not passLead) plus
 //              KICK.throughAhead px toward the opponents' goal, at KICK.throughSpeedMul x
@@ -1102,7 +1105,8 @@ function doPass(m, p) {
   spd *= Math.min(Math.max(1 + KICK.pasSpeed * (1 - p.pas), KICK.pasSpeedMin), KICK.pasSpeedMax);
   dx /= d; dy /= d;
   const err = c.passTo ? c.err : (rng.next() * 2 - 1) * (0.02 * p.pas);   // = rng.sym(), written out
-  const cs = dcos(err), sn = dsin(err);
+  KSC[0] = err; sinCosAt(KSC, 0, 0);       // sin and cos of the error, allocation-free (dmath.js)
+  const sn = KSC[0], cs = KSC[1];
   const rx = dx * cs - dy * sn, ry = dx * sn + dy * cs;
   const loft = d > KICK.passLoftDist ? KICK.passLoftVz : 0;
   kick(m, p, rx, ry, loft ? spd * 0.92 : spd, loft, 0);
@@ -1161,7 +1165,8 @@ export function doShoot(m, p, charge) {   // (used by pens.js)
     const q = Math.min(land * BALL.airDrag / speed, 0.9);
     const T = -dlog(1 - q) / BALL.airDrag;
     const vz = Math.min(Math.max(BALL.gravity * T * 0.5, KICK.chipVzMin), KICK.chipVzMax);
-    const cs = dcos(err), sn = dsin(err);
+    KSC[0] = err; sinCosAt(KSC, 0, 0);     // sin and cos of the error, allocation-free (dmath.js)
+    const sn = KSC[0], cs = KSC[1];
     kick(m, p, dx * cs - dy * sn, dx * sn + dy * cs, speed, vz, 0);
     m.ball.chip = true;
     m.shots[team.idx]++;
@@ -1179,7 +1184,8 @@ export function doShoot(m, p, charge) {   // (used by pens.js)
     spin = sign * KICK.spin * charge;
     err -= 0.6 * spin * BALL.curve * Math.min(d, 160) / speed;
   }
-  const cs = dcos(err), sn = dsin(err);
+  KSC[0] = err; sinCosAt(KSC, 0, 0);       // sin and cos of the error, allocation-free (dmath.js)
+  const sn = KSC[0], cs = KSC[1];
   kick(m, p, dx * cs - dy * sn, dx * sn + dy * cs, speed, vz, spin);
   m.shots[team.idx]++;
   stat(m, p, PSTAT.SHOTS);

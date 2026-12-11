@@ -126,9 +126,28 @@ export function exp(x) {
 // ---- log -------------------------------------------------------------------------------------
 // x = 2^e m with m in [sqrt(1/2), sqrt(2)) (exact: the exponent from the bits, m by rewriting
 // them); log m = 2 atanh(s), s = (m - 1) / (m + 1). m - 1 is exact (Sterbenz).
+// The computation lives in logAt (below: no number crosses its call boxed); log wraps it.
+const LIO = new Float64Array(2);
 export function log(x) {
-  if (!(x > 0)) return x === 0 ? -Infinity : NaN;          // 0, negatives and NaN
-  if (x === Infinity) return x;
+  LIO[0] = x;
+  logAt(LIO, 0, 1);
+  return LIO[1];
+}
+
+// ---- allocation-free call forms --------------------------------------------------------------
+// A double passed to, or returned from, a call V8 does not inline is boxed (a 16-byte heap
+// number). TurboFan inlines exp into the AI's hot ballAt, but not every call site: log in the
+// AI's prepBall (once a tick, inside the large thinkTeam, whose inlining budget is spent) and
+// the kicks' sin / cos were measured at about one heap number a call in the browser. These
+// forms take the argument from A[i] and write the result into A[o] (sinCosAt: sin into A[o],
+// cos into A[o + 1], one range reduction), so only a Float64Array and small integers cross the
+// call; and they call nothing (the kernels are written out), so once V8 optimises them they
+// allocate nothing even where they are not inlined. The bits are those of log, sin and cos
+// (the engine test checks it).
+export function logAt(A, i, o) {
+  let x = A[i];
+  if (!(x > 0)) { A[o] = x === 0 ? -Infinity : NaN; return; }   // 0, negatives and NaN
+  if (x === Infinity) { A[o] = x; return; }
   let e = 0;
   if (x < TINY) { x *= TWO54; e = -54; }                    // a subnormal: scale it up first
   F64[0] = x;
@@ -141,7 +160,34 @@ export function log(x) {
   const s = f / (2 + f), z = s * s;
   const lm = 2 * s * (1 + z * (L1 + z * (L2 + z * (L3 + z * (L4 + z * (L5 + z * (L6 + z * (L7 +
     z * (L8 + z * (L9 + z * L10))))))))));
-  return e === 0 ? lm : e * LN2_HI + (e * LN2_LO + lm);
+  A[o] = e === 0 ? lm : e * LN2_HI + (e * LN2_LO + lm);
+}
+
+export function sinCosAt(A, i, o) {
+  const x = A[i];
+  if (x === 0) { A[o] = x; A[o + 1] = 1; return; }    // sin(-0) = -0, as sin()
+  const k = Math.round(x * INV_PIO2);
+  const r = ((x - k * PIO2_1) - k * PIO2_2) - k * PIO2_3;
+  const z = r * r;                                     // sinK and cosK, written out:
+  const s = r + r * z * (S1 + z * (S2 + z * (S3 + z * (S4 + z * (S5 + z * (S6 + z * (S7 + z * S8)))))));
+  const c = 1 + z * (C1 + z * (C2 + z * (C3 + z * (C4 + z * (C5 + z * (C6 + z * (C7 + z * (C8 + z * C9))))))));
+  const q = k & 3;
+  A[o] = q === 0 ? s : q === 1 ? c : q === 2 ? -s : -c;
+  A[o + 1] = q === 0 ? c : q === 1 ? -s : q === 2 ? -c : s;
+}
+
+// Warm-up at load: 40 short runs of 100 calls each get both forms optimised on their own (V8's
+// mid tier, measured in Node) before a match starts, so the few calls a second a match makes
+// (a kick, the AI's roll model) never run in the unoptimised tiers, which box every number.
+{
+  const W = new Float64Array(3);
+  const warm = () => {
+    for (let i = 0; i < 100; i++) {
+      W[0] = (i & 63) * 0.04 - 1.2; sinCosAt(W, 0, 1);
+      W[0] = 1 + i * 0.37; logAt(W, 0, 2);
+    }
+  };
+  for (let r = 0; r < 40; r++) warm();
 }
 
 // ---- pow -------------------------------------------------------------------------------------

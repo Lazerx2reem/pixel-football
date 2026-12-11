@@ -3848,6 +3848,17 @@ function drivePro(m, team, pro, slot, st) {
     idErr = Math.max(idErr, Math.abs(sc - 1), Math.abs(el - 1));
   }
   need(idErr <= 1e-14, `sin^2 + cos^2 = 1 and exp(log x) = x within ${idErr.toExponential(1)}`);
+  // the allocation-free forms give the same bits as the plain functions
+  const IO = new Float64Array(4);
+  let formsBad = 0;
+  for (let i = -3000; i <= 3000; i++) {
+    const x = i === 0 ? -0 : i / 97.3 + (i % 7) * 1e-9;
+    IO[0] = x; DM.sinCosAt(IO, 0, 1);
+    if (!Object.is(IO[1], DM.sin(x)) || !Object.is(IO[2], DM.cos(x))) formsBad++;
+    IO[0] = Math.abs(x) * 3.7 + 1e-3; DM.logAt(IO, 0, 3);
+    if (!Object.is(IO[3], DM.log(IO[0]))) formsBad++;
+  }
+  need(formsBad === 0, `sinCosAt and logAt give the bits of sin, cos and log (${formsBad} differ)`);
   // (2d) the recorded bits (the same in every engine: tools/xengine_test.mjs DMATH_GOLDEN)
   const DMATH_GOLDEN = '4789e196 54044c11 b56390ff df9f2372 b8aa93f7 23a58235';
   const dh = dmathHash();
