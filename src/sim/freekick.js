@@ -28,6 +28,7 @@
 
 import { FIELD, GOAL, PLAYER, KEEPER, FOUL } from '../config.js';
 import { ST, PS, EV, ownGoalX, oppGoalX, emit } from './defs.js';
+import { sin as dsin, cos as dcos } from './dmath.js';   // never Math.sin etc. (7.3)
 import {
   updatePlayer, updateBall, takeBall, resetPlayer, resetBall, clearCmd, setPiece,
   humanCmd, humanOf, coopTake, separatePlayers, stoppageSubs,
@@ -42,7 +43,7 @@ export function makeFreeKick() {
 // ball (a safe ball back; it also comes 30% of the way to the middle across the pitch: place()).
 const MATE_N = 3;
 const MATE_DX = new Float64Array(MATE_N), MATE_DY = new Float64Array(MATE_N);
-MATE_DX[0] = Math.cos(70 * Math.PI / 180) * FOUL.fkMateR; MATE_DY[0] = Math.sin(70 * Math.PI / 180) * FOUL.fkMateR;
+MATE_DX[0] = dcos(70 * Math.PI / 180) * FOUL.fkMateR; MATE_DY[0] = dsin(70 * Math.PI / 180) * FOUL.fkMateR;
 MATE_DX[1] = MATE_DX[0]; MATE_DY[1] = -MATE_DY[0];
 MATE_DX[2] = -50; MATE_DY[2] = 0;
 const MARK = 9;            // px: a marker stands this far from his man, on the line to his own goal

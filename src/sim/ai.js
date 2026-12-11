@@ -10,6 +10,7 @@
 
 import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL, TEAMAI } from '../config.js';
 import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
+import { sin as dsin, cos as dcos, exp as dexp, log as dlog } from './dmath.js';   // never Math.sin etc. (7.3)
 
 // ---- scratch ----------------------------------------------------------------
 // Scratch values live in one Float64Array. The engine boxes a fractional number on the
@@ -47,7 +48,7 @@ const DR_N = 7;
 const DR_COS = new Float32Array(DR_N), DR_SIN = new Float32Array(DR_N);
 {
   const a = [0, 0.5, -0.5, 1.05, -1.05, 1.65, -1.65];
-  for (let i = 0; i < DR_N; i++) { DR_COS[i] = Math.cos(a[i]); DR_SIN[i] = Math.sin(a[i]); }
+  for (let i = 0; i < DR_N; i++) { DR_COS[i] = dcos(a[i]); DR_SIN[i] = dsin(a[i]); }
 }
 
 function clearCmd(c) {
@@ -95,7 +96,7 @@ function prepBall(pc) {
   S[BSP] = Math.sqrt(pc.vx * pc.vx + pc.vy * pc.vy);
   if (S[BSP] > 1) {
     S[BDX] = pc.vx / S[BSP]; S[BDY] = pc.vy / S[BSP];
-    S[BSTOP] = Math.log(1 + S[GK] * S[BSP] / S[GA]) / S[GK];
+    S[BSTOP] = dlog(1 + S[GK] * S[BSP] / S[GA]) / S[GK];
   } else { S[BDX] = 0; S[BDY] = 0; S[BSP] = 0; S[BSTOP] = 0; }
 }
 
@@ -103,7 +104,7 @@ function ballAt() {
   if (S[BSP] === 0) { S[IX] = S[BX]; S[IY] = S[BY]; return; }
   const t = S[BT] > S[BSTOP] ? S[BSTOP] : S[BT];
   const k = S[GK], a = S[GA];
-  const s = (S[BSP] + a / k) * (1 - Math.exp(-k * t)) / k - (a / k) * t;
+  const s = (S[BSP] + a / k) * (1 - dexp(-k * t)) / k - (a / k) * t;
   S[IX] = Math.min(Math.max(S[BX] + S[BDX] * s, FIELD.x0 - WALL_PAD + 3), FIELD.x1 + WALL_PAD - 3);
   S[IY] = Math.min(Math.max(S[BY] + S[BDY] * s, FIELD.y0 - WALL_PAD + 3), FIELD.y1 + WALL_PAD - 3);
 }

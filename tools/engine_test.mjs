@@ -3,7 +3,9 @@
 // drills (r: the opt-in `drill` and p.off), the indoor cage (s: the opt-in `cage`), fouls,
 // free kicks and penalties (t: the opt-in `fouls`), fatigue and in-match tactics (u: the opt-in
 // `stamina` and `tactics`), goal celebrations (v: the opt-in `celebrate`) and substitutions (w:
-// the opt-in `bench`) and the team AI (x: loose balls, support runs, holding the back).
+// the opt-in `bench`), the team AI (x: loose balls, support runs, holding the back), the keeper's
+// distribution (y) and deterministic math (z: no engine-approximated Math in anything that feeds a
+// match; src/sim/dmath.js against Math.*).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -3733,6 +3735,132 @@ function drivePro(m, team, pro, slot, st) {
   need(stale === 0, `the plan is cleared once he has let it go (${stale} ticks with a stale one)`);
   need(shapeBad === 0, `nothing added to the player's ai record (${shapeBad} changed)`);
   report('y', ok, `keeper distribution: ${R.join('; ')}`);
+}
+
+// ---- (z) deterministic math (docs/specs/phase7-3-deterministic-math.md) ---------------------------
+// Rollback runs the same match on two computers, possibly in different engines, so nothing that
+// feeds a match may use an engine-approximated Math function. (1) The guard: the source of every
+// module the sim imports at run time or at load, and of everything that builds or writes into a
+// match (weather, clubs, career, the online session, tournament, challenge and training logic),
+// has no Math.sin / cos / tan / asin / acos / atan / atan2 / exp / log / log2 / log10 / pow /
+// sinh / cosh / tanh / cbrt / hypot / expm1 / log1p, no ** and no other use of Math than a member
+// access (an alias like `const M = Math` would hide one), outside src/sim/dmath.js. Comments are
+// stripped first. (2) dmath against Math.* at many points (within 1e-14 relative; measured a few
+// ulp) and on known values, its constants' bit patterns, and its recorded output bits (the same
+// in every engine; tools/xengine_test.mjs checks them in a browser page too).
+{
+  const R = [];
+  let ok = true;
+  const need = (c, msg) => { R.push(`${c ? '' : 'NOT '}${msg}`); if (!c) ok = false; };
+  const DM = await import('../src/sim/dmath.js');
+  const { dmathHash } = await import('./xengine_fingerprint.mjs');
+  const { readdirSync } = await import('node:fs');
+  // (1) the import graph from the roots, through relative static imports. Presentation modules
+  // reached only for a constant or a label (training's MARK and key names) are not followed: they
+  // never write into a match.
+  const SKIP = new Set(['src/scene.js', 'src/keys.js']);
+  const roots = [
+    ...readdirSync(resolve(ROOT, 'src/sim')).filter((f) => f.endsWith('.js')).map((f) => 'src/sim/' + f),
+    'src/weather.js', 'src/teams/teams.js', 'src/career/flow.js', 'src/career/model.js', 'src/online/state.js',
+    'src/online/rollback.js', 'src/tournament/logic.js', 'src/challenge/logic.js', 'src/training/logic.js',
+    'src/possession.js',
+  ];
+  const seen = new Set(), todo = [...roots], hits = [];
+  const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/(^|[^:'"\\])\/\/.*$/gm, '$1');
+  const BAD = /\bMath\s*\.\s*(sin|cos|tan|asin|acos|atan|atan2|exp|log|log2|log10|pow|sinh|cosh|tanh|cbrt|hypot|expm1|log1p)\b|\*\*|\bMath\b(?!\s*\.)|\bMath\s*\[/g;
+  while (todo.length) {
+    const rel = todo.pop();
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    const src = readFileSync(resolve(ROOT, rel), 'utf8');
+    for (const mm of src.matchAll(/(?:^|[;\s])(?:import|export)\s[^;]*?from\s*['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+      const dep = resolve(dirname(resolve(ROOT, rel)), mm[1] || mm[2]).slice(ROOT.length + 1).split('\\').join('/');
+      if (!SKIP.has(dep)) todo.push(dep);
+    }
+    if (rel === 'src/sim/dmath.js') continue;
+    const lines = strip(src).split('\n');
+    for (let i = 0; i < lines.length; i++) for (const b of lines[i].matchAll(BAD)) hits.push(`${rel}:${i + 1} ${b[0]}`);
+  }
+  need(seen.size >= 20 && seen.has('src/sim/match.js') && seen.has('src/sim/ai.js') && seen.has('src/weather.js') && seen.has('src/career/model.js'),
+    `${seen.size} modules scanned`);
+  need(hits.length === 0, `no engine-approximated Math outside dmath.js${hits.length ? ': ' + hits.slice(0, 8).join(', ') : ''}`);
+  // the scan itself finds what it must (a planted line in each form)
+  const plant = ['x = Math.sin(a);', 'y = Math . exp (b)', 'z = a ** 2;', 'const M = Math;', 'w = Math["cos"](a);'];
+  need(plant.every((s) => strip(s).match(BAD) !== null) && strip('// Math.sin in a comment\n/* Math.log */ x = Math.sqrt(y);').match(BAD) === null,
+    'the scan catches Math.sin, Math . exp, **, an alias and Math[...], not comments or Math.sqrt');
+
+  // (2a) the constants' bit patterns (written as decimals in dmath.js)
+  const bits = (v) => { f64[0] = v; return u32[1].toString(16).padStart(8, '0') + u32[0].toString(16).padStart(8, '0'); };
+  const C = DM.DMATH_CONSTS, want = {
+    INV_PIO2: '3fe45f306dc9c883', PIO2_1: '3ff921fb54400000', PIO2_2: '3dd0b4611a600000', PIO2_3: '3ba3198a2e037073',
+    LOG2E: '3ff71547652b82fe', LN2_HI: '3fe62e42fee00000', LN2_LO: '3dea39ef35793c76', SQRT2: '3ff6a09e667f3bcd',
+  };
+  const badC = Object.keys(want).filter((k) => bits(C[k]) !== want[k]);
+  need(badC.length === 0, `the constants' bit patterns${badC.length ? ': ' + badC.join(', ') : ''}`);
+  // (2b) against Math.* (a seeded spread of points over each function's range)
+  let s = 0x2468ace;
+  const rnd = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return s / 4294967296; };
+  const worst = {};
+  const cmp = (name, f, g, gen, n) => {
+    let w = 0;
+    for (let i = 0; i < n; i++) {
+      const x = gen(), a = f(x), b = g(x);
+      const e = a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
+      if (!(e <= w)) w = e;               // (NaN counts as the worst)
+    }
+    worst[name] = w;
+  };
+  cmp('sin', DM.sin, Math.sin, () => (rnd() * 2 - 1) * 6.5, 100000);
+  cmp('cos', DM.cos, Math.cos, () => (rnd() * 2 - 1) * 6.5, 100000);
+  cmp('sin 1e5', DM.sin, Math.sin, () => (rnd() * 2 - 1) * 1e5, 50000);
+  cmp('cos 1e5', DM.cos, Math.cos, () => (rnd() * 2 - 1) * 1e5, 50000);
+  cmp('sin tiny', DM.sin, Math.sin, () => (rnd() * 2 - 1) * 1e-6, 10000);
+  cmp('exp', DM.exp, Math.exp, () => rnd() * 30 - 25, 100000);
+  cmp('exp wide', DM.exp, Math.exp, () => rnd() * 1417 - 708, 50000);
+  cmp('log', DM.log, Math.log, () => rnd() * 50, 100000);
+  cmp('log wide', DM.log, Math.log, () => 2 ** (rnd() * 2040 - 1020) * (1 + rnd()), 50000);
+  cmp('pow', (y) => DM.pow(2.55, y), (y) => Math.pow(2.55, y), () => rnd() * 10 - 5, 20000);
+  cmp('pow 1.09', (y) => DM.pow(1.09, y), (y) => Math.pow(1.09, y), () => rnd() * 110 - 60, 20000);
+  const worstAll = Math.max(...Object.values(worst));
+  need(worstAll <= 1e-14, `within 1e-14 of Math.* (worst ${Object.entries(worst).map(([k, v]) => `${k} ${v.toExponential(1)}`).join(', ')})`);
+  // (2c) known values and the edges
+  const ulp1 = (a, b) => a === b || Math.abs(a - b) <= Math.abs(b) * 2.3e-16;
+  const known = [
+    ['sin 0', DM.sin(0), 0], ['cos 0', DM.cos(0), 1], ['exp 0', DM.exp(0), 1], ['log 1', DM.log(1), 0],
+    ['sin pi/6', DM.sin(Math.PI / 6), 0.5], ['cos pi/3', DM.cos(Math.PI / 3), 0.5], ['sin pi/2', DM.sin(Math.PI / 2), 1],
+    ['cos pi', DM.cos(Math.PI), -1], ['exp 1', DM.exp(1), Math.E], ['log 2', DM.log(2), Math.LN2], ['log 10', DM.log(10), Math.LN10],
+    ['log e', DM.log(Math.E), 1], ['exp ln2', DM.exp(Math.LN2), 2], ['pow 2^0.5', DM.pow(2, 0.5), Math.SQRT2], ['pow 2^10', DM.pow(2, 10), 1024],
+    ['sin 1e-300', DM.sin(1e-300), 1e-300],
+  ];
+  const badK = known.filter(([, a, b]) => !ulp1(a, b)).map(([k, a]) => `${k} = ${a}`);
+  need(badK.length === 0, `${known.length} known values within 1 ulp${badK.length ? ': ' + badK.join(', ') : ''}`);
+  const edges = [
+    Object.is(DM.sin(-0), -0), Object.is(DM.sin(0), 0), DM.exp(-Infinity) === 0, DM.exp(Infinity) === Infinity, Number.isNaN(DM.exp(NaN)),
+    DM.exp(710) === Infinity, DM.exp(-746) === 0, DM.exp(-745) > 0 && DM.exp(-745) < 1e-322, DM.log(0) === -Infinity, Number.isNaN(DM.log(-1)),
+    DM.log(Infinity) === Infinity, Number.isNaN(DM.log(NaN)), ulp1(DM.log(5e-324), -744.4400719213812), Number.isNaN(DM.sin(Infinity)),
+    Number.isNaN(DM.cos(NaN)), DM.pow(7, 0) === 1, DM.pow(1, 1e9) === 1, Number.isNaN(DM.pow(-2, 0.5)),
+  ];
+  need(edges.every((v) => v), `${edges.length} edge cases (+-0, infinities, NaN, overflow, subnormals)${edges.every((v) => v) ? '' : ': #' + edges.map((v, i) => v ? -1 : i).filter((i) => i >= 0).join(', #')}`);
+  let idErr = 0;
+  for (let i = 0; i < 2000; i++) {
+    const x = (i - 1000) / 97;
+    const sc = DM.sin(x) * DM.sin(x) + DM.cos(x) * DM.cos(x), el = DM.exp(DM.log(1 + i)) / (1 + i);
+    idErr = Math.max(idErr, Math.abs(sc - 1), Math.abs(el - 1));
+  }
+  need(idErr <= 1e-14, `sin^2 + cos^2 = 1 and exp(log x) = x within ${idErr.toExponential(1)}`);
+  // (2d) the recorded bits (the same in every engine: tools/xengine_test.mjs DMATH_GOLDEN)
+  const DMATH_GOLDEN = '4789e196 54044c11 b56390ff df9f2372 b8aa93f7 23a58235';
+  const dh = dmathHash();
+  need(dh === DMATH_GOLDEN, `dmath's output bits on the fixed grids: ${dh.split(' ')[0]}`);
+  // (2e) the cost: a call each (printed, not a check)
+  let acc = 0;
+  const T = 2e6, tA = performance.now();
+  for (let i = 0; i < T; i++) acc += DM.exp(-(i & 1023) / 128);
+  const tB = performance.now();
+  for (let i = 0; i < T; i++) acc += Math.exp(-(i & 1023) / 128);
+  const tC = performance.now();
+  R.push(`exp ${((tB - tA) / T * 1e6).toFixed(1)} ns a call (Math.exp ${((tC - tB) / T * 1e6).toFixed(1)})${acc > 0 ? '' : '.'}`);
+  report('z', ok, `deterministic math: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

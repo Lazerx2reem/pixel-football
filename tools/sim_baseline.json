@@ -1,366 +1,366 @@
 {
  "1p/easy/0": {
-  "hash": "94dace78",
+  "hash": "df339c14",
   "score": "0-11",
   "ticks": 14364
  },
  "1p/easy/1": {
-  "hash": "19802e39",
+  "hash": "2b812ef9",
   "score": "1-11",
   "ticks": 14883
  },
  "1p/easy/2": {
-  "hash": "bce3b22f",
+  "hash": "d1c37b53",
   "score": "1-7",
   "ticks": 13408
  },
  "1p/easy/3": {
-  "hash": "9507a408",
+  "hash": "7d6e6364",
   "score": "0-10",
   "ticks": 14159
  },
  "1p/easy/4": {
-  "hash": "0bf5f1b5",
+  "hash": "2b8b6561",
   "score": "0-9",
   "ticks": 13692
  },
  "1p/easy/5": {
-  "hash": "245dc5f9",
+  "hash": "c102a58b",
   "score": "3-11",
   "ticks": 15347
  },
  "1p/normal/0": {
-  "hash": "aefe7f2a",
+  "hash": "b37b3248",
   "score": "0-13",
   "ticks": 14776
  },
  "1p/normal/1": {
-  "hash": "e4b82b3d",
+  "hash": "86b933d5",
   "score": "1-13",
   "ticks": 15295
  },
  "1p/normal/2": {
-  "hash": "8479ccf2",
+  "hash": "727358b4",
   "score": "0-16",
   "ticks": 15680
  },
  "1p/normal/3": {
-  "hash": "ac95f27e",
+  "hash": "69db49fe",
   "score": "0-17",
   "ticks": 16147
  },
  "1p/normal/4": {
-  "hash": "f0d56b92",
+  "hash": "4353c29d",
   "score": "1-13",
   "ticks": 15164
  },
  "1p/normal/5": {
-  "hash": "240fcc6d",
+  "hash": "45f32290",
   "score": "0-13",
   "ticks": 15063
  },
  "1p/hard/0": {
-  "hash": "a86fe452",
+  "hash": "d673a545",
   "score": "0-16",
   "ticks": 15784
  },
  "1p/hard/1": {
-  "hash": "97a90625",
+  "hash": "d1e1fe98",
   "score": "0-14",
   "ticks": 15295
  },
  "1p/hard/2": {
-  "hash": "d3e34438",
+  "hash": "a9422256",
   "score": "0-18",
   "ticks": 16196
  },
  "1p/hard/3": {
-  "hash": "ee63af4d",
+  "hash": "4a3b7d21",
   "score": "0-15",
   "ticks": 15579
  },
  "1p/hard/4": {
-  "hash": "0ad5e94c",
+  "hash": "1ba826b9",
   "score": "0-15",
   "ticks": 15552
  },
  "1p/hard/5": {
-  "hash": "a83fc3af",
+  "hash": "874473e8",
   "score": "1-22",
   "ticks": 17955
  },
  "2p/0": {
-  "hash": "2bd3b78a",
+  "hash": "9550ba2e",
   "score": "2-0",
   "ticks": 12043
  },
  "2p/1": {
-  "hash": "7352062e",
+  "hash": "c7397122",
   "score": "3-1",
   "ticks": 12324
  },
  "2p/2": {
-  "hash": "7eb5be9b",
+  "hash": "a9b403af",
   "score": "1-0",
   "ticks": 11707
  },
  "2p/3": {
-  "hash": "a4528447",
+  "hash": "40dd2691",
   "score": "1-0",
   "ticks": 11680
  },
  "2p/4": {
-  "hash": "b23282f0",
+  "hash": "64bd37d3",
   "score": "0-0",
   "ticks": 11735
  },
  "2p/5": {
-  "hash": "0f80298c",
+  "hash": "d4cd0db1",
   "score": "1-0",
   "ticks": 11524
  },
  "demo/0": {
-  "hash": "86f638d2",
+  "hash": "0abece90",
   "score": "1-1",
   "ticks": 11652
  },
  "demo/1": {
-  "hash": "8ce7569b",
+  "hash": "35eae6fe",
   "score": "1-0",
   "ticks": 11603
  },
  "demo/2": {
-  "hash": "01e1b798",
+  "hash": "b5bc4639",
   "score": "2-1",
   "ticks": 11936
  },
  "demo/3": {
-  "hash": "58621b59",
+  "hash": "63ad1498",
   "score": "0-1",
   "ticks": 11603
  },
  "demo/4": {
-  "hash": "907157d8",
+  "hash": "cb933d2b",
   "score": "0-1",
   "ticks": 11368
  },
  "demo/5": {
-  "hash": "6c044147",
+  "hash": "fb5b984f",
   "score": "0-0",
   "ticks": 11319
  },
  "skills/0": {
-  "hash": "3e3ee688",
+  "hash": "29955065",
   "score": "0-4",
   "ticks": 8620
  },
  "skills/1": {
-  "hash": "e4e78a80",
+  "hash": "4c209e05",
   "score": "6-1",
   "ticks": 9707
  },
  "skills/2": {
-  "hash": "86d8bded",
+  "hash": "8027d695",
   "score": "0-2",
   "ticks": 8052
  },
  "skills/3": {
-  "hash": "0ca3192d",
+  "hash": "0ec94f95",
   "score": "1-0",
   "ticks": 8003
  },
  "auto/1p/0": {
-  "hash": "e354d37e",
+  "hash": "553743cd",
   "score": "0-23",
   "ticks": 17616
  },
  "auto/1p/1": {
-  "hash": "25b9f610",
+  "hash": "7bcef11d",
   "score": "0-18",
   "ticks": 16535
  },
  "auto/1p/2": {
-  "hash": "56a09c86",
+  "hash": "d7bea693",
   "score": "1-21",
   "ticks": 17332
  },
  "auto/2p/0": {
-  "hash": "b941f242",
+  "hash": "e5d601aa",
   "score": "2-1",
   "ticks": 12196
  },
  "auto/2p/1": {
-  "hash": "b4a253d7",
+  "hash": "e1c44e29",
   "score": "0-0",
   "ticks": 11423
  },
  "auto/2p/2": {
-  "hash": "063182c1",
+  "hash": "e6903e30",
   "score": "3-1",
   "ticks": 12376
  },
  "wx/clear": {
-  "hash": "9f4b74a6",
+  "hash": "ae90ab0a",
   "score": "0-15",
   "ticks": 15344
  },
  "wx/rain": {
-  "hash": "51ee2c6a",
+  "hash": "ddcf839a",
   "score": "0-14",
   "ticks": 15295
  },
  "wx/snow": {
-  "hash": "6f119fa2",
+  "hash": "1ca64133",
   "score": "0-14",
   "ticks": 15164
  },
  "wx/windy": {
-  "hash": "a869164f",
+  "hash": "6a72a208",
   "score": "0-18",
   "ticks": 16483
  },
  "feel/1p/easy": {
-  "hash": "ae7a96f1",
+  "hash": "06795b05",
   "score": "1-11",
   "ticks": 14700
  },
  "feel/1p/normal": {
-  "hash": "ec959b0a",
+  "hash": "4ba723b2",
   "score": "1-9",
   "ticks": 14211
  },
  "feel/1p/hard": {
-  "hash": "9c2a3082",
+  "hash": "e27c7424",
   "score": "0-21",
   "ticks": 17100
  },
  "feel/auto/1p": {
-  "hash": "0e7e56da",
+  "hash": "badad1a4",
   "score": "4-14",
   "ticks": 16300
  },
  "feel/auto/2p": {
-  "hash": "1ec04326",
+  "hash": "958b548b",
   "score": "0-1",
   "ticks": 11628
  },
  "coop/easy": {
-  "hash": "96d87829",
+  "hash": "91b49cc7",
   "score": "1-15",
   "ticks": 15732
  },
  "coop/normal": {
-  "hash": "6aba13b7",
+  "hash": "08e043e4",
   "score": "0-18",
   "ticks": 16535
  },
  "coop/hard": {
-  "hash": "11e4f6e6",
+  "hash": "e8403042",
   "score": "1-19",
   "ticks": 16816
  },
  "coop/auto": {
-  "hash": "ddea3512",
+  "hash": "49d1f15b",
   "score": "4-19",
   "ticks": 17772
  },
  "coop/nofeel": {
-  "hash": "62f83cc0",
+  "hash": "a7fd0d7f",
   "score": "3-22",
   "ticks": 18184
  },
  "cage/1p": {
-  "hash": "d96aecd0",
+  "hash": "4d606bb8",
   "score": "0-14",
   "ticks": 15060
  },
  "cage/2p": {
-  "hash": "785d596a",
+  "hash": "7cd03948",
   "score": "3-2",
   "ticks": 12504
  },
  "cage/coop": {
-  "hash": "6553f4b9",
+  "hash": "96a272c9",
   "score": "0-24",
   "ticks": 17900
  },
  "fouls/1p": {
-  "hash": "22f3b381",
+  "hash": "237eefdf",
   "score": "0-10",
   "ticks": 14211
  },
  "fouls/2p": {
-  "hash": "4c322a27",
+  "hash": "c58b3c17",
   "score": "2-3",
   "ticks": 12739
  },
  "fouls/demo": {
-  "hash": "c7f003c0",
+  "hash": "1d8ddc0d",
   "score": "1-1",
   "ticks": 12626
  },
  "fouls/coop": {
-  "hash": "5d9bdd05",
+  "hash": "81793df7",
   "score": "1-23",
   "ticks": 18449
  },
  "fouls/cage": {
-  "hash": "3fd51712",
+  "hash": "f0b7b243",
   "score": "5-2",
   "ticks": 13072
  },
  "start/1p/h2": {
-  "hash": "a2e5f613",
+  "hash": "8602aa54",
   "score": "1-4",
   "ticks": 4357
  },
  "start/1p/h1": {
-  "hash": "c96cff17",
+  "hash": "e434ccb6",
   "score": "2-11",
   "ticks": 10092
  },
  "stamina/1p": {
-  "hash": "63b78a33",
+  "hash": "6ba43f03",
   "score": "0-9",
   "ticks": 13692
  },
  "tactics/1p": {
-  "hash": "1dac3822",
+  "hash": "4b1295e3",
   "score": "0-16",
   "ticks": 15890
  },
  "tactics/coop": {
-  "hash": "cfa4d9f5",
+  "hash": "ee374dc9",
   "score": "1-14",
   "ticks": 15396
  },
  "tactics/demo": {
-  "hash": "4ef1c985",
+  "hash": "d30f8a78",
   "score": "0-1",
   "ticks": 11368
  },
  "tactics/club": {
-  "hash": "abf582ed",
+  "hash": "8e461a31",
   "score": "1-16",
   "ticks": 16016
  },
  "subs/club": {
-  "hash": "38878207",
+  "hash": "d61ee761",
   "score": "2-12",
   "ticks": 15270
  },
  "subs/1p": {
-  "hash": "adf2ee47",
+  "hash": "a36f4a98",
   "score": "0-16",
   "ticks": 16187
  },
  "subs/coop": {
-  "hash": "fc7eb2d9",
+  "hash": "93628d5d",
   "score": "1-22",
   "ticks": 17772
  },
  "subs/lock": {
-  "hash": "22b3928e",
+  "hash": "9657a49d",
   "score": "0-4",
   "ticks": 12482
  }
