@@ -45,6 +45,7 @@
 
 import { DT, FIELD, GOAL, KICK, KEEPER, PEN, AREA_R } from '../config.js';
 import { ST, PS, EV, emit, ownGoalX } from './defs.js';
+import { sin as dsin, cos as dcos } from './dmath.js';   // never Math.sin etc. (7.3)
 import { resetPlayer, resetBall, clearCmd, doShoot, updatePlayer, updateBall, possession, setPiece, releaseKeeper } from './match.js';
 
 export const PEN_ORDER = [3, 4, 2, 1, 0];
@@ -403,7 +404,7 @@ const ARC_R = AREA_R + 14, ARC_N = 7;
 const ARC_DX = new Float64Array(ARC_N), ARC_DY = new Float64Array(ARC_N);
 for (let i = 0; i < ARC_N; i++) {
   const a = (-45 + 15 * i) * Math.PI / 180;
-  ARC_DX[i] = ARC_R * Math.cos(a); ARC_DY[i] = ARC_R * Math.sin(a);
+  ARC_DX[i] = ARC_R * dcos(a); ARC_DY[i] = ARC_R * dsin(a);
 }
 
 // From the dead ball of a foul in the area (m.restart: r.team the fouled side): the set piece.

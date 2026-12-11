@@ -32,6 +32,7 @@
 import { LIGHTING } from './config.js';
 import { C } from './palette.js';
 import { Rng } from './sim/rng.js';
+import { sin as dsin, cos as dcos } from './sim/dmath.js';   // never Math.sin etc. (7.3): the wind feeds the match
 
 export const WEATHER = ['CLEAR', 'RAIN', 'SNOW', 'WINDY'];
 export const TIMES = ['NIGHT', 'DUSK', 'DAY'];
@@ -89,7 +90,7 @@ export function conditions(weather, time, seed) {
     const r = new Rng(((seed | 0) ^ 0x3a17) || 1);
     r.next();
     const a = (r.next() < 0.5 ? 0 : Math.PI) + (r.next() * 2 - 1) * 0.6;
-    c.windX = Math.cos(a) * f.wind; c.windY = Math.sin(a) * f.wind;
+    c.windX = dcos(a) * f.wind; c.windY = dsin(a) * f.wind;
   }
   if (w === 'RAIN') {
     c.particles = P_RAIN; c.count = 150; c.driftX = 24; c.fallY = 290;

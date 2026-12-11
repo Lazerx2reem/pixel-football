@@ -41,6 +41,7 @@
     "test:snap": "node tools/snap_test.mjs",
     "test:relay": "node tools/relay_test.mjs",
     "test:rollback": "node --allow-natives-syntax tools/rollback_test.mjs",
+    "test:xengine": "node tools/xengine_test.mjs",
     "icons": "node tools/make_icons.mjs"
   },
   "devDependencies": {

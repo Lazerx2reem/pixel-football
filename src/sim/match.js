@@ -8,6 +8,7 @@ import {
   TEAMAI,
 } from '../config.js';
 import { Rng } from './rng.js';
+import { sin as dsin, cos as dcos, log as dlog } from './dmath.js';   // never Math.sin etc. (7.3)
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
 import { thinkTeam } from './ai.js';
 import { makePens, startPens, stepPens, startPenalty, stepPenalty, penFlight, flightKeeper } from './pens.js';
@@ -1101,7 +1102,7 @@ function doPass(m, p) {
   spd *= Math.min(Math.max(1 + KICK.pasSpeed * (1 - p.pas), KICK.pasSpeedMin), KICK.pasSpeedMax);
   dx /= d; dy /= d;
   const err = c.passTo ? c.err : (rng.next() * 2 - 1) * (0.02 * p.pas);   // = rng.sym(), written out
-  const cs = Math.cos(err), sn = Math.sin(err);
+  const cs = dcos(err), sn = dsin(err);
   const rx = dx * cs - dy * sn, ry = dx * sn + dy * cs;
   const loft = d > KICK.passLoftDist ? KICK.passLoftVz : 0;
   kick(m, p, rx, ry, loft ? spd * 0.92 : spd, loft, 0);
@@ -1158,9 +1159,9 @@ export function doShoot(m, p, charge) {   // (used by pens.js)
     const speed = (KICK.chipMin + (KICK.chipMax - KICK.chipMin) * charge) * p.pow;
     const land = Math.max(KICK.chipLand * d - 5, 10);          // from the ball's spot, 5 px out
     const q = Math.min(land * BALL.airDrag / speed, 0.9);
-    const T = -Math.log(1 - q) / BALL.airDrag;
+    const T = -dlog(1 - q) / BALL.airDrag;
     const vz = Math.min(Math.max(BALL.gravity * T * 0.5, KICK.chipVzMin), KICK.chipVzMax);
-    const cs = Math.cos(err), sn = Math.sin(err);
+    const cs = dcos(err), sn = dsin(err);
     kick(m, p, dx * cs - dy * sn, dx * sn + dy * cs, speed, vz, 0);
     m.ball.chip = true;
     m.shots[team.idx]++;
@@ -1178,7 +1179,7 @@ export function doShoot(m, p, charge) {   // (used by pens.js)
     spin = sign * KICK.spin * charge;
     err -= 0.6 * spin * BALL.curve * Math.min(d, 160) / speed;
   }
-  const cs = Math.cos(err), sn = Math.sin(err);
+  const cs = dcos(err), sn = dsin(err);
   kick(m, p, dx * cs - dy * sn, dx * sn + dy * cs, speed, vz, spin);
   m.shots[team.idx]++;
   stat(m, p, PSTAT.SHOTS);
@@ -1398,7 +1399,7 @@ const CEL_SLIDE = 1;
 const RING_CS = new Float64Array(8);
 for (let r = 0; r < 4; r++) {
   const a = ((r & 1) === 1 ? (r + 1) >> 1 : -(r >> 1)) * CELEBRATE.ringStep * (Math.PI / 180);
-  RING_CS[r * 2] = Math.cos(a); RING_CS[r * 2 + 1] = Math.sin(a);
+  RING_CS[r * 2] = dcos(a); RING_CS[r * 2 + 1] = dsin(a);
 }
 const AIM = new Float64Array(3);
 

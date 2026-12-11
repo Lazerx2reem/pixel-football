@@ -33,6 +33,7 @@ import { FIELD, KEEPER, DT } from '../config.js';
 import { ST, EV, PSTAT, PSTAT_N } from '../sim/defs.js';
 import { resetPlayer, resetBall, takeBall, setOff, drillLive } from '../sim/match.js';
 import { startPens } from '../sim/pens.js';
+import { sin as dsin, cos as dcos } from '../sim/dmath.js';   // never Math.sin etc. (7.3)
 import { MARK } from '../scene.js';
 import { keyLabel } from '../keys.js';
 
@@ -250,7 +251,7 @@ function newGate(s, m) {
   if (d < 70 || d > 135) {
     for (let k = 0; k < 12; k++) {
       const a = rng.next() * 6.283, r = 90 + rng.next() * 30;
-      const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r;
+      const x = c.x + dcos(a) * r, y = c.y + dsin(a) * r;
       if (x < X0 + 30 || x > X1 - 30 || y < Y0 + 30 || y > Y1 - 30) continue;
       resetPlayer(q, x, y);
       break;

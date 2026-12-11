@@ -41,6 +41,7 @@
 
 import { PROFILE_KEYS } from '../config.js';
 import { FIRST_NAMES, SURNAMES, LOOKS } from './data.js';
+import { pow as dpow } from '../sim/dmath.js';   // never Math.pow etc. (7.3): the same values in every browser
 
 export const POS = { GK: 0, DF: 1, FW: 2 };
 export const SLOT_POS = [0, 1, 1, 2, 2];
@@ -88,7 +89,7 @@ export function valueOf(p) {
   } else if (p.age > 27) {
     af = AGE_OLD[clampi(p.age - 27, 0, 7)];
   }
-  const v = 40 * Math.pow(2.55, (eff - 50) / 10) * af;
+  const v = 40 * dpow(2.55, (eff - 50) / 10) * af;
   return Math.max(5, Math.round(v));
 }
 
@@ -380,5 +381,5 @@ export function proWage(p, stars) {
   const st = Number.isInteger(stars) ? clampi(stars, 1, 5) : 2;
   // $4K a week at overall 58 for a 2-star club; x0.8 at 1 star up to x1.6 at 5 (whole $K, so
   // the base must be large enough for clubs to differ)
-  return Math.max(1, Math.round(4 * Math.pow(1.09, overall(p) - 58) * (0.6 + 0.2 * st)));
+  return Math.max(1, Math.round(4 * dpow(1.09, overall(p) - 58) * (0.6 + 0.2 * st)));
 }
