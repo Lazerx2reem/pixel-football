@@ -8,8 +8,8 @@ This file is the single place to pick up the roadmap after a fresh session (`/cl
 
 The original plan was kept outside the repo, in Claude's local plans folder. Where the two disagree, this file is newer and wins.
 
-## Where we are (4 Dec 2026)
-**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25); free kicks (priority item 6) merged; Phase 7.2 (rollback netcode) is built and verified on branch `phase7-2-rollback` (main merged in), not merged into main or pushed; then the PRIORITY list below (the user's play-test feedback).
+## Where we are (11 Dec 2026)
+**Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25). Then, on main and NOT pushed yet: rollback netcode (7.2), and all 8 PRIORITY items (the user's play-test feedback: T for team management, support runs, 50-50 feedback, loose balls, the keeper's arrow, free kicks, defenders up and back). Full verification of main at v29 passed every suite, the fingerprint 73/73 and sim_matches. challenge's bot-daily went to 20 games a day; online's and training-ui's allocation checks failed once under load and passed on re-runs (online 83/83 twice at ~22 B/frame). Next: the user's OK to push, then their play-test. The CPU is easier now: a casual human at NORMAL has GD +1.19, was -0.18. Offer a retune after the play-test.
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
 - **Current numbers:** fingerprint 73 cases (rewritten by prio 5 on top of the team AI); sw.js VERSION v29 after prio 1/3/5 (v28 the team AI); 22 achievements; 28 test suites (table below).
@@ -274,7 +274,7 @@ How the lanes work:
 | `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |
-| `npm run test:challenge` | challenge rules, stars, daily seed | 19 |
+| `npm run test:challenge` | challenge rules, stars, daily seed (bot-daily: 20 games a day) | 19 |
 | `npm run test:challenge-ui` (8163) | challenge screens and matches | 28 |
 | `npm run test:snap` | online snapshot format, adaptive guest delay, net.js relay choice, rollback dispatch | 46 |
 | `npm run test:rollback` | online rollback: state codec coverage / round trips / hidden classes, two peers through a fake link, stall, desync recovery, time sync, cost | 42 |
