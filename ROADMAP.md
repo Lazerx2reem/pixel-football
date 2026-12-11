@@ -12,7 +12,7 @@ The original plan was kept outside the repo, in Claude's local plans folder. Whe
 **Status: Phases 1-6 are DONE and verified (3-6 not play-tested yet), and pushed (4 Dec).** Phase 7.1 (online from the website through a Cloudflare relay, 5 Dec; see "Phase 7" below) is built, verified, deployed and pushed (5 Dec; live two-browser test 7/7 on the published site). Next: a play-test from two homes. **11 Dec:** online lag quick fix pushed (v25). Then, on main and NOT pushed yet: rollback netcode (7.2), and all 8 PRIORITY items (the user's play-test feedback: T for team management, support runs, 50-50 feedback, loose balls, the keeper's arrow, free kicks, defenders up and back). Full verification of main at v29 passed every suite, the fingerprint 73/73 and sim_matches. challenge's bot-daily went to 20 games a day; online's and training-ui's allocation checks failed once under load and passed on re-runs (online 83/83 twice at ~22 B/frame). Next: the user's OK to push, then their play-test. The CPU is easier now: a casual human at NORMAL has GD +1.19, was -0.18. Offer a retune after the play-test.
 
 - **Git:** Phases 1-6 are committed and pushed. A local commit after each verified step; push only with the user's OK.
-- **Current numbers:** fingerprint 73 cases (rewritten by prio 5 on top of the team AI); sw.js VERSION v29 after prio 1/3/5 (v28 the team AI); 22 achievements; 28 test suites (table below).
+- **Current numbers:** fingerprint 73 cases (rewritten by prio 5 on top of the team AI); sw.js VERSION v29 after prio 1/3/5 (v28 the team AI), v30 on the 7.3 branch; 22 achievements; 28 test suites (29 with 7.3's test:xengine; table below).
 - **Specs:** `docs/specs/` has one per feature (phase2-1..2-4, feel-1, phase3-1..3-3, phase4-career-extras, phase5-reach). The builders appended "Decisions taken" where relevant. A spec wins over the notes here.
 
 ## PRIORITY: the user's play-test feedback (11 Dec 2026)
@@ -217,7 +217,13 @@ How the lanes work:
    - **Files:** src/online/state.js (the codec: 1772 doubles for a versus match, free kicks' `m.fk` included; every leaf of the match graph checked, so a field another lane adds fails test:rollback until it is saved), src/online/rollback.js (the session), src/main.js (`rbFrame`, `rbOnTick`: replay recording, the event dedupe, commentary, camera), net.js (K_RB / K_STATE to `net.rb`). src/sim is untouched (fingerprint 73/73, sim_matches identical).
    - **Out of the input stream:** pause stays host-driven (`{t:'pause'}`; the guest holds). Replays are local to each computer: the same tick on both, every frame confirmed, the host's REPLAYS setting, a skip ends both (`{t:'rskip'}`). The kick-off choices travel in `start` (now with `rb`, `auto`, `replays`). OK at half time is a command bit in the input.
    - **Measured:** re-simulating 12 ticks takes about 0.07 ms (Node, this machine; the state is restored every tick to keep restore hot). Own input shows on own screen after 1 tick, on both computers (test:online). No desyncs in natural play. Rollbacks on the LAN: a few a second, at most 7-10 ticks. Host allocation 27-45 B/frame (passes on the best window, under 32; the sim's dictionary-mode team object is part of what is left). sw v27 (main merged in at v26 with free kicks). Suites: test:rollback 42, test:online 83, test:snap 46.
-   - **For the play-test:** the feel of the other player's runner on a slow link (corrections of up to 0.2 s); desyncs between different browsers (Chrome / Safari: Math.sin / cos / exp may round differently; the hash catches it and the host resyncs); WAITING when one tab is in the background.
+   - **For the play-test:** the feel of the other player's runner on a slow link (corrections of up to 0.2 s); WAITING when one tab is in the background. (Desyncs between browsers: fixed by 7.3.)
+
+7.3. **Deterministic math (11 Dec, branch `worktree-agent-ad1172a4cd49058ee`, not merged or pushed).** Rollback runs the same match on both computers, so it must give the same bits in every engine. Spec docs/specs/phase7-3-deterministic-math.md, with "Decisions taken" (the full list of calls replaced, accuracy, cost, evidence).
+   - **What:** new src/sim/dmath.js: sin, cos, exp, log, pow from + - * /, exact range reduction (Cody-Waite), fixed Taylor kernels, an exact power-of-two table and a 2^(j/64) table built at load. It replaces every Math transcendental that feeds a match: ai.js (the roll model's exp / log, the DR tables), match.js (kick error, chip, RING_CS), pens.js (the arc), freekick.js (the mates), weather.js (the wind), career/model.js (money curves) and training/logic.js. Accuracy a few ulp (worst 1.8e-15, pow); sim cost +1.4% a tick. The AI's log and the kicks' sin / cos go through allocation-free forms (`logAt`, `sinCosAt`: Float64Array in and out, warmed up at load): test:training-ui's drill check caught a boxed return from dmath.log, which TurboFan does not inline into thinkTeam.
+   - **Found on the way:** Math.* is not even the same between two V8s: Node 22 and Chromium 159 differ in 3-10% of sin / cos / exp / log / pow values (1 ulp). The old sim ended 23 of 34 fingerprint matches in a different state in Node and in Chromium; now all 34 are identical. Two Chrome versions would have desynced too.
+   - **Guard:** engine check (z) scans the 23 modules that feed a match for any Math transcendental, `**` or a Math alias (outside dmath.js), and tests dmath against Math.* and known values. New `npm run test:xengine`: the same fingerprint (dmath's bits, 34 whole matches) in Node and a Chromium page. Safari and Firefox are not installed here: unproven by a run, covered by the IEEE argument in the spec.
+   - **A deliberate sim change:** every fingerprint hash changed (all 73 kept their score and length); sim_baseline.json and sim_reference.txt rewritten. calibrate:difficulty, calibrate and calibrate:pens pass (pens identical; before/after in the spec); measure:fouls unchanged but for one row. No test seed moved. sw v30.
 
 ## Working rules (apply to every phase)
 - **Process:**
@@ -251,7 +257,7 @@ How the lanes work:
 | Script | What | Count now |
 |---|---|---|
 | `npm test` (port 8137) | main browser playtest | 124 |
-| `npm run test:engine` | engine checks (a)–(y) | all pass |
+| `npm run test:engine` | engine checks (a)–(z); (z) the deterministic-math guard and dmath against Math.* | all pass |
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
@@ -265,7 +271,7 @@ How the lanes work:
 | `npm run test:relay` | the cloud relay (`--live <url>`: against a running one) | 29 |
 | `npm run test:career-ui` (8139) | career screens | 162 |
 | `npm run test:teams-ui` (8145) | club screens, co-op menus, PITCH | 110 |
-| `npm run test:extras` (8149) | extras, stats, commentary, settings | 110 |
+| `npm run test:extras` (8149) | extras, stats, commentary, settings | 112 |
 | `npm run test:pwa` (8147, plus 8146) | installable app, offline, updates on the next load | 13 |
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
@@ -278,6 +284,7 @@ How the lanes work:
 | `npm run test:challenge-ui` (8163) | challenge screens and matches | 28 |
 | `npm run test:snap` | online snapshot format, adaptive guest delay, net.js relay choice, rollback dispatch | 46 |
 | `npm run test:rollback` | online rollback: state codec coverage / round trips / hidden classes, two peers through a fake link, stall, desync recovery, time sync, cost | 42 |
+| `npm run test:xengine` (127.0.0.1, a port the system picks) | dmath's bits and 34 whole matches: the same fingerprint in Node and a Chromium page | 5 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |
 | `npm run measure:career` | career seasons with/without injuries (not a pass/fail) | – |
