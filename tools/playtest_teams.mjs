@@ -11,6 +11,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary } from './frame_check.mjs';
+import { ROW, toTitleRow, setTitleRow, toExtrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -153,13 +154,25 @@ function makeRun(page, tag) {
     __pf.step(120);
     return __pf.match.state === ST.FULLTIME;
   });
-  // Title row -> Enter.
+  // Title row (a ROW value, tools/menu_rows.mjs) -> Enter.
   R.title = async (row) => {
-    const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (row - menu + 7) % 7);
-    const at = await page.evaluate(() => __pf.app.menu);
+    const at = await toTitleRow(page, R.press, row);
     await R.press('Enter');
     return at === row;
+  };
+  // Title -> EXTRAS -> TEAMS (the club picker). True when EXTRAS opened and the cursor reached TEAMS.
+  R.teams = async () => {
+    await setTitleRow(page, ROW.EXTRAS);
+    await R.frames(1);
+    await R.press('Enter');
+    const ex = await page.evaluate(() => __pf.app.screen === 4);
+    const sel = await toExtrasRow(page, R.press, 'teams');
+    await R.press('Enter');
+    return ex && sel === await page.evaluate(() => __pf.extras.ui.rows.findIndex((r) => r.id === 'teams'));
+  };
+  // From EXTRAS (back out of TEAMS) to the title.
+  R.extrasOut = async () => {
+    if (await page.evaluate(() => __pf.app.screen === 4)) await R.press('Escape');
   };
   // In a picker: move the cursor to club id (league tab, then row).
   R.pickTo = async (id) => {
@@ -205,9 +218,9 @@ async function runSuite(browser, run) {
   // ---- TEAMS menu -> picker -> squad -------------------------------------------------------
   const D = T.defaultEdits();
   {
-    const at = await R.title(5);
+    const at = await R.teams();
     const u = await R.ui();
-    R.check('title row 6 TEAMS opens the picker (TEAMS - PICK A CLUB); nothing written',
+    R.check('EXTRAS -> TEAMS opens the picker (TEAMS - PICK A CLUB); nothing written',
       at && u.app === 3 && u.screen === 'pick' && u.kind === 'teams' && u.league === 0 && u.row === 0 && (await R.saved()) === null, JSON.stringify(u).slice(0, 120));
     await R.pal('teams-pick');
     await R.press('ArrowRight');
@@ -373,32 +386,36 @@ async function runSuite(browser, run) {
       rn.renaming && rn.sel === 0 && p0.screen === 'name' && p0.name.kind === 'player' && p0.name.idx === who && p1.name.why !== '' &&
       p2.name.text === 'TEST-XABC' && p2.msg === '9 LETTERS MAX' && p3.screen === 'squad' && svp.clubs[0].names[who] === 'TEST-XABC',
       `${p1.name.text}/${p1.name.why} ${p2.name.text}/${p2.msg}`);
-    // ESC back to the picker (cursor on the club), ESC to the title
+    // ESC back to the picker (cursor on the club), ESC to EXTRAS (on TEAMS), ESC to the title
     await R.press('Escape');
     const pk = await R.ui();
     await R.press('Escape');
+    const ex = await page.evaluate(() => ({ s: __pf.app.screen, row: __pf.extras.ui.rows[__pf.extras.ui.sel].id }));
+    await R.press('Escape');
     const tt = await page.evaluate(() => __pf.app.screen);
-    R.check('squad ESC -> TEAMS picker on that club; ESC -> title', pk.screen === 'pick' && pk.league === 0 && pk.row === 0 && tt === 0);
+    R.check('squad ESC -> TEAMS picker on that club; ESC -> EXTRAS on TEAMS; ESC -> title',
+      pk.screen === 'pick' && pk.league === 0 && pk.row === 0 && ex.s === 4 && ex.row === 'teams' && tt === 0, `${JSON.stringify(ex)}, then screen ${tt}`);
   }
   const edited = await R.saved();
 
   // ---- reload: edits persist ---------------------------------------------------------------
   await reload();
   {
-    await R.title(5);
+    await R.teams();
     const e = await R.edits();
     R.check('edits persist across a reload', JSON.stringify(e) === JSON.stringify(edited));
     await R.pal('teams-pick-edited');
     await R.press('Escape');
+    await R.extrasOut();
   }
 
   // ---- 1 PLAYER: pick, pick (ESC back), vs, squad from vs, kick-off ------------------------
   {
     // title difficulty: HARD
-    await R.press('ArrowDown', ((2 - (await page.evaluate(() => __pf.app.menu))) + 7) % 7);
+    await toTitleRow(page, R.press, ROW.DIFF);
     await R.press('ArrowRight');
     const diff = await page.evaluate(() => __pf.app.diff);
-    await R.title(0);
+    await R.title(ROW.ONE);
     const a = await R.ui();
     await R.pal('1p-pick-you');
     await R.press('Enter');
@@ -538,7 +555,7 @@ async function runSuite(browser, run) {
   //      hall's lights, whatever the weather / time rows hold); the rematch keeps it; the session
   //      remembers it; co-op and 2P friendlies take it too ------------------------------------
   {
-    await R.title(0);
+    await R.title(ROW.ONE);
     await R.press('Enter');                                    // your club (0), then the opponent (10)
     await R.press('Enter');
     const v0 = await R.vs();
@@ -566,7 +583,7 @@ async function runSuite(browser, run) {
     await R.press('Escape');
     await R.frames(4);
     const tw = await R.wx();
-    await R.title(0);
+    await R.title(ROW.ONE);
     await R.press('Enter'); await R.press('Enter');
     const v2 = await R.vs();
     await R.press('ArrowUp'); await R.press('ArrowLeft');      // back to GRASS for the rest of the suite
@@ -592,7 +609,7 @@ async function runSuite(browser, run) {
   // ---- 2 PLAYERS: P1 pick, P2 pick (mirror), squads from vs, kick-off, pause, quit -----------
   {
     // 2 PLAYERS opens the VERSUS / TOGETHER VS CPU choice (phase 3.2); VERSUS is the 2P match.
-    await R.title(1);
+    await R.title(ROW.TWO);
     const md = await R.ui();
     const mdc = await page.evaluate(() => __pf.teams.ui.mode);
     await R.pal('2p-mode');
@@ -668,7 +685,7 @@ async function runSuite(browser, run) {
   // ---- 2 PLAYERS -> TOGETHER VS CPU (co-op, phase 3.2): pick, pick, match-up, kick-off -------
   {
     const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
-    await R.title(1);
+    await R.title(ROW.TWO);
     const m0 = await R.ui();
     const c0 = await page.evaluate(() => __pf.teams.ui.mode);
     await R.press('ArrowDown');
@@ -754,13 +771,14 @@ async function runSuite(browser, run) {
   {
     await page.evaluate((k) => localStorage.setItem(k, '{"v":1,"clubs":[{"name":"X"}]'), KEY);
     await reload();
-    await R.title(5);
+    await R.teams();
     const e = await R.edits();
     const raw = await page.evaluate((k) => localStorage.getItem(k), KEY);
     R.check('a corrupt teams save loads as the defaults (left untouched until a change)',
       JSON.stringify(e) === JSON.stringify(D) && raw === '{"v":1,"clubs":[{"name":"X"}]');
     await R.pal('teams-pick-defaults');
     await R.press('Escape');
+    await R.extrasOut();
     // the career save is unaffected by all of this
     R.check('no career save written by the team screens', (await page.evaluate(() => Object.keys(localStorage).filter((k) => k.indexOf('career') >= 0).length)) === 0);
   }
