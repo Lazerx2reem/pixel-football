@@ -1445,9 +1445,11 @@ async function boot() {
   // ---- per-frame UI handling ------------------------------------------------
   function handleUi() {
     const m = app.match;
-    // the key capture (CONTROLS) and the press-time hook (SAVES) never outlive the EXTRAS screens
+    // the key capture (CONTROLS) and the press-time hook (SAVES) never outlive the EXTRAS screens;
+    // the hook is a challenge result's SHARE too, kept only while that panel can share (never in play)
     if (input.capture && app.screen !== SCREEN.EXTRAS) input.capture = false;
-    if (input.onActivate !== null && app.screen !== SCREEN.EXTRAS) input.onActivate = null;
+    if (input.onActivate !== null && app.screen !== SCREEN.EXTRAS &&
+      !(app.screen === SCREEN.MATCH && app.challenge !== null && !app.replay && challengeUi.sharing(m))) input.onActivate = null;
     if (input.take(UI.MUTE)) sfx.toggleMute();
     // T / a pad's BACK: the team key (read in a match below; dropped everywhere else)
     const teamKey = input.take(UI.TEAM);

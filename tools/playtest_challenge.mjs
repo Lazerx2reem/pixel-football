@@ -6,7 +6,10 @@
 // result panel (stars, NEW BEST!, CHALLENGER, ENTER - RETRY / ESC - BACK), the stars stored and
 // shown in the list, RETRY, a worse result kept out, the daily (its best for the day only), the
 // shoot-out hiding the target line, a challenge never counting in the match records; the list's
-// rows tapped on a phone; every frame palette-exact, menus at 400x225 with no overlapping text
+// rows tapped on a phone; SHARE on the result panel (docs/specs/phase8-4-share.md: the row under
+// RETRY, the press-time hook, copied / could not share / a closed sheet / a pad's A, the daily's
+// line, no row with no stars, a tap on a phone, the hook gone once play starts; navigator.share and
+// the clipboard are fakes: nothing is shared); every frame palette-exact, menus at 400x225 with no overlapping text
 // (tools/frame_check.mjs), the match view at 320x180 with no overlapping text either; no
 // per-frame allocation in a challenge match. Screenshots of each screen. Goal replays and weather
 // are off (init scripts; a challenge's own weather is not RANDOM, so it stays).
@@ -23,6 +26,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as L from '../src/challenge/logic.js';
+import * as S from '../src/share.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] || resolve(ROOT, '.playtest/challenge'));
@@ -140,6 +144,39 @@ function endWith(score) {
   __pf.step(126);     // 2.1 s: the panel shows from 1.6 s and takes OK from 2.0 s (1b's OK_GUARD)
   return { full: m.state === ST.FULLTIME, score: [m.score[0], m.score[1]] };
 }
+
+// In the page: fakes for the clipboard and the share sheet (nothing leaves the page). Each call is
+// logged in window.__shareLog; window.__shareMode says how they answer (clip: 'ok' | 'no'; share:
+// 'ok' or the error's name; touch: navigator.maxTouchPoints).
+function fakeShare() {
+  window.__shareLog = [];
+  window.__shareMode = { clip: 'ok', share: 'ok', touch: navigator.maxTouchPoints };
+  const clip = {
+    writeText(t) {
+      __shareLog.push(['clip', t]);
+      return __shareMode.clip === 'ok' ? Promise.resolve() : Promise.reject(new DOMException('refused', 'NotAllowedError'));
+    },
+  };
+  Object.defineProperty(navigator, 'clipboard', { value: clip, configurable: true });
+  Object.defineProperty(navigator, 'share', {
+    value: (d) => {
+      __shareLog.push(['share', d.text]);
+      return __shareMode.share === 'ok' ? Promise.resolve() : Promise.reject(new DOMException('closed', __shareMode.share));
+    },
+    configurable: true,
+  });
+  Object.defineProperty(navigator, 'maxTouchPoints', { get: () => __shareMode.touch, configurable: true });
+}
+// In the page: the result panel's SHARE state.
+function shareState() {
+  const u = __pf.challenge.ui, m = __pf.match, inp = __pf.input;
+  return {
+    sel: u.resSel, msg: u.shareMsg, busy: u.sharingNow, hook: inp.onActivate !== null, sharing: __pf.challenge.sharing(m),
+    log: window.__shareLog ? __shareLog.slice() : [], same: m === window.__m0, app: __pf.app.screen, over: m.state === __pf.ST.FULLTIME,
+    chal: __pf.app.challenge ? __pf.app.challenge.id : null, ok: inp.ui[4], enterLatch: inp.latch[17], enterDown: inp.down[17],
+  };
+}
+const MSG_COPIED = 'COPIED - PASTE IT TO A FRIEND', MSG_FAILED = 'COULD NOT SHARE', MSG_PAD = 'PRESS ENTER OR TAP TO SHARE';
 
 async function main(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
@@ -261,6 +298,58 @@ async function main(browser) {
       rec.scorers.length === 0 && rec.run.best === 0 && rec.cleanSheets === 0 && rec.biggest === null && rec.most === null &&
       hits.some((h) => h.kind === 3 && h.a === 4) && hits.some((h) => h.kind === 3 && h.a === 100),
       `${JSON.stringify(rec.challenges)}; 1p played ${rec.modes['1p'].p}`);
+    // SHARE: the row under RETRY; RETRY stays selected
+    await page.evaluate(fakeShare);
+    await page.evaluate(() => { window.__m0 = __pf.match; });
+    const want = S.shareText(S.challengeLine('LATE SHOW', 3));
+    const s0 = await page.evaluate(shareState);
+    const st0 = await R.litTexts();
+    const shareHit = hits.find((h) => h.kind === 3 && h.a === 1);
+    R.check('SHARE (3 stars): a row under ENTER - RETRY, RETRY still selected; the press-time hook is set on the panel; the SHARE row is a tap target',
+      s0.sel === 0 && s0.hook && s0.sharing && st0.includes('ENTER - RETRY') && /\| SHARE \|/.test(st0) && st0.includes('ESC - BACK') && !!shareHit,
+      `sel ${s0.sel}, hook ${s0.hook}; ${st0.slice(st0.indexOf('ENTER - RETRY'), st0.indexOf('ENTER - RETRY') + 60)}`);
+    await R.press('ArrowDown');
+    const s1 = await page.evaluate(shareState);
+    const st1 = await R.litTexts();
+    await R.pal('challenge-result-share');
+    await R.press('Enter');
+    await R.frames(3);
+    const s2 = await page.evaluate(shareState);
+    const st2 = await R.texts();
+    await R.pal('challenge-result-copied');
+    R.check('DOWN selects SHARE (ENTER - SHARE); ENTER there copies the line and the address (a desktop: the clipboard), says COPIED - PASTE IT TO A FRIEND, and does nothing else: no RETRY, no OK left over, ENTER let go for play',
+      s1.sel === 1 && st1.includes('ENTER - SHARE') && /\| RETRY \|/.test(st1) && s2.log.length === 1 && s2.log[0][0] === 'clip' && s2.log[0][1] === want &&
+      st2.includes(MSG_COPIED) && s2.same && s2.app === 1 && s2.chal === 'late-show' && s2.over && s2.ok === 0 && s2.enterLatch === 0 && s2.sel === 1 && s2.hook,
+      `${JSON.stringify(s2.log)}; same match ${s2.same}, app ${s2.app}; msg ${s2.msg}`);
+    await page.evaluate(() => { __shareMode.clip = 'no'; });
+    await R.press('Enter');
+    await R.frames(3);
+    const s3 = await page.evaluate(shareState);
+    const st3 = await R.texts();
+    await R.pal('challenge-result-failed');
+    R.check('a refused clipboard says COULD NOT SHARE (still on the panel)', s3.log.length === 2 && st3.includes(MSG_FAILED) && !st3.includes(MSG_COPIED) && s3.same && s3.over,
+      `${s3.log.length} calls; msg ${s3.msg}`);
+    // a touch device: the share sheet, closed by the user = cancelled: nothing said
+    await page.evaluate(() => { __shareMode.touch = 5; __shareMode.share = 'AbortError'; });
+    await R.press('Enter');
+    await R.frames(3);
+    const s4 = await page.evaluate(shareState);
+    const st4 = await R.litTexts();
+    R.check('a touch device uses the share sheet; closing it (AbortError) is a cancel: nothing said, still on the panel with SHARE selected',
+      s4.log.length === 3 && s4.log[2][0] === 'share' && s4.log[2][1] === want && s4.msg === 0 && !s4.busy && !st4.includes(MSG_FAILED) && !st4.includes(MSG_COPIED) &&
+      st4.includes('ENTER - SHARE') && s4.same && s4.over,
+      `${JSON.stringify(s4.log[2])}; msg ${s4.msg}`);
+    // a pad's A (no user event: the UI edge alone) does not share, and says how to
+    await page.evaluate(() => { __shareMode.touch = 0; __shareMode.clip = 'ok'; __pf.input.ui[4] = 1; });
+    await R.frames(3);
+    const s5 = await page.evaluate(shareState);
+    const st5 = await R.texts();
+    await R.pal('challenge-result-pad');
+    R.check('a pad\'s A on SHARE (not a user event) shares nothing and says PRESS ENTER OR TAP TO SHARE; no RETRY',
+      s5.log.length === 3 && st5.includes(MSG_PAD) && s5.same && s5.over && s5.app === 1,
+      `${s5.log.length} calls; msg ${s5.msg}`);
+    // back to RETRY (UP), as the rest of the run expects
+    await R.press('ArrowUp');
     // RETRY
     await R.press('Enter');
     await R.frames(3);
@@ -268,6 +357,11 @@ async function main(browser) {
     R.check('ENTER - RETRY: the same challenge again from its start (0-1, 50 s, nothing recorded yet)',
       a.app === 1 && a.chal === 'late-show' && a.score.join('-') === '0-1' && Math.abs(a.time - 50) < 0.01 && !a.recorded && !a.appRecorded && a.stars === 0,
       `${a.chal} ${a.score.join('-')} ${f1(a.time)}`);
+    const h0 = await page.evaluate(() => ({ hook: __pf.input.onActivate !== null, same: __pf.match === window.__m0 }));
+    await page.evaluate(() => { let g = 0; while (__pf.match.state !== __pf.ST.PLAY && g++ < 600) __pf.step(1); });
+    await R.frames(3);
+    const h1 = await page.evaluate(() => __pf.input.onActivate !== null);
+    R.check('the SHARE hook is gone as soon as RETRY starts the match, and stays gone in play', !h0.hook && !h0.same && !h1, `at the retry ${h0.hook}, in play ${h1}`);
     // the pause menu: RESUME / RETRY / QUIT TO CHALLENGES
     await page.evaluate(() => { let g = 0; while (__pf.match.state !== __pf.ST.PLAY && g++ < 600) __pf.step(1); });
     await R.press('Escape');
@@ -334,10 +428,22 @@ async function main(browser) {
       s.app === 1 && s.chal === 'daily' && s.score.join('-') === d.start.score.join('-') && tt.includes(d.lines[0]) && r.stars >= 1 && r.newBest &&
       lt.includes(d.name) && rec.challenges.daily.date === DATE && rec.challenges.daily.best === r.stars,
       `end ${end.join('-')} -> ${r.stars} stars; ${JSON.stringify(rec.challenges.daily)}`);
+    // SHARE the daily: its own line (the date and the stars, nothing else)
+    await page.evaluate(() => { __shareLog.length = 0; __shareMode.clip = 'ok'; __shareMode.touch = 0; });
+    await R.press('ArrowDown');
+    await R.press('Enter');
+    await R.frames(3);
+    const ds = await page.evaluate(shareState);
+    const dt = await R.texts();
+    const dwant = S.shareText(S.dailyLine(DATE, r.stars));
+    R.check(`SHARE on the daily's result copies its line: ${JSON.stringify(dwant)}`,
+      ds.log.length === 1 && ds.log[0][1] === dwant && dt.includes(MSG_COPIED) && ds.app === 1 && ds.over, JSON.stringify(ds.log));
     await R.press('Escape');
     const l = await R.st();
-    R.check('back on the list: the daily shows the day\'s stars; the twelve\'s total leaves the daily out', l.app === 8 && l.best[0] === r.stars && l.total === 3,
-      `daily ${l.best[0]}, total ${l.total}`);
+    const lh = await page.evaluate(() => __pf.input.onActivate !== null);
+    R.check('back on the list: the daily shows the day\'s stars; the twelve\'s total leaves the daily out; ESC from SHARE goes back (the hook gone)',
+      l.app === 8 && l.best[0] === r.stars && l.total === 3 && !lh,
+      `daily ${l.best[0]}, total ${l.total}, hook ${lh}`);
     // a new day: another challenge, no stars yet; the old day's best is not shown for it
     await page.evaluate(() => { __pf.challenge.ui.testDate = '2026-12-05'; __pf.challenge.open(); });
     await R.frames(2);
@@ -347,6 +453,22 @@ async function main(browser) {
       `${n.names[0]} ${n.best[0]}`);
     await page.evaluate((dd) => { __pf.challenge.ui.testDate = dd; __pf.challenge.open(); }, DATE);
     await R.frames(2);
+  }
+
+  // ---- no stars: no SHARE ------------------------------------------------------------------------------
+  {
+    await page.evaluate(() => { __pf.startChallenge(__pf.challenge.ui.rows[1]); });
+    await R.frames(2);
+    await page.evaluate(endWith, [0, 3]);
+    await R.frames(3);
+    await R.press('ArrowDown');
+    const z = await page.evaluate(shareState);
+    const zt = await R.litTexts();
+    await R.pal('challenge-result-nostars');
+    R.check('a result with no stars has no SHARE row (DOWN does nothing; no hook): ENTER - RETRY / ESC - BACK as before',
+      z.over && z.sel === 0 && !z.hook && !/SHARE/.test(zt) && zt.includes('NO STARS') && zt.includes('ENTER - RETRY') && zt.includes('ESC - BACK'),
+      `sel ${z.sel}, hook ${z.hook}; ${zt.slice(zt.indexOf('NO STARS'), zt.indexOf('NO STARS') + 90)}`);
+    await R.press('Escape');
   }
 
   // ---- the shoot-out hides the target line ------------------------------------------------------------
@@ -529,6 +651,39 @@ async function phone(browser) {
     `rows ${rows.length}; sel ${s1.sel}/${s1.screen} -> ${s2.screen} -> ${s3.screen}${errors.length ? '; ' + errors[0] : ''}`);
   const pals = R.pals.filter((p) => p.off > 0 || !p.menu);
   check('a phone: the list with the touch controls is palette-exact and laid out at 400x225', pals.length === 0, pals.map((p) => `${p.label} ${p.off} ${p.w}x${p.h}`).join(', '));
+
+  // SHARE tapped on a phone: the share sheet (a fake), from the tap's own touchend
+  {
+    await page.evaluate(fakeShare);
+    await page.evaluate(() => { __pf.startChallenge(__pf.challenge.ui.rows[1]); });
+    await R.frames(2);
+    await page.evaluate(endWith, [3, 1]);
+    await R.frames(3);
+    await page.evaluate(() => { window.__m0 = __pf.match; });
+    const want = S.shareText(S.challengeLine('LATE SHOW', 3));
+    const hs = await R.hits();
+    const sh = hs.find((h) => h.kind === 3 && h.a === 1), rt = hs.find((h) => h.kind === 3 && h.a === 4);
+    if (sh) await tap(await at(sh.x + sh.w / 2, sh.y + sh.h / 2));
+    const p1 = await page.evaluate(shareState);
+    const pt1 = await R.texts();
+    const n0 = R.pals.length;
+    await R.pal('challenge-result-shared-touch');
+    await page.evaluate(() => { __shareMode.share = 'AbortError'; });
+    if (sh) await tap(await at(sh.x + sh.w / 2, sh.y + sh.h / 2));
+    const p2 = await page.evaluate(shareState);
+    check('a phone: a tap on SHARE opens the share sheet from the tap itself (SHARED), the panel stays (no RETRY); a second tap, the sheet closed: nothing said',
+      !!sh && p1.log.length === 1 && p1.log[0][0] === 'share' && p1.log[0][1] === want && pt1.includes('SHARED') && p1.same && p1.over && p1.sel === 1 &&
+      p2.log.length === 2 && p2.msg === 0 && p2.same && p2.over,
+      `${JSON.stringify(p1.log)}; msg ${p1.msg} then ${p2.msg}; same ${p1.same}/${p2.same}`);
+    if (rt) await tap(await at(rt.x + rt.w / 2, rt.y + rt.h / 2));
+    const p3 = await page.evaluate(shareState);
+    check('a phone: a tap on RETRY (SHARE selected) retries: a new match, the hook gone', !!rt && !p3.same && !p3.over && !p3.hook && p3.chal === 'late-show' && p3.log.length === 2,
+      `same ${p3.same}, over ${p3.over}, hook ${p3.hook}`);
+    const tp = R.pals.slice(n0).filter((p) => p.off > 0 || p.menu);
+    const hb = R.hud.filter((h) => h.issues.length);
+    check('a phone: the result panel with SHARED is palette-exact at 320x180 with no overlapping text', tp.length === 0 && hb.length === 0,
+      tp.map((p) => `${p.label} ${p.off}`).concat(hb.map((h) => h.issues[0])).join(', '));
+  }
   await ctx.close();
   return R.files;
 }

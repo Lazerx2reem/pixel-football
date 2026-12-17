@@ -7,7 +7,9 @@
 //                              the stars so far (n) and the next target (ch.lines[n], prebuilt)
 //   drawChallengePause(r, u)   the pause panel: RESUME / RETRY / QUIT (320x180)
 //   drawChallengeResult(r, m, u, clock)   the result: the score, the stars won, NEW BEST!, the next
-//                              target, ENTER - RETRY / ESC - BACK (320x180)
+//                              target, ENTER - RETRY / ESC - BACK; with a star or more the rows
+//                              RETRY and SHARE (u.resSel), SHARE's message in its row (320x180)
+//   SHARE_HIT                  [x, y, w, h] of the SHARE row (a tap there shares: ui.js activate)
 // The in-match ones are allocation-free: every string is prebuilt (logic.js: ch.lines, and the
 // constants here), numbers are drawn digit by digit, and only whole numbers are passed on.
 // Stars are 5x5 pixel stars (the career / achievements shape), YELLOW lit and SLATE unlit.
@@ -135,6 +137,23 @@ export function drawChallengePause(r, u) {
   hitKey(MX - 39, 107, 78, 14, HIT_ESC);
 }
 
+// SHARE's messages, by ui.js SHARE_* (0 none), and their tints
+const SHARE_MSG = ['', 'COPIED - PASTE IT TO A FRIEND', 'SHARED', 'COULD NOT SHARE', 'PRESS ENTER OR TAP TO SHARE'];
+const SHARE_TINT = [C.WHITE, C.G5, C.G5, C.SALMON, C.YELLOW];
+// With a star or more: RETRY at 126, SHARE at 137, ESC - BACK at 148 (11 px apart).
+const RES_Y = 126, RES_PITCH = 11;
+export const SHARE_HIT = [MX - 45, RES_Y + RES_PITCH - 2, 90, RES_PITCH];
+
+// A row of the result panel: centred, WHITE between YELLOW '>' and '<' when selected (its text
+// blinking, as the panel's prompts do), STEEL otherwise.
+function resRow(r, s, y, sel, lit) {
+  if (!sel) { labelC(r, s, MX, y, C.STEEL, 1); return; }
+  if (lit) labelC(r, s, MX, y, C.WHITE, 1);
+  const x = MX - s.length * 3;
+  label(r, '>', x - 10, y, C.YELLOW, 1);
+  label(r, '<', x + s.length * 6 + 4, y, C.YELLOW, 1);
+}
+
 const STARS_WORD = ['NO STARS', '1 STAR', '2 STARS', '3 STARS!'];
 const STARS_TINT = [C.SALMON, C.WHITE, C.WHITE, C.YELLOW];
 const BEST_WORD = ['NO STARS YET', 'YOUR BEST: 1 STAR', 'YOUR BEST: 2 STARS', 'YOUR BEST: 3 STARS'];
@@ -164,8 +183,22 @@ export function drawChallengeResult(r, m, u, clock) {
   else labelC(r, BEST_WORD[u.resBest], MX, 99, C.STEEL, 1);
   if (n < STAR_MAX) labelC(r, u.ch.lines[n], MX, 110, C.PALE, 1);
   hline(r, 70, 122, 180, C.NAVY);
-  if (blink2) labelC(r, 'ENTER - RETRY', MX, 128, C.WHITE, 1);
-  labelC(r, 'ESC - BACK', MX, 141, C.STEEL, 1);
-  hitKey(MX - 42, 125, 84, 14, UI.OK);
-  hitKey(MX - 33, 138, 66, 14, HIT_ESC);
+  if (n === 0) {
+    if (blink2) labelC(r, 'ENTER - RETRY', MX, 128, C.WHITE, 1);
+    labelC(r, 'ESC - BACK', MX, 141, C.STEEL, 1);
+    hitKey(MX - 42, 125, 84, 14, UI.OK);
+    hitKey(MX - 33, 138, 66, 14, HIT_ESC);
+    return;
+  }
+  // RETRY, SHARE (or what SHARE did), BACK. SHARE's region sends DOWN when a tap reaches the
+  // queue (it is taken in the tap's own event first: ui.js activate), so it never retries.
+  const share = u.resSel === 1;
+  resRow(r, share ? 'RETRY' : 'ENTER - RETRY', RES_Y, !share, blink2);
+  const msg = u.shareMsg;
+  if (msg > 0) labelC(r, SHARE_MSG[msg], MX, RES_Y + RES_PITCH, SHARE_TINT[msg], 1);
+  else resRow(r, share ? 'ENTER - SHARE' : 'SHARE', RES_Y + RES_PITCH, share, blink2);
+  labelC(r, 'ESC - BACK', MX, RES_Y + 2 * RES_PITCH, C.STEEL, 1);
+  hitKey(MX - 45, RES_Y - 2, 90, RES_PITCH, UI.OK);
+  hitKey(SHARE_HIT[0], SHARE_HIT[1], SHARE_HIT[2], SHARE_HIT[3], UI.DOWN);
+  hitKey(MX - 33, RES_Y + 2 * RES_PITCH - 2, 66, RES_PITCH, HIT_ESC);
 }
