@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         # The machines draw 15-30 frames a second. Each suite runs on the system that copes better
-        # with it (first run, 17 Dec 2026): these two on a Mac, the rest on Linux.
+        # with it (first run, 17 Dec 2026): the main suite, touch and online on a Mac, the rest on Linux.
         include:
           - { suite: playtest, os: macos-latest }
           - { suite: playtest_touch, os: macos-latest }
@@ -32,7 +32,7 @@ jobs:
           - { suite: playtest_teams, os: ubuntu-latest }
           - { suite: playtest_tournament, os: ubuntu-latest }
           - { suite: playtest_training, os: ubuntu-latest }
-          - { suite: online_test, os: ubuntu-latest }
+          - { suite: online_test, os: macos-latest }
           - { suite: share_test, os: ubuntu-latest }
           - { suite: xengine_test, os: ubuntu-latest }
     steps:

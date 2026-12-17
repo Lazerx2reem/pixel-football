@@ -3,7 +3,7 @@
 //   - the speed checks (60 fps, per-frame allocations, 60 online messages a second) are listed but
 //     never fail the run; they are checked on a real computer before a release;
 //   - online_test's natural play check is excused only when it compared too few checkpoints for its
-//     minute (fewer frames, fewer checkpoints) and found no desync;
+//     minute (fewer frames, fewer checkpoints; at least 5) and found no desync;
 //   - a suite with any other failed check, a crash or no end runs once more. It passes only if a run
 //     got to its end and every check that failed passed in the other run; the summary says SECOND
 //     TRY and names them, so a check that keeps needing it is seen.
@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 
 const SPEED = /: 60 fps( while|$)|no per-frame allocation|^the inputs go both ways at about 60 messages/;
-const FEW = /checkpoints compared host [1-9]\d* guest [1-9]\d*; desyncs 0\/0;/;
+const FEW = /checkpoints compared host ([5-9]|\d\d+) guest ([5-9]|\d\d+); desyncs 0\/0;/;
 const file = process.argv[2];
 if (!file) { console.error('usage: node tools/ci_suite.mjs <suite file>'); process.exit(2); }
 
