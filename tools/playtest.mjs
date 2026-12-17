@@ -320,19 +320,20 @@ try {
       rows.join() === want && inOrder && !shown.includes('TEAMS') && !shown.some((t) => /5-A-SIDE/.test(t)), `rows ${rows.join()} (want ${want}); shown ${shown.join('|')}`);
   }
   {
-    // The panel laid out from the number of rows: 6, 7 and 8 (the later rows drawn through the
-    // test hook __pf.titleRows): every row and both help lines inside the panel, under FIVES
-    // (y 76) and above the SOUND corner (171), no text over text.
+    // The panel laid out from the number of rows: 6, 7 (the real ones, PLAY NOW first) and 8 (the
+    // others drawn through the test hook __pf.titleRows: without PLAY NOW, and with a row more):
+    // every row and both help lines inside the panel, under FIVES (y 76) and above the SOUND
+    // corner (171), no text over text.
     const res = [];
-    for (const extra of [[], [{ id: 'now', label: 'PLAY NOW: 5V5' }], [{ id: 'now', label: 'PLAY NOW: 5V5' }, { id: 'moments', label: 'MOMENTS' }]]) {
+    for (const list of [TITLE_ROWS.slice(1), null, TITLE_ROWS.concat([{ id: 'moments', label: 'MOMENTS' }])]) {
       const r = await page.evaluate((list) => {
         __pf.titleRows(list);
         const L = __pf.layout();
         __pf.titleRows(null);
         return L;
-      }, extra.length ? extra.concat(TITLE_ROWS) : null);
+      }, list);
       const t = r.items.filter((i) => i.k === 't'), body = t.filter((i) => i.y > 76 && i.y < 171);
-      const n = extra.length + TITLE_N, top = Math.min(...body.map((i) => i.y)), bot = Math.max(...body.map((i) => i.y + i.h));
+      const n = list ? list.length : TITLE_N, top = Math.min(...body.map((i) => i.y)), bot = Math.max(...body.map((i) => i.y + i.h));
       const iss = layoutIssues(r.items, r.w, r.h).filter((x) => !/outside the frame/.test(x));
       const rowsDrawn = body.filter((i) => i.s !== '>' && i.s !== '<').length;
       res.push({ n, top, bot, rowsDrawn, iss });

@@ -6,13 +6,20 @@
 // never in the records or the achievements (as challenges), never online.
 //
 // API:
-//   FORMATS = [{ id, label, small }]   5V5 (small 0), 3V3 (small 2), 1V1 (small 1); the settings'
-//                                      quickFormat is an index into it
+//   FORMATS = [{ id, label, small, row }]   5V5 (small 0), 3V3 (small 2), 1V1 (small 1); the
+//                                      settings' quickFormat is an index into it. row: the title's
+//                                      PLAY NOW row offers it (1V1 does not: it missed its targets
+//                                      in npm run measure:quick, docs/specs/phase8-1-quick-matches.md)
+//   rowFormat(s) -> index              the settings' quickFormat when the row offers it, else 0
+//   nextFormat(fmt, dir) -> index      the next format the row offers after fmt (dir 1) or
+//                                      before it (dir -1), wrapping
 //   QUICK_HOME = 3                     HOLLOWMEAD TOWN (3 stars): the club before the first
 //                                      kick-off as player 1 (settings.quickClub -1)
 //   quickClub(s) -> club id            the settings' last club kicked off with as player 1, or
 //                                      QUICK_HOME
-//   quickOpponent(home, seed) -> id    random (from the seed), within 1 star of home, never home
+//   quickOpponent(home, seed, not) -> id   random (from the seed), within 1 star of home, never
+//                                      home, and not `not` (the last opponent: PLAY AGAIN) when
+//                                      another is there
 //   quickLevel(s, played) -> 0..4      the title's DIFFICULTY (s.difficulty); a newcomer plays
 //                                      ROOKIE (0) until one of: s.diffChosen (a DIFFICULTY was
 //                                      chosen), played (a match in the records), s.quickWon (a
@@ -30,10 +37,25 @@ import { TEAM_CLUBS } from './teams/data.js';
 import * as Teams from './teams/teams.js';
 
 export const FORMATS = [
-  { id: '5v5', label: '5V5', small: 0 },
-  { id: '3v3', label: '3V3', small: 2 },
-  { id: '1v1', label: '1V1', small: 1 },
+  { id: '5v5', label: '5V5', small: 0, row: true },
+  { id: '3v3', label: '3V3', small: 2, row: true },
+  { id: '1v1', label: '1V1', small: 1, row: false },
 ];
+
+export function rowFormat(s) {
+  const f = s && Number.isInteger(s.quickFormat) ? s.quickFormat : 0;
+  return f >= 0 && f < FORMATS.length && FORMATS[f].row ? f : 0;
+}
+
+export function nextFormat(fmt, dir) {
+  const n = FORMATS.length;
+  let f = fmt >= 0 && fmt < n ? fmt : 0;
+  for (let k = 0; k < n; k++) {
+    f = (f + (dir < 0 ? n - 1 : 1)) % n;
+    if (FORMATS[f].row) return f;
+  }
+  return 0;
+}
 
 export const QUICK_HOME = 3;
 
@@ -42,9 +64,10 @@ export function quickClub(s) {
   return c >= 0 && c < TEAM_CLUBS.length ? c : QUICK_HOME;
 }
 
-export function quickOpponent(home, seed) {
+export function quickOpponent(home, seed, not) {
   const st = TEAM_CLUBS[home].stars, pool = [];
-  for (const c of TEAM_CLUBS) if (c.id !== home && Math.abs(c.stars - st) <= 1) pool.push(c.id);
+  for (const c of TEAM_CLUBS) if (c.id !== home && c.id !== not && Math.abs(c.stars - st) <= 1) pool.push(c.id);
+  if (pool.length === 0 && not !== undefined) return quickOpponent(home, seed);
   // (a mixed seed: consecutive seeds must not walk the pool in order)
   const h = Math.imul((seed | 0) ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
   return pool[((h ^ (h >>> 13)) >>> 0) % pool.length];
