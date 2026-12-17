@@ -21,7 +21,8 @@
 // the right thumb (several at once: every touch is tracked by its identifier), and a small
 // pause button (ESC) beside the scoreboard. They fill a pad-shaped state (input.touchPad) that
 // input.tick() merges into player 1's slot like a gamepad: holding SHOOT charges, SKILL + SHOOT
-// chips, SKILL + PASS plays a through-ball, a tap of SKILL a one-two. Touch is player 1's only.
+// chips, SKILL + PASS plays a through-ball, a tap of SKILL a one-two, SKILL held while defending
+// rushes the keeper (RUSH KEEPER, the sim's thinkTeam). Touch is player 1's only.
 //
 // Menus: the screens register their selectable rows and tappable prompts while they draw
 // (src/ui.js hitRow / hitPick / hitText / hitKey). A tap on a row moves the cursor there (one

@@ -313,8 +313,11 @@ function reference(mode, seed, H, G, n) {
 const IMPORTANT = [EV.GOAL, EV.WHISTLE, EV.HALF, EV.FULL, EV.SAVE, EV.POST, EV.FOUL, EV.PEN, EV.OUT];
 function eventCheck(refEv, presented) {
   let missing = 0, missingAll = 0, extra = 0, twice = 0;
-  for (const [t, type] of refEv) {
-    const n = presented.filter((e) => e[1] === type && Math.abs(e[0] - t) <= DEDUPE_TICKS).length;
+  const at = (t, type) => presented.some((e) => e[1] === type && Math.abs(e[0] - t) <= DEDUPE_TICKS);
+  for (const [t, type, who] of refEv) {
+    // (a burst - the same type by the same actor within DEDUPE_FAR, e.g. post then bar - is one
+    // event to the dedupe by design: covered when another event of the burst was presented)
+    const n = at(t, type) || who >= 0 && refEv.some((e) => e[1] === type && e[2] === who && e[0] !== t && Math.abs(e[0] - t) <= DEDUPE_FAR && at(e[0], type)) ? 1 : 0;
     if (n === 0) { missingAll++; if (IMPORTANT.includes(type)) missing++; if (process.env.RBDEBUG) console.log("missing", type, t); }
   }
   for (const [t, type] of presented) {

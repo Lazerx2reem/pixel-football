@@ -42,7 +42,7 @@ export function stateHash(F, o, n) {
 const pref = (p) => (p === null ? -1 : p.gi);
 
 // ---- players ---------------------------------------------------------------------------------------
-const P_N = 47 + 16 + 25;            // the player, its cmd, its ai
+const P_N = 47 + 16 + 28;            // the player, its cmd, its ai
 
 function savePlayer(p, F, i) {
   F[i++] = p.spd; F[i++] = p.aim; F[i++] = p.pow; F[i++] = p.pas; F[i++] = p.tak; F[i++] = p.sta;
@@ -67,7 +67,7 @@ function savePlayer(p, F, i) {
   F[i++] = a.slideCd; F[i++] = a.holdT; F[i++] = a.ix; F[i++] = a.iy; F[i++] = a.it; F[i++] = a.readShot; F[i++] = a.readOff;
   F[i++] = a.jkTick; F[i++] = a.jkT; F[i++] = a.comT; F[i++] = a.comOn;
   F[i++] = a.planT;                                           // (the keeper's plan, prio 5)
-  F[i++] = 0;                                                 // (spare)
+  F[i++] = a.rush; F[i++] = a.rushT; F[i++] = a.lobShot; F[i++] = a.lobT;   // (the keeper's rush / lob read)
   return i;
 }
 
@@ -95,7 +95,7 @@ function restorePlayer(p, F, i, ps) {
   a.slideCd = F[i++]; a.holdT = F[i++]; a.ix = F[i++]; a.iy = F[i++]; a.it = F[i++]; a.readShot = F[i++] | 0; a.readOff = F[i++];
   a.jkTick = F[i++] | 0; a.jkT = F[i++]; a.comT = F[i++]; a.comOn = F[i++];
   a.planT = F[i++];
-  i += 1;
+  a.rush = F[i++] | 0; a.rushT = F[i++]; a.lobShot = F[i++] | 0; a.lobT = F[i++];
   return i;
 }
 

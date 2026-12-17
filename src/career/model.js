@@ -281,11 +281,12 @@ export function humanProfile(profile) {
   return o;
 }
 
-// diff 0 easy, 1 normal, 2 hard: the CPU side of a played match.
+// diff 0 easy, 1 normal, 2 hard: the CPU side of a played match. (hard speed 1.03 -> 1.055 with the
+// keeper rush, docs/specs/keeper-rush-chips.md: keepers stopping breakaways made hard easier to beat)
 export const DIFF = [
   { reaction: 0.14, decide: 0.10, aimErr: 1.5, passErr: 1.4, speed: 0.93, keeper: -0.15 },
   { reaction: 0, decide: 0, aimErr: 1, passErr: 1, speed: 1, keeper: 0 },
-  { reaction: -0.06, decide: -0.06, aimErr: 0.75, passErr: 0.8, speed: 1.03, keeper: 0.06 },
+  { reaction: -0.06, decide: -0.06, aimErr: 0.75, passErr: 0.8, speed: 1.055, keeper: 0.06 },
 ];
 export function difficultyProfile(profile, diff) {
   const o = orderProfile(profile), d = DIFF[clampi(diff | 0, 0, 2)];

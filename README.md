@@ -76,9 +76,12 @@ that confirms does not also shoot when play goes on.
   the right trigger.
 - **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
   - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
-    shot). A slow, high lob that drops just past where you aim: it floats over a keeper who
-    has come off his line, but a keeper standing on his line catches it easily. The
-    further out you are, the longer you charge it.
+    shot). A slow, high lob that comes down just under the bar where you aim. It beats a
+    keeper who has come off his line: caught out there, he reads it late and backpedals
+    slower than he runs, so it drops in behind him. A keeper on or near his line gets back
+    under it and catches it, so against him a driven shot is the better choice. The charge
+    sets how long it hangs in the air (more charge: quicker and flatter); the middle of the
+    range works from about 70 to 200 px.
   - **Through-ball**: hold **skill** and press **pass**. The ball goes into the space ahead of
     the team-mate you point at, harder than a normal pass, and you take control of him to
     run onto it.
@@ -86,6 +89,17 @@ that confirms does not also shoot when play goes on.
     and keep control of the passer: run forward and he plays it straight back into your
     path. It is off if anyone else gets the ball, at any stoppage, after 2.5 s, or when you
     switch player yourself.
+- **SKILL - RUSH KEEPER (defending)**: while the other side has the ball (or is nearer a
+  loose one), hold **skill** and your keeper charges straight at the ball at sprint pace for
+  as long as you hold it. Let go, or win the ball, and he goes back to his own play. It is a
+  gamble: he can smother it or block the shot, or get chipped or rounded. It works for
+  player 1 and player 2, in co-op for either of you, online and on touch (the **SKILL**
+  button), but not at set pieces or in shoot-outs.
+- **Keepers come out at a breakaway** (every keeper, yours and the CPU's): when a carrier is
+  through on goal, heading at it, with no defender of the keeper's side between him and the
+  goal, the keeper leaves his line to narrow the angle, further the closer the carrier gets,
+  and goes for the ball when he is close. A better keeper times it better. That is when a
+  chip works.
 - **Penalty shoot-outs** (a level career cup tie, or a drawn friendly with **SETTINGS →
   SHOOT-OUTS: ON**): five kicks each, alternating, then sudden death, all at one goal.
   Taking a kick: `↑` `↓` aim (the yellow mark on the goal line), hold **shoot** to charge
@@ -172,7 +186,8 @@ Touch is player 1 only: in a 2-player or co-op match, player 2 uses the keyboard
   appears under it; slide to run (a small slide does nothing, a full one is full speed). The
   **PASS**, **SHOOT**, **SPRINT** and **SKILL** buttons are on the right. They work like the
   keys: hold **SHOOT** to charge, **SKILL** + **SHOOT** chips, **SKILL** + **PASS** plays a
-  through-ball, a tap on **SKILL** is a one-two. The button with two bars beside the scoreboard
+  through-ball, a tap on **SKILL** is a one-two, and holding **SKILL** while defending rushes
+  your keeper. The button with two bars beside the scoreboard
   pauses. On a wide phone the stick and the buttons sit in the black bars beside the pitch;
   on a 16:9 screen they go over the pitch's bottom corners (and the commentary strip is left
   out there, so it never sits under your thumbs).
