@@ -52,6 +52,19 @@ export const MATCH = {
   keeperHold: 0.8,
 };
 
+// ---- Quick matches (createMatch `quick` / `small`; docs/specs/phase8-1-quick-matches.md) ----
+// One period of `seconds`; level at 0:00, golden goal for `golden` more seconds; level again, the
+// shoot-out. Goal minutes run 1..90 over the period (a golden goal reads 90). `on[small]`: the
+// slots on the pitch as bits (small 1: the keeper and 3; small 2: the keeper, 1 and 3; the rest
+// parked, p.off). `knock`: a 1V1 outfielder's pass with no one to take it, a knock ahead into
+// space (px/s: about 50 px of roll), never a pass to a parked player.
+export const QUICK = {
+  seconds: 120,
+  golden: 60,
+  on: [0x1f, 0x09, 0x0b],
+  knock: 70,
+};
+
 // ---- Players ----------------------------------------------------------------
 export const PLAYER = {
   run: 62,

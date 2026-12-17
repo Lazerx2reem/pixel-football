@@ -21,7 +21,8 @@
 //                       to their spots, the opponents never inside FOUL.fkDist. Once the ball has
 //                       left his feet the match is ST.PLAY (restart.kind 0) and fk.last is the
 //                       taker: he cannot play it again until someone else has touched it
-//                       (match.js possession).
+//                       (match.js possession). A 1V1 quick match (m.small 1) has no one else to:
+//                       there fk.last stays null.
 // m.fk (built in createMatch with `fouls`, else null): phase (0 the call, 1 the set-up, 2 takeable),
 // taker (the player taking it, null outside one), last (the taker after his kick, until another
 // touch or the next stoppage; null otherwise), tx / ty (each player's spot by gi).
@@ -238,13 +239,14 @@ function walk(m, p) {
 // The CPU's free kick: a pass to the team-mate (on his feet, 14-220 px away) with the most space
 // (his nearest opponent, up to 40 px), the clearest lane (an opponent within 10 px of the pass's
 // line costs up to 1), some progress toward goal, the keeper marked down, and a little rng jitter.
+// 1V1 (m.small 1): never his keeper, so it is the knock ahead along his facing (match.js doPass).
 function cpuPass(m, p) {
   const team = p.team, opp = m.teams[1 - team.idx], c = p.cmd, rng = m.rng;
   clearCmd(c);
   let best = null, bs = -1e9;
   for (let i = 0; i < 5; i++) {
     const q = team.players[i];
-    if (q === p || q.off || q.state !== PS.NORMAL) continue;
+    if (q === p || q.off || q.state !== PS.NORMAL || (m.small === 1 && q.keeper)) continue;   // (1V1: never back to his keeper)
     const dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
     if (d2 < 14 * 14 || d2 > 220 * 220) continue;
     let near = 40, lane = 0;
@@ -298,7 +300,8 @@ export function stepFreeKick(m, dt) {
       // played: the ball is live (this tick's ball step runs in PLAY: a goal, the ball out)
       m.state = ST.PLAY; m.stateT = 0;
       m.restart.kind = 0;
-      fk.phase = 0; fk.taker = null; fk.last = taker;
+      // (1V1, m.small 1: no one else to touch it first; he may play his knock ahead again)
+      fk.phase = 0; fk.taker = null; fk.last = m.small === 1 ? null : taker;
     } else {
       // he never moves with it: back behind the ball, still, facing where he aims
       const r = m.restart;

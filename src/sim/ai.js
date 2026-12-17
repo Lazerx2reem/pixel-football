@@ -37,6 +37,9 @@ const OUT = 23;                  // out: segDist() / nearestOpp() distance
 const GA = 24, GK = 25, WSPD = 26;
 const QSC = 27, QRISK = 28, QOPP = 29;   // out: passScore() - one receiver's score, lane risk, nearest opponent
 let _pass = null;
+// A 1V1 quick match (m.small 1; set by thinkTeam): an outfielder never passes back to his keeper,
+// the only mate he has (he carries it, shoots, or knocks it ahead: match.js doPass).
+let _solo = false;
 // Support roles for this tick (supportRoles; docs/specs/prio-2-team-ai.md 2): the anchor kept
 // back, the runner arriving for the strike, the link offering the short pass (null: none).
 let _anc = null, _run = null, _lnk = null;
@@ -167,12 +170,13 @@ function evalPass(team, opp, p) {
 }
 
 // One team-mate q as a pass target for p: his score -> S[QSC] (-1e9: he cannot be passed to: p
-// himself, not on his feet, nearer than 22 or further than 235 px), the worst lane risk (0..1,
+// himself, not on his feet, parked (p.off), the keeper in 1V1 (_solo), nearer than 22 or further
+// than 235 px), the worst lane risk (0..1,
 // after the lofted pass's discount) -> S[QRISK] and the nearest opponent's distance to him ->
 // S[QOPP].
 function passScore(team, opp, p, q) {
   S[QSC] = -1e9; S[QRISK] = 1; S[QOPP] = 0;
-  if (q === p || q.state !== PS.NORMAL) return;
+  if (q === p || q.state !== PS.NORMAL || q.off || (_solo && q.keeper)) return;
   const side = team.side, own = ownGoalX(team), gx = oppGoalX(team), gy = FIELD.cy;
   const adv = (p.x - own) * side / FIELD.w;
   {
@@ -609,7 +613,7 @@ function roleSpot(team, opp, p, carrier, role) {
     // goal side of their most advanced outfielder, central and leaning to the ball's side
     adv = cadv - TEAMAI.anchorGap + (sk.push - FORMATION.attackPush) * TEAMAI.pushK;
     let od = 1;
-    for (let i = 1; i < 5; i++) { const o = opp.players[i]; const oa = (o.x - own) * side / W; if (oa < od) od = oa; }
+    for (let i = 1; i < 5; i++) { const o = opp.players[i]; const oa = (o.x - own) * side / W; if (oa < od && !o.off) od = oa; }
     if (adv > od - TEAMAI.anchorOpp) adv = od - TEAMAI.anchorOpp;
     adv = Math.min(Math.max(adv, TEAMAI.anchorMin), TEAMAI.anchorMax);
     y = FIELD.cy + (carrier.y - FIELD.cy) * TEAMAI.anchorY;
@@ -912,6 +916,7 @@ export function thinkTeam(m, team, dt) {
   const b = m.ball, sk = team.skill, rng = m.rng, side = team.side;
   const opp = m.teams[1 - team.idx];
   S[GA] = BALL.rollDecel * m.grip; S[GK] = BALL.groundDrag * m.grip; S[WSPD] = m.speed;
+  _solo = m.small === 1;
   perceive(m, team, dt);
   const pc = team.perc;
   const owner = b.owner;
