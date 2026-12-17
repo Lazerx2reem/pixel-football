@@ -14,6 +14,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
+import { ROW, TITLE_N, TITLE_ROWS, toTitleRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -98,11 +99,9 @@ function makeRun(page) {
     }
     return R.ui();
   };
-  // Title row -> Enter.
+  // Title row (a ROW value, tools/menu_rows.mjs) -> Enter.
   R.title = async (row) => {
-    const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (row - menu + 7) % 7);
-    const at = await page.evaluate(() => __pf.app.menu);
+    const at = await toTitleRow(page, R.press, row);
     await R.press('Enter');
     return at === row;
   };
@@ -213,7 +212,7 @@ async function main(browser) {
   page.on('response', (r) => { if (r.status() >= 400) badRequests.push(r.url() + ' ' + r.status()); });
   const R = makeRun(page);
   const reload = async () => { await page.goto(URL); await R.boot(); await page.evaluate((h) => { __pf.app.cupHalf = h; }, HALF); };
-  const toHub = async () => { await page.evaluate(() => { __pf.title(); __pf.app.menu = 0; }); await R.frames(2); return R.title(4); };
+  const toHub = async () => { await page.evaluate(() => { __pf.title(); __pf.app.menu = 0; }); await R.frames(2); return R.title(ROW.CUP); };
 
   // ---- boot + the title --------------------------------------------------------------------
   await page.goto(URL);
@@ -224,16 +223,16 @@ async function main(browser) {
     const rows = [];
     await R.press('ArrowUp'); rows.push(await page.evaluate(() => __pf.app.menu));
     await R.press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
-    await R.press('ArrowDown', 4); rows.push(await page.evaluate(() => __pf.app.menu));
+    rows.push(await toTitleRow(page, R.press, ROW.CUP));
     await sleep(300);
     const lay = await page.evaluate(() => __pf.layout());
     const texts = lay.items.filter((x) => x.k === 't');
-    const order = ['1 PLAYER', '2 PLAYERS', 'DIFFICULTY', 'CAREER', 'TOURNAMENT', 'TEAMS', 'EXTRAS'].map((s) => (texts.find((x) => x.s === s) || { y: -1 }).y);
+    const order = TITLE_ROWS.map((r) => (texts.find((x) => x.s === r.label) || { y: -1 }).y);
     const issues = layoutIssues(lay.items, lay.w, lay.h).filter((s) => !/outside the frame: "(M SOUND|T CRT)/.test(s));
     const help = texts.filter((x) => /WASD|SHOOT/.test(x.s)).map((x) => x.y);
-    R.check('title: 7 rows (TOURNAMENT between CAREER and TEAMS), wrapping; rows and the two help lines inside the panel, no overlap',
-      rows.join() === '6,0,4' && order.every((y, i) => y > 0 && (i === 0 || y > order[i - 1])) && issues.length === 0 &&
-      help.length === 2 && help[0] > order[6] + 8 && help[1] + 8 <= 168,
+    R.check(`title: ${TITLE_N} rows (TOURNAMENT right after CAREER), wrapping; rows and the two help lines inside the panel, no overlap`,
+      rows.join() === [TITLE_N - 1, 0, ROW.CUP].join() && ROW.CUP === ROW.CAREER + 1 && order.every((y, i) => y > 0 && (i === 0 || y > order[i - 1])) && issues.length === 0 &&
+      help.length === 2 && help[0] > order[TITLE_N - 1] + 8 && help[1] + 8 < 171,
       `rows ${rows.join()}, y ${order.join()}, help ${help.join()}${issues.length ? ', ' + issues.join('; ') : ''}`);
     await R.pal('title');
   }
@@ -247,7 +246,7 @@ async function main(browser) {
     await R.pal('hub-empty');
     await R.press('Escape');
     const t1 = await page.evaluate(() => __pf.app.screen);
-    await R.title(4);
+    await R.title(ROW.CUP);
     await R.press('ArrowDown'); await R.press('Enter');
     const t2 = await page.evaluate(() => __pf.app.screen);
     R.check('hub: ESC and BACK go to the title', t1 === 0 && t2 === 0, `${t1} ${t2}`);
@@ -255,7 +254,7 @@ async function main(browser) {
 
   // ---- setup: the three player choices -------------------------------------------------------
   {
-    await R.title(4);
+    await R.title(ROW.CUP);
     await R.press('Enter');                       // NEW CUP
     const u0 = await R.ui();
     await R.pal('setup-1-player');
@@ -401,7 +400,7 @@ async function main(browser) {
     // a save still live (the page died without pagehide): CONTINUE simulates that match as played
     await page.evaluate(([k, t]) => localStorage.setItem(k, t), [KEY, liveText]);
     await reload();
-    await R.title(4);
+    await R.title(ROW.CUP);
     const hub = await R.ui();
     await R.pal('hub-live');
     await R.press('Enter');                       // CONTINUE
@@ -429,7 +428,7 @@ async function main(browser) {
     // a semi-final with the human club away (a group winner is the home side in a quarter-final)
     const inj = await R.inject({ seed0: 100, kind: '1p', clubs: [3, -1], round: 4, want: 'swap' });
     await reload();
-    await R.title(4);
+    await R.title(ROW.CUP);
     await R.press('Enter');                       // CONTINUE
     await R.waitIdle();
     await R.press('Enter');                       // prematch
@@ -525,7 +524,7 @@ async function main(browser) {
     // P1 v P2 in a knockout: a 2 PLAYERS match, P1's marker white whichever side he is
     const inj = await R.inject({ seed0: 1, kind: 'vs', clubs: [5, 13], round: 4, want: 'meet' });
     await reload();
-    await R.title(4);
+    await R.title(ROW.CUP);
     await R.press('Enter');
     await R.waitIdle();
     const t = await R.texts();
@@ -588,7 +587,7 @@ async function main(browser) {
     const inj = await R.inject({ seed0: 200, kind: '1p', clubs: [11, -1], round: 5, want: 'home' });
     await reload();
     const ach0 = await page.evaluate(() => __pf.records().ach.includes('tournament-winners'));
-    await R.title(4);
+    await R.title(ROW.CUP);
     await R.press('Enter');
     await R.waitIdle();
     await R.press('Enter'); await R.press('Enter');
@@ -639,7 +638,7 @@ async function main(browser) {
       return L.finishOf(c, 0).out;
     });
     await reload();
-    await R.title(4);
+    await R.title(ROW.CUP);
     await R.press('Enter');
     await R.waitIdle();
     const t = await R.texts();
@@ -655,7 +654,7 @@ async function main(browser) {
   {
     await page.evaluate((k) => localStorage.setItem(k, '{"v":1,"seed":5,"kind":"1p"'), KEY);
     await reload();
-    await R.title(4);
+    await R.title(ROW.CUP);
     const u = await R.ui();
     await R.pal('hub-corrupt');
     R.check('a corrupt cup save: the hub shows NO SAVED CUP (NEW CUP / BACK), no errors', u.screen === 'hub' && u.hub.join() === 'new,back');

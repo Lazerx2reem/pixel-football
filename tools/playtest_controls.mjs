@@ -14,6 +14,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
+import { ROW, toExtrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -201,11 +202,10 @@ async function runSuite(browser) {
   });
   // Title -> EXTRAS -> SETTINGS -> CONTROLS (the keys)
   R.toControls = async () => {
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await R.frames(2);
     await R.press('Enter');
-    const sel = await page.evaluate(() => __pf.extras.ui.sel);
-    await R.press('ArrowDown', (5 - sel + 7) % 7);
+    await toExtrasRow(page, R.press, 'settings');
     await R.press('Enter');
     await R.press('ArrowUp');                     // COMMENTARY -> CONTROLS (UP wraps)
     await R.press('Enter');
@@ -303,7 +303,7 @@ async function runSuite(browser) {
     await page.evaluate(() => __pf.toTraining());
     await R.frames(2);
     // 2 PLAYERS: the mode screen names both players' 2-player keys
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 1; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.TWO);
     await R.frames(2);
     await R.press('Enter');
     const two = await R.texts();
@@ -794,7 +794,7 @@ async function runSuite(browser) {
     await page.evaluate(() => __pf.toTraining());
     await R.frames(2);
     // the 2 PLAYERS mode screen names both players' keys
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 1; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.TWO);
     await R.frames(2);
     await R.press('Enter');
     const two = await R.texts();

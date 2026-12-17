@@ -19,6 +19,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary } from './frame_check.mjs';
+import { ROW, toExtrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -285,13 +286,12 @@ async function openPage(browser, tag, opts) {
     await page.evaluate((d) => { localStorage.clear(); for (const k of Object.keys(d)) localStorage.setItem(k, d[k]); }, data);
     await P.reload();
   };
-  // title -> EXTRAS -> SAVES (row 6)
+  // title -> EXTRAS -> SAVES
   P.toSaves = async () => {
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await P.frames(2);
     await P.press('Enter');
-    const sel = await page.evaluate(() => __pf.extras.ui.sel);
-    await P.press('ArrowDown', (6 - sel + 7) % 7);
+    await toExtrasRow(page, P.press, 'saves');
     await P.press('Enter');
     return P.sv();
   };
@@ -348,11 +348,10 @@ async function runSuite(browser) {
     const page = A.page;
     await A.seed(FX.seeded);
     // the EXTRAS menu: SAVES is a real row now (PALE, not the placeholder's SLATE)
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await A.frames(2);
     await A.press('Enter');
-    const sel0 = await page.evaluate(() => __pf.extras.ui.sel);
-    await A.press('ArrowDown', (6 - sel0 + 7) % 7);
+    await toExtrasRow(page, A.press, 'saves');
     await A.pal('extras-menu-saves');
     const help = await page.evaluate(() => { const u = __pf.extras.ui; return u.rows[u.sel].help + '|' + (u.rows[u.sel].soon ? 'soon' : ''); });
     await A.press('Enter');
@@ -478,7 +477,7 @@ async function runSuite(browser) {
     check('after the restart: the settings (MUSIC 3, COMMENTARY OFF, difficulty HARD), the keys (P1 SHOOT on X), the records (2 matches) and the club edit are in the game',
       g.music === 3 && g.commentary === false && g.diff === 3 && g.p1[5] === 'KeyX' && g.rec.p === 2 && g.rec.w === 1 && g.club0 === 'SAVE TEST FC', JSON.stringify(g));
     // career: CONTINUE with the same club and season
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 3; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.CAREER);
     await B.frames(2);
     await B.press('Enter');
     const cr = await page.evaluate(() => { const u = __pf.career.ui; return { screen: __pf.career.screen, items: u.rootItems.map((i) => i.id), club: u.saved && u.saved.userClub, season: u.saved && u.saved.season }; });
@@ -486,7 +485,7 @@ async function runSuite(browser) {
     check('after the restart the career CONTINUE is there with the same club and season',
       cr.screen === 'root' && cr.items[0] === 'continue' && cr.club === FX.club && cr.season === FX.season, JSON.stringify(cr));
     await B.press('Escape');
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 4; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.CUP);
     await B.frames(2);
     await B.press('Enter');
     const cu = await page.evaluate(() => ({ round: __pf.tournament.state ? __pf.tournament.state.round : -1 }));

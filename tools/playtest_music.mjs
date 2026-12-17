@@ -11,6 +11,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary } from './frame_check.mjs';
+import { ROW, setTitleRow, toExtrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -196,12 +197,11 @@ async function runSuite(browser) {
   };
   R.screen = () => page.evaluate(() => __pf.app.screen);
   R.toTitle = async () => { await page.evaluate(() => __pf.title()); await R.frames(2); };
-  // title row -> ENTER
-  R.titleRow = async (row) => { await page.evaluate((r) => { __pf.app.menu = r; }, row); await R.frames(1); await R.press('Enter'); };
-  // EXTRAS row -> ENTER (from the EXTRAS menu)
-  R.extrasRow = async (row) => {
-    const sel = await page.evaluate(() => __pf.extras.ui.sel);
-    await R.press('ArrowDown', (row - sel + 7) % 7);
+  // title row (a ROW value, tools/menu_rows.mjs) -> ENTER
+  R.titleRow = async (row) => { await setTitleRow(page, row); await R.frames(1); await R.press('Enter'); };
+  // EXTRAS row (an EXTRAS_ROWS id) -> ENTER (from the EXTRAS menu)
+  R.extrasRow = async (id) => {
+    await toExtrasRow(page, R.press, id);
     await R.press('Enter');
   };
   const near = (a, b, e = 0.02) => a !== null && Math.abs(a - b) <= e;
@@ -335,7 +335,7 @@ async function runSuite(browser) {
 
   // ---- title -> menus: a crossfade; across menu screens the piece carries on ------------------------
   {
-    await R.titleRow(6);                                     // EXTRAS
+    await R.titleRow(ROW.EXTRAS);                            // EXTRAS
     await R.frames(3);
     const mid = await R.mus();
     await R.audio(1.3);
@@ -344,12 +344,12 @@ async function runSuite(browser) {
       (await R.screen()) === 4 && mid.want === 2 && mid.title.src && mid.title.fading && mid.menu.src && mid.menu.starts === 1 && mid.menu.pos < 0.5 &&
       s.playing === 2 && !s.title.src && s.title.stops === 1 && near(s.title.gain, 0) && near(s.menu.gain, LEVEL_MENU) && s.idle, `during: ${line(mid)} | after: ${line(s)}`);
     const t0 = s.menu.pos;
-    await R.extrasRow(0);                                    // TRAINING (its menu)
+    await R.extrasRow('training');                           // TRAINING (its menu)
     await R.audio(0.3);
     const tr = await R.mus();
     const trScreen = await R.screen();
     await R.press('Escape');                                 // back to EXTRAS
-    await R.extrasRow(2);                                    // ONLINE (the lobby)
+    await R.extrasRow('online');                             // ONLINE (the lobby)
     await R.audio(0.3);
     const on = await R.mus();
     const onScreen = await R.screen();
@@ -361,7 +361,7 @@ async function runSuite(browser) {
       tr.menu.pos > t0 && on.menu.pos > tr.menu.pos && ex.menu.pos > on.menu.pos, `screens ${trScreen}, ${onScreen}; pos ${f2(t0)} -> ${f2(tr.menu.pos)} -> ${f2(on.menu.pos)} -> ${f2(ex.menu.pos)}`);
 
     // a drill: silent; back to the TRAINING menu: the menu piece from its beginning
-    await R.extrasRow(0);                                    // TRAINING
+    await R.extrasRow('training');                           // TRAINING
     await R.press('ArrowDown');                              // SHOOTING GALLERY
     await R.press('Enter');
     await R.frames(3);
@@ -391,11 +391,16 @@ async function runSuite(browser) {
       `during: ${line(x0)} | after: ${line(x1)}`);
   }
 
-  // ---- CAREER, TEAMS, TOURNAMENT: the menu piece; back on the title: the title piece --------------
+  // ---- CAREER, TEAMS (EXTRAS -> TEAMS), TOURNAMENT: the menu piece; back on the title: the title piece
   {
     const seen = [];
-    for (const [row, name, sc] of [[3, 'CAREER', 2], [5, 'TEAMS', 3], [4, 'TOURNAMENT', 5]]) {
-      await R.titleRow(row);
+    const go = {
+      CAREER: () => R.titleRow(ROW.CAREER),
+      TEAMS: async () => { await R.titleRow(ROW.EXTRAS); await R.extrasRow('teams'); },
+      TOURNAMENT: () => R.titleRow(ROW.CUP),
+    };
+    for (const [name, sc] of [['CAREER', 2], ['TEAMS', 3], ['TOURNAMENT', 5]]) {
+      await go[name]();
       await R.audio(1.2);
       const a = await R.mus(), as = await R.screen();
       await R.toTitle();
@@ -438,8 +443,8 @@ async function runSuite(browser) {
 
   // ---- MUSIC 0 / back to 6 (SETTINGS); M mutes ----------------------------------------------------------
   {
-    await R.titleRow(6);                                     // EXTRAS
-    await R.extrasRow(5);                                    // SETTINGS
+    await R.titleRow(ROW.EXTRAS);                            // EXTRAS
+    await R.extrasRow('settings');                           // SETTINGS
     const sel = await page.evaluate(() => __pf.extras.ui.setSel);
     await R.press('ArrowDown', (6 - sel + 12) % 12);         // MUSIC (12 SETTINGS rows)
     await R.audio(1.2);
@@ -501,8 +506,8 @@ async function runSuite(browser) {
     await R.press('ArrowDown');                              // the first key
     await R.audio(1);
     const s0 = await R.mus();
-    await R.titleRow(6);
-    await R.extrasRow(5);
+    await R.titleRow(ROW.EXTRAS);
+    await R.extrasRow('settings');
     const sel = await page.evaluate(() => __pf.extras.ui.setSel);
     await R.press('ArrowDown', (6 - sel + 12) % 12);
     await R.press('ArrowRight', 6);                          // OFF -> 6
@@ -522,7 +527,7 @@ async function runSuite(browser) {
     await R.press('ArrowDown');                              // the first key: the music starts (MUSIC 6)
     await page.waitForFunction(() => __pf.sfx.tracks[1].buf && __pf.sfx.tracks[2].buf, null, { timeout: 30000 }).catch(() => {});
     // 1 PLAYER -> the pickers -> the match-up -> kick-off (the clubs the pickers start on)
-    await R.titleRow(0);
+    await R.titleRow(ROW.ONE);
     await R.press('Enter');
     await R.press('Enter');
     await R.press('Enter');
@@ -640,7 +645,7 @@ async function runNoAudio(browser) {
   await page.waitForFunction(() => window.__pf && window.__pf.app.frames > 2, null, { timeout: 15000 });
   const press = async (k) => { const f0 = await page.evaluate(() => __pf.app.frames); await page.keyboard.press(k); await page.waitForFunction((f) => __pf.app.frames >= f + 2, f0); };
   await press('ArrowDown');
-  await page.evaluate(() => { __pf.app.menu = 6; });
+  await setTitleRow(page, ROW.EXTRAS);
   await press('Enter');                                      // EXTRAS
   const ex = await page.evaluate(() => ({ screen: __pf.app.screen, m: __pf.music() }));
   await press('Escape');                                     // title

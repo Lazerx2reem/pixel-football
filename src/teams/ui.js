@@ -9,7 +9,8 @@
 //                       row, T.LEVELS; anything else -> T.DEFAULT_LEVEL); weather: the WEATHER
 //                       setting (a WX_CHOICES name, default RANDOM) the match-up starts on.
 //                       Loads the edits (defaults when missing or corrupt).
-//     update()          once per frame on SCREEN.TEAMS -> null | 'title' |
+//     update()          once per frame on SCREEN.TEAMS -> null | 'title' | 'extras' (BACK out
+//                       of TEAMS, which EXTRAS opens) |
 //                       { match: { home, away, humans, weather, time, cage } } (humans [bool, bool];
 //                       co-op [2, 0]: both humans on the home club, the CPU away)
 //                       (kick-off; weather / time are WX_CHOICES / TIME_CHOICES names, RANDOM
@@ -26,7 +27,7 @@
 // Creating the object does nothing (no storage access); open() loads. Every change is saved
 // at once (storeEdits). Navigation: UP/DOWN/LEFT/RIGHT/OK/BACK only; BACK goes back one step
 // (first pick -> title, or -> the VERSUS / TOGETHER choice when 2 PLAYERS opened it; the choice
-// -> title). RESET TEAM and a keeper/outfield swap open a NO / YES confirm with
+// -> title; TEAMS' club list -> EXTRAS). RESET TEAM and a keeper/outfield swap open a NO / YES confirm with
 // NO selected (BACK = NO). The cursor on each pick starts on the club last picked for that
 // role in this session. Drawing is in screens.js.
 //
@@ -155,7 +156,7 @@ export function createTeamsUi(opts) {
       blip(false);
       if (u.kind !== 'teams' && u.role === 1) { toPick(0); return null; }
       if (u.chose) { toMode(); return null; }
-      return 'title';
+      return u.kind === 'teams' ? 'extras' : 'title';
     }
     if (!k.ok) return null;
     blip(true);

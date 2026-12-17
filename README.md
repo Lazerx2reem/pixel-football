@@ -468,11 +468,11 @@ from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
   (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER, TIME and PITCH rows.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
-**EXTRAS** on the title screen opens TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS,
-SETTINGS and SAVES (see above and below). CHALLENGES is greyed out: it comes in a later
-update.
+**EXTRAS** on the title screen opens TRAINING, CHALLENGES, ONLINE, TEAMS, RECORDS,
+ACHIEVEMENTS, SETTINGS and SAVES (see above and below).
 
-**TEAMS** on the title screen opens the same picker; `Enter` on a club opens its squad:
+**EXTRAS → TEAMS** opens the same picker (`Esc` goes back to EXTRAS); `Enter` on a club opens
+its squad:
 
 - The five (in slot order) and the bench. `Enter` marks a player, `Enter` on another
   swaps them. Putting an outfielder in goal (or a keeper outfield) asks first.
@@ -613,7 +613,7 @@ and CHALLENGER. Your club edits (names, codes, line-ups) are used in the challen
 
 ## SUMMER CUP
 
-Pick **TOURNAMENT** on the title screen (between CAREER and TEAMS). The SUMMER CUP is the
+Pick **TOURNAMENT** on the title screen (between CAREER and EXTRAS). The SUMMER CUP is the
 16 clubs of 1 player / 2 players (with your TEAMS edits) in four groups of four, then
 quarter-finals, semi-finals and a final. One cup is saved in the browser (localStorage,
 `floodlight-fives.tournament.v1`) after every match and every round; CONTINUE picks it up,
@@ -781,6 +781,7 @@ src/
   config.js      every tunable: speeds, ball physics, AI profiles, camera, lighting, audio
   palette.js     the 32-colour palette (the only place colours are defined)
   main.js        boot, fixed-timestep loop, screens
+  titlemenu.js   the title screen's rows, in order, by id (pure)
   gl.js          WebGL2 helpers
   renderer.js    sprite batch, framebuffers, post-process and present shaders
   procgen.js     all art, drawn in code as palette indices; atlas layout; the cage pitch
@@ -882,6 +883,7 @@ tools/
   rollback_modes.mjs   its match modes and seeded human-like inputs
   relay_test.mjs       the cloud relay under Node with fakes of the Workers runtime (npm run test:relay; --live <ws url>)
   online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
+  menu_rows.mjs        shared by the browser suites: the title's and EXTRAS' rows found by id, never by number
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
   teams_test.mjs       club teams logic: data rules, kits, edits, saves, match setup
