@@ -474,13 +474,13 @@ function rushHeld(m, team, opp, p) {
 }
 
 // A breakaway (an opposing carrier through on goal with no one of ours in the way; not in a
-// drill). After KEEPER.rushDelay x (1 - keeperSkill) s he comes out along the carrier-to-goal
+// drill unless it asks for it: m.drill.rush, Moments). After KEEPER.rushDelay x (1 - keeperSkill) s he comes out along the carrier-to-goal
 // line, further the nearer the carrier is; once the ball is within smotherDc of the goal, or
 // smotherR of him, he goes straight at it (the smother: his hands in the area). He drops back to
 // his usual spot once it is over.
 function breakawayThink(m, team, p) {
   const b = m.ball, pc = team.perc, a = p.ai, o = b.owner;
-  if (o === null || o.team === team || o.holding || m.drill !== null || !breakaway(team, o, a.rush === 1)) {
+  if (o === null || o.team === team || o.holding || (m.drill !== null && !m.drill.rush) || !breakaway(team, o, a.rush === 1)) {
     a.rush = 0; a.rushT = 0;
     return false;
   }

@@ -22,6 +22,7 @@
 //     (0 = not finished), penalty practice goals + saves, tutorial steps completed
 //   gateCrossed(ax, ay, bx, by, cx, cy, dx, dy) -> did segment a-b cross segment c-d
 //   slalomSide(i, out) -> the side (-1 above, 1 below) cone i is passed on, going out / back
+//   place(p, x, y, fx, fy) / allOff(m) / giveTo(m, p): the placing helpers (Moments uses them too)
 //
 // Session fields read by the HUD (src/training/screens.js): kind, step, phase (PH), pt (time
 // in the phase), t (the drill clock: seconds since the start; slalom: since the start line),
@@ -152,16 +153,16 @@ function teamOk(m, k) {       // team 0's total of pstat k
   return n;
 }
 
-function place(p, x, y, fx, fy) {
+export function place(p, x, y, fx, fy) {
   setOff(p, false);
   resetPlayer(p, x, y);
   p.fx = fx; p.fy = fy;
 }
 
-function allOff(m) { for (let i = 0; i < 10; i++) setOff(m.players[i], true); }
+export function allOff(m) { for (let i = 0; i < 10; i++) setOff(m.players[i], true); }
 
 // The ball at p's feet, his.
-function giveTo(m, p) {
+export function giveTo(m, p) {
   resetBall(m.ball, p.x + p.fx * 4, p.y + p.fy * 4);
   takeBall(m, p);
 }
