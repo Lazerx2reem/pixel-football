@@ -996,7 +996,9 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
     const s = rows[i].label;
     if (i !== TL.diff) {
       labelC(r, s, cx, y, tint, 1);
-      if (sel) { label(r, '>', cx - 42, y, C.YELLOW, 1); label(r, '<', cx + 36, y, C.YELLOW, 1); }
+      // the arrows at their old places, moved out for a label longer than TOURNAMENT
+      const hw = s.length * 3;
+      if (sel) { label(r, '>', cx - Math.max(42, hw + 12), y, C.YELLOW, 1); label(r, '<', cx + Math.max(36, hw + 6), y, C.YELLOW, 1); }
     } else {
       const d = LEVEL_LABEL[diffIndex];
       const w = (s.length + 2 + d.length) * 6;
