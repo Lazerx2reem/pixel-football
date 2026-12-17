@@ -581,6 +581,19 @@ ended now and the next target (WIN BY 2 FOR 3 STARS). `Esc` pauses (RESUME, RETR
 CHALLENGES). At the end a panel shows the stars won (NEW BEST! when you beat your best):
 `Enter` retries, `Esc` goes back to the list.
 
+**Sharing a result.** With a star or more the panel has a SHARE row under RETRY: `↓` then
+`Enter`, or tap SHARE. On a phone it opens the phone's share sheet; on a computer it copies a
+line and the game's address, ready to paste to a friend (COPIED - PASTE IT TO A FRIEND):
+
+```
+FLOODLIGHT FIVES DAILY 17 DEC - 2/3 STARS
+https://lazerx2reem.github.io/pixel-football/
+```
+
+The game sends nothing itself, and the text holds only the result and the address: no names,
+ids or tracking. A browser allows sharing only from a key press or a tap, so a pad's A on SHARE
+says PRESS ENTER OR TAP TO SHARE.
+
 Stars build on each other: 3 stars means the first two targets were met as well. Every
 target is read from the final score, the starting score, your chipped goals and a shoot-out,
 never from how the match went. A minute is 2 seconds of the clock (a half is 1:30 for 45
@@ -800,6 +813,7 @@ src/
   commentary.js  the commentary ticker: every line built at kick-off, picked per event
   records.js     records and achievements: what counts, saving with a strict validator
   settings.js    the settings and their saving
+  share.js       sharing a result: the lines, the text, the share sheet or the clipboard
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
@@ -862,6 +876,7 @@ relay/           the cloud relay: a Cloudflare Worker (not part of the cached ap
 assets/
   atlas.json     art override: where the generated players sit in atlas.png
   atlas.png      the generated players, eight kits
+  social.png     the link preview picture (1200x630; tools/make_social.mjs; not cached offline)
   ASSETS.md      asset log
 tools/
   playtest.mjs         headless browser acceptance test
@@ -903,6 +918,8 @@ tools/
   challenge_bot.mjs    the scripted human that play-tests the challenges headless
   playtest_challenge.mjs headless browser run through CHALLENGES: list, briefs, a challenge played, result, daily, taps
   make_icons.mjs       renders icons/ from the code-drawn art (Playwright)
+  make_social.mjs      renders assets/social.png, the link preview, from a frame of the game (Playwright)
+  share_test.mjs       sharing under Node: the lines, the text, every outcome of share() with fakes
   build_atlas.py       raw images -> palette-snapped atlas
   atlas_manifest.json  which raw images make which sprites, and the kit recolours
 ```
@@ -970,7 +987,9 @@ npm run test:snap                # online play's snapshots (co-op, shoot-outs, f
 npm run test:rollback            # online rollback: the state codec, two peers through a fake link, desync recovery, cost (Node, about a minute)
 npm run test:relay               # the cloud relay (relay/) under Node, no network, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
+npm run test:share               # sharing: the lines and every outcome of share() with fakes (Node, instant)
 npm run icons                    # re-render icons/ (only when the art changes)
+npm run social                   # re-render assets/social.png, the link preview (only when the art changes)
 ```
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
