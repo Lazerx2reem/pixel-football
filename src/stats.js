@@ -20,7 +20,8 @@
 // excluded) plus the opposing keeper's saves from a shot (pstat SAVES counts only saves from
 // a shot), capped at the shots. Player of the match: the career match rating
 // (src/career/model.js matchRating, the weights career reports use), highest first; ties go
-// to more goals, then more assists, then the winning side. With a bench (m.bench) per person who
+// to more goals, then more assists, then the winning side; a parked player (p.off: a quick 3V3 /
+// 1V1's, a challenge's) never. With a bench (m.bench) per person who
 // played (sim/match.js benchStats: his own spells' stats, rated in the slot he played): potm is
 // the slot he played in, potmName his name.
 
@@ -78,6 +79,7 @@ export function createStats() {
       const t = gi < 5 ? 0 : 1, o = gi * PSTAT_N;
       const rat = matchRating(ps.subarray(o, o + PSTAT_N), gi % 5, m.score[t], m.score[1 - t]);
       s.ratings[gi] = rat;
+      if (m.players[gi].off) continue;      // (parked: a quick 3V3 / 1V1's, a challenge's; never him)
       const key = ((rat * 64 + Math.min(ps[o + PSTAT.GOALS], 63)) * 64 + Math.min(ps[o + PSTAT.ASSISTS], 63)) * 2 + (t === win ? 1 : 0);
       if (key > bestKey) { bestKey = key; best = gi; }
     }
