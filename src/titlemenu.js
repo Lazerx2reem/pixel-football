@@ -12,6 +12,7 @@
 export const TITLE_ROWS = [
   { id: 'one', label: '1 PLAYER' },
   { id: 'two', label: '2 PLAYERS' },
+  { id: 'online', label: 'ONLINE' },
   { id: 'diff', label: 'DIFFICULTY' },      // drawn with the level; LEFT / RIGHT change it
   { id: 'career', label: 'CAREER' },
   { id: 'cup', label: 'TOURNAMENT' },

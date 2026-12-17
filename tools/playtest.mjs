@@ -320,11 +320,11 @@ try {
       rows.join() === want && inOrder && !shown.includes('TEAMS') && !shown.some((t) => /5-A-SIDE/.test(t)), `rows ${rows.join()} (want ${want}); shown ${shown.join('|')}`);
   }
   {
-    // The panel laid out from the number of rows: 6, 7 and 8 (the later rows drawn through the
+    // The panel laid out from the number of rows: 7 and 8 (a later row drawn through the
     // test hook __pf.titleRows): every row and both help lines inside the panel, under FIVES
     // (y 76) and above the SOUND corner (171), no text over text.
     const res = [];
-    for (const extra of [[], [{ id: 'now', label: 'PLAY NOW: 5V5' }], [{ id: 'now', label: 'PLAY NOW: 5V5' }, { id: 'moments', label: 'MOMENTS' }]]) {
+    for (const extra of [[], [{ id: 'moments', label: 'MOMENTS' }]]) {
       const r = await page.evaluate((list) => {
         __pf.titleRows(list);
         const L = __pf.layout();
@@ -337,7 +337,7 @@ try {
       const rowsDrawn = body.filter((i) => i.s !== '>' && i.s !== '<').length;
       res.push({ n, top, bot, rowsDrawn, iss });
     }
-    check('title: the panel fits 6, 7 and 8 rows (rows and help between FIVES and SOUND, no overlap)',
+    check('title: the panel fits 7 and 8 rows (rows and help between FIVES and SOUND, no overlap)',
       res.every((x) => x.top >= 78 && x.bot <= 169 && x.rowsDrawn >= x.n + 2 && x.iss.length === 0),
       res.map((x) => `${x.n} rows: y ${x.top}..${x.bot}, ${x.rowsDrawn} texts${x.iss.length ? ', ' + x.iss.join('; ') : ''}`).join(' | '));
   }

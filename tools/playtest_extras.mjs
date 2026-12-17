@@ -234,7 +234,7 @@ async function runSuite(browser, run, cs) {
     const at = await R.title(ROW.EXTRAS);
     const a = await R.ex();
     await R.pal('extras-menu');
-    // TRAINING (the first of eight rows): its own menu screen (app screen 6); ESC back to EXTRAS,
+    // TRAINING (the first of seven rows): its own menu screen (app screen 6); ESC back to EXTRAS,
     // on TRAINING
     const rowsN = await page.evaluate(() => __pf.extras.ui.rows.map((r) => r.label).join(','));
     await R.extras('training');
@@ -243,8 +243,8 @@ async function runSuite(browser, run, cs) {
     await R.press('Escape');
     const trOut = await R.ex();
     const trRow = await extrasRow(page, 'training');
-    R.check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, TEAMS, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
-      rowsN === 'TRAINING,CHALLENGES,ONLINE,TEAMS,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === trRow,
+    R.check('EXTRAS rows TRAINING, CHALLENGES, TEAMS, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
+      rowsN === 'TRAINING,CHALLENGES,TEAMS,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === trRow,
       `${rowsN}; in ${JSON.stringify(trIn)}; out ${trOut.app}/${trOut.screen}/${trOut.sel}`);
     // TEAMS (Phase 8.0, from the title): the club picker in TEAMS mode (app screen 3), ESC - BACK in
     // its footer; ESC back to EXTRAS with TEAMS selected
@@ -256,18 +256,12 @@ async function runSuite(browser, run, cs) {
     const tmOut = await R.ex();
     const tmRow = await extrasRow(page, 'teams');
     R.check('EXTRAS -> TEAMS opens the club picker (TEAMS mode, ESC - BACK); ESC back to EXTRAS on TEAMS',
-      tmIn.app === 3 && tmIn.screen === 'pick' && tmIn.kind === 'teams' && tmIn.foot && tmOut.app === 4 && tmOut.screen === 'menu' && tmOut.sel === tmRow && tmRow === await extrasRow(page, 'online') + 1,
+      tmIn.app === 3 && tmIn.screen === 'pick' && tmIn.kind === 'teams' && tmIn.foot && tmOut.app === 4 && tmOut.screen === 'menu' && tmOut.sel === tmRow && tmRow === await extrasRow(page, 'challenges') + 1,
       `in ${JSON.stringify(tmIn)}; out ${tmOut.app}/${tmOut.screen}/${tmOut.sel} (TEAMS is row ${tmRow})`);
-    // ONLINE's help line (8.4): online play works from anywhere now (the cloud relay), not only on one Wi-Fi
-    await toExtrasRow(page, R.press, 'online');
-    const onHelp = await page.evaluate(() => __pf.extras.ui.rows[__pf.extras.ui.sel].help);
-    const onText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
-    R.check('EXTRAS: ONLINE\'s help line says it works anywhere (PLAY A FRIEND ANYWHERE, WITH A FOUR-LETTER CODE), not SAME WI-FI',
-      onHelp === 'PLAY A FRIEND ANYWHERE, WITH A FOUR-LETTER CODE' && onText.includes(onHelp) && !/WI-FI/.test(onText), onHelp);
     // CHALLENGES (Phase 6.8): a real row now (PALE like the others, no longer the placeholder's
     // SLATE); ENTER opens the CHALLENGES list (app screen 8; tools/playtest_challenge.mjs), ESC back
     // to EXTRAS on CHALLENGES. SAVES (Phase 6.2) opens its own screen (tools/playtest_saves.mjs),
-    // ESC back on SAVES; the eight rows and the help line do not overlap
+    // ESC back on SAVES; the seven rows and the help line do not overlap
     const chal = [];
     await toExtrasRow(page, R.press, 'challenges');
     chal.push(await page.evaluate(() => ({ help: __pf.extras.ui.rows[__pf.extras.ui.sel].help, soon: !!__pf.extras.ui.rows[__pf.extras.ui.sel].soon })));

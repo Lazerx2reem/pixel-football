@@ -12,8 +12,8 @@ python3 -m http.server 8080
 ```
 
 Any static file server works. Opening `index.html` straight from disk does not, because
-browsers block ES modules on `file://`. To play a friend on another computer, use **EXTRAS →
-ONLINE** (see Online).
+browsers block ES modules on `file://`. To play a friend on another computer, use **ONLINE**
+on the title screen (see Online).
 
 ## Controls
 
@@ -468,7 +468,7 @@ from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
   (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER, TIME and PITCH rows.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
-**EXTRAS** on the title screen opens TRAINING, CHALLENGES, ONLINE, TEAMS, RECORDS,
+**EXTRAS** on the title screen opens TRAINING, CHALLENGES, TEAMS, RECORDS,
 ACHIEVEMENTS, SETTINGS and SAVES (see above and below).
 
 **EXTRAS → TEAMS** opens the same picker (`Esc` goes back to EXTRAS); `Enter` on a club opens
@@ -660,9 +660,9 @@ Two people on two devices (computers, tablets or phones) can play each other fro
 website, with nothing to install or run: in different homes, or on the same Wi-Fi. The two
 games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay)).
 
-1. One of you opens the game and picks **EXTRAS → ONLINE → HOST A MATCH**, and gets a
+1. One of you opens the game and picks **ONLINE → HOST A MATCH**, and gets a
    four-letter code. The screen also shows the game's address, for the friend.
-2. The friend opens the same game on their own device, picks **EXTRAS → ONLINE → JOIN A
+2. The friend opens the same game on their own device, picks **ONLINE → JOIN A
    MATCH** and types the code.
 3. The host chooses the mode, and the friend's screen follows the choice:
    - **VERSUS**: the host picks a club, then the friend picks one, and you play each other.
@@ -817,7 +817,7 @@ src/
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
-  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to a relay (the page's
+  online/        online play (the title's ONLINE): net.js the WebSocket to a relay (the page's
                  own server, else the cloud relay) and the protocol check; rollback.js both
                  computers run the match (numbered inputs both ways, prediction, rollback and
                  re-simulation, the stall, time sync, state hashes and the host's resync);

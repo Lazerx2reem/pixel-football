@@ -633,7 +633,7 @@ async function phone(browser) {
 
   // ---- a club name: the hidden input ----------------------------------------------------------------
   {
-    // title -> EXTRAS -> TEAMS -> pick -> squad -> RENAME TEAM -> name (the eight EXTRAS rows by taps)
+    // title -> EXTRAS -> TEAMS -> pick -> squad -> RENAME TEAM -> name (the seven EXTRAS rows by taps)
     await R.tapRow(ROW.EXTRAS);
     await R.tapRow('sel');
     const tRow = await extrasRow(page, 'teams');
@@ -665,7 +665,7 @@ async function phone(browser) {
     await R.frames(4);
     const n3 = await page.evaluate(() => ({ ts: __pf.teams.screen, name: __pf.teams.ui.squad.name, act: document.activeElement.tagName, tm: __pf.input.textMode }));
     check('EXTRAS (8 rows) -> TEAMS -> pick -> squad by taps; a tap on RENAME TEAM then on it again opens the name screen (text mode on)',
-      tSel.n === 8 && tSel.sel === tRow && a.screen === 3 && a.ts === 'pick' && a.kind === 'teams' && sq.ts === 'squad' && ri > 0 && sel === ri && n0.ts === 'name' && n0.tm && n0.act !== 'INPUT',
+      tSel.n === 7 && tSel.sel === tRow && a.screen === 3 && a.ts === 'pick' && a.kind === 'teams' && sq.ts === 'squad' && ri > 0 && sel === ri && n0.ts === 'name' && n0.tm && n0.act !== 'INPUT',
       `EXTRAS ${JSON.stringify(tSel)}; ${JSON.stringify(a)} squad ${sq.ts} rename row ${ri} sel ${sel}; ${JSON.stringify(n0)}`);
     check('a tap on the name field focuses a hidden <input> holding the name (the phone keyboard opens); its input events type into the name, a deletion is a backspace',
       f.act === 'INPUT' && f.val === n0.text && f.vis && n1 === n0.text + 'XY' && n2.text === n0.text + 'X' && n2.vis,

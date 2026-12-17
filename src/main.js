@@ -1490,14 +1490,12 @@ async function boot() {
       if (res === 'title') toTitle();
       else if (res === 'training') { trainingUi.open(); app.screen = SCREEN.TRAINING; }
       else if (res === 'challenges') { challengeUi.open(); app.screen = SCREEN.CHALLENGE; }
-      else if (res === 'online') { onlineUi.open(app.diff, settings.weather); app.screen = SCREEN.ONLINE; }
       else if (res === 'teams') { teamsUi.open('teams', app.diff, settings.weather); app.screen = SCREEN.TEAMS; }
       return;
     }
     if (app.screen === SCREEN.ONLINE) {
       const res = onlineUi.update();
-      if (res === 'title') toTitle();
-      else if (res === 'extras') { net.leave(); extrasUi.open(); app.screen = SCREEN.EXTRAS; }
+      if (res === 'title') { net.leave(); toTitle(); }
       else if (res !== null && typeof res === 'object' && res.host) startOnlineHost(res.host);
       else if (res !== null && typeof res === 'object' && res.guest) startOnlineGuest(res.guest);
       input.textMode = app.screen === SCREEN.ONLINE && onlineUi.screen === 'join';
@@ -1552,6 +1550,10 @@ async function boot() {
         } else if (id === 'cup') {
           cupUi.open(app.diff);
           app.screen = SCREEN.TOURNAMENT;
+          input.textMode = false;
+        } else if (id === 'online') {
+          onlineUi.open(app.diff, settings.weather);
+          app.screen = SCREEN.ONLINE;
           input.textMode = false;
         } else if (id === 'extras') {
           extrasUi.open();

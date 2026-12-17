@@ -1,7 +1,7 @@
-// EXTRAS: a small menu off the title (TRAINING, CHALLENGES, ONLINE, TEAMS, RECORDS,
-// ACHIEVEMENTS, SETTINGS, SAVES), each a screen (TRAINING, CHALLENGES, ONLINE and TEAMS are
-// their own: src/training/ui.js, src/challenge/ui.js, src/online/ui.js and src/teams/ui.js,
-// opened by main.js when update() says 'training' / 'challenges' / 'online' / 'teams'). A row
+// EXTRAS: a small menu off the title (TRAINING, CHALLENGES, TEAMS, RECORDS,
+// ACHIEVEMENTS, SETTINGS, SAVES), each a screen (TRAINING, CHALLENGES and TEAMS are their own:
+// src/training/ui.js, src/challenge/ui.js and src/teams/ui.js, opened by main.js when update()
+// says 'training' / 'challenges' / 'teams'). A row
 // marked soon: true (none now) is a placeholder: drawn dimmer, ENTER says COMING SOON.
 //
 //   createExtrasUi({ input, sfx, storage, onSettings, files }) -> {
@@ -9,7 +9,7 @@
 //                       EXTRAS_ROWS id to select (coming back from that screen), else the cursor
 //                       stays where it was
 //     update()          once per frame on SCREEN.EXTRAS -> null | 'title' | 'training' | 'challenges'
-//                       | 'online' | 'teams'
+//                       | 'teams'
 //     draw(r, clock)    once per frame on SCREEN.EXTRAS, after scene.draw(match, 1)
 //     screen            'menu' | 'records' | 'achievements' | 'settings' | 'controls' | 'saves'
 //                       | 'import'
@@ -62,7 +62,6 @@ export const CTL_RESET = NA, CTL_BACK = NA + 1;
 export const EXTRAS_ROWS = [
   { id: 'training', label: 'TRAINING', help: 'THE TUTORIAL AND FOUR DRILLS TO BEAT YOUR BEST' },
   { id: 'challenges', label: 'CHALLENGES', help: 'TWELVE MATCH SCENARIOS AND A DAILY ONE, FOR STARS' },
-  { id: 'online', label: 'ONLINE', help: 'PLAY A FRIEND ANYWHERE, WITH A FOUR-LETTER CODE' },
   { id: 'teams', label: 'TEAMS', help: 'EDIT THE CLUBS: NAMES, LINE-UPS AND TACTICS' },
   { id: 'records', label: 'RECORDS', help: 'RESULTS, BEST WINS AND TOP SCORERS' },
   { id: 'achievements', label: 'ACHIEVEMENTS', help: 'WHAT YOU HAVE UNLOCKED, AND WHAT IS LEFT' },
@@ -125,7 +124,7 @@ export function createExtrasUi(opts) {
     if (row.soon) { blip(false); say('COMING SOON', C.ORANGE); return null; }
     blip(true);
     const id = row.id;
-    if (id === 'training' || id === 'challenges' || id === 'online' || id === 'teams') return id;
+    if (id === 'training' || id === 'challenges' || id === 'teams') return id;
     if (id === 'records' || id === 'achievements') u.records = loadRecords(storage);
     if (id === 'achievements') { u.achSel = 0; u.achTop = 0; }
     if (id === 'settings') { u.setSel = 0; u.setTop = 0; }

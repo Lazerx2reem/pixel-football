@@ -349,15 +349,15 @@ async function runSuite(browser) {
     const tr = await R.mus();
     const trScreen = await R.screen();
     await R.press('Escape');                                 // back to EXTRAS
-    await R.extrasRow('online');                             // ONLINE (the lobby)
+    await R.extrasRow('challenges');                         // CHALLENGES (its list)
     await R.audio(0.3);
     const on = await R.mus();
     const onScreen = await R.screen();
     await R.press('Escape');                                 // back to EXTRAS
     await R.frames(2);
     const ex = await R.mus();
-    check('EXTRAS -> TRAINING (its menu) -> EXTRAS -> ONLINE (the lobby) -> EXTRAS: the menu piece keeps playing, never restarted',
-      trScreen === 6 && onScreen === 7 && (await R.screen()) === 4 && [tr, on, ex].every((x) => x.playing === 2 && x.menu.starts === 1 && x.menu.src && !x.title.src) &&
+    check('EXTRAS -> TRAINING (its menu) -> EXTRAS -> CHALLENGES (its list) -> EXTRAS: the menu piece keeps playing, never restarted',
+      trScreen === 6 && onScreen === 8 && (await R.screen()) === 4 && [tr, on, ex].every((x) => x.playing === 2 && x.menu.starts === 1 && x.menu.src && !x.title.src) &&
       tr.menu.pos > t0 && on.menu.pos > tr.menu.pos && ex.menu.pos > on.menu.pos, `screens ${trScreen}, ${onScreen}; pos ${f2(t0)} -> ${f2(tr.menu.pos)} -> ${f2(on.menu.pos)} -> ${f2(ex.menu.pos)}`);
 
     // a drill: silent; back to the TRAINING menu: the menu piece from its beginning

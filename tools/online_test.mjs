@@ -61,7 +61,7 @@ import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frameRecord, frameSummary } from './frame_check.mjs';
-import { ROW, toTitleRow, toExtrasRow, extrasRow } from './menu_rows.mjs';
+import { ROW, toTitleRow, extrasRow } from './menu_rows.mjs';
 import { OP, encodeFrame, FrameParser, acceptKey } from '../server/ws.mjs';
 import { PROTOCOL } from '../src/online/net.js';
 import { ROLLBACK_MAX } from '../src/online/rollback.js';
@@ -220,12 +220,8 @@ function makeRun(page, tag) {
     await toTitleRow(page, R.press, row);
     await R.press('Enter');
   };
-  // Title -> EXTRAS -> ONLINE
-  R.toOnline = async () => {
-    await R.title(ROW.EXTRAS);
-    await toExtrasRow(page, R.press, 'online');
-    await R.press('Enter');
-  };
+  // Title -> ONLINE
+  R.toOnline = () => R.title(ROW.ONLINE);
   // on the ONLINE menu: the cursor to row (0 HOST, 1 JOIN, 2 BACK)
   R.onlineRow = async (row) => { const sel = (await R.ui()).sel; await R.press('ArrowDown', (row - sel + 3) % 3); };
   R.waitFor = (fn, arg, ms = 8000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true).catch(() => false);
@@ -467,27 +463,26 @@ try {
   await hp.goto(URL); await gp.goto(URL);
   await RH.boot(); await RG.boot();
 
-  // EXTRAS: eight rows, ONLINE third
+  // the title's ONLINE row (under 2 PLAYERS), no longer in EXTRAS
   {
-    await RH.title(ROW.EXTRAS);
-    const rows = await hp.evaluate(() => __pf.extras.ui.rows.map((r) => r.label).join(','));
-    await RH.pal('extras-menu');
-    await toExtrasRow(hp, RH.press, 'online');
-    await RH.press('Enter');
+    const inExtras = await extrasRow(hp, 'online');
+    await RH.title(ROW.ONLINE);
     const u = await RH.ui();
     await RH.pal('online-menu');
     const t = await RH.texts();
-    check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, TEAMS, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; ONLINE opens its menu (HOST A MATCH, JOIN A MATCH, BACK)',
-      rows === 'TRAINING,CHALLENGES,ONLINE,TEAMS,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && u.app === 7 && u.screen === 'menu' && /HOST A MATCH/.test(t) && /JOIN A MATCH/.test(t) && /BACK/.test(t), rows);
-    // BACK row -> EXTRAS on ONLINE; ESC from the menu -> EXTRAS too
+    check('the title\'s ONLINE row (under 2 PLAYERS; not in EXTRAS) opens its menu (HOST A MATCH, JOIN A MATCH, BACK)',
+      ROW.ONLINE === ROW.TWO + 1 && inExtras === -1 && u.app === 7 && u.screen === 'menu' && /HOST A MATCH/.test(t) && /JOIN A MATCH/.test(t) && /BACK/.test(t), `row ${ROW.ONLINE}, in EXTRAS ${inExtras}`);
+    // BACK row -> the title on ONLINE; ESC from the menu -> the title too; then ONLINE again
     await RH.press('ArrowUp');
     await RH.press('Enter');
-    const back = await hp.evaluate(() => ({ app: __pf.app.screen, sel: __pf.extras.ui.sel }));
+    const at = () => hp.evaluate(() => ({ app: __pf.app.screen, menu: __pf.app.menu }));
+    const back = await at();
     await RH.press('Enter');
+    const again = await at();
     await RH.press('Escape');
-    const esc = await hp.evaluate(() => __pf.app.screen);
+    const esc = await at();
     await RH.press('Enter');
-    check('ONLINE: the BACK row and ESC go back to EXTRAS (on ONLINE)', back.app === 4 && back.sel === await extrasRow(hp, 'online') && esc === 4, `${back.app}/${back.sel} ${esc}`);
+    check('ONLINE: the BACK row and ESC go back to the title (on ONLINE)', back.app === 0 && back.menu === ROW.ONLINE && again.app === 7 && esc.app === 0 && esc.menu === ROW.ONLINE, `${JSON.stringify(back)} ${JSON.stringify(esc)}`);
   }
 
   // HOST: a code
