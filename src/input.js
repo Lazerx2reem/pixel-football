@@ -53,9 +53,11 @@ const TEXT_KEY = /^[A-Za-z '-]$/;
 const TEXT_CODE = /^Key[A-Z]$/;
 
 // UI actions. TEAM: T (and a pad's BACK) in a match opens the pause menu on TACTIC (src/main.js);
-// the scanlines and vignette it used to toggle are the SETTINGS row SCREEN EFFECTS.
-export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, TEAM: 8, FULL: 9, DEBUG: 10, QUIT: 11 };
-const NUI = 12;
+// the scanlines and vignette it used to toggle are the SETTINGS row SCREEN EFFECTS. RETRY: R,
+// only while no player's binding uses it (a Moments scene starts again, src/moments/ui.js).
+export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, TEAM: 8, FULL: 9, DEBUG: 10, QUIT: 11, RETRY: 12 };
+const NUI = 13;
+const K_R = CODE.get('KeyR');
 
 // Gamepad (standard mapping) buttons
 const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DU: 12, DD: 13, DL: 14, DR: 15 };
@@ -224,7 +226,7 @@ export class Input {
       case K.F: u[UI.FULL] = 1; break;
       case K.Q: u[UI.QUIT] = 1; break;
       case K.BACKQUOTE: u[UI.DEBUG] = 1; break;
-      default: break;
+      default: if (k === K_R && this.bind.indexOf(K_R) < 0) u[UI.RETRY] = 1; break;
     }
   }
 
