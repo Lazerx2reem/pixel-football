@@ -214,7 +214,7 @@ async function boot() {
     match: null,
     mode: 'demo',         // 'demo' | '1p' | '2p' | 'coop' (two humans v the CPU) | 'career'
     paused: false,
-    menu: 0,             // the title's cursor: an index into TITLE_ROWS (src/titlemenu.js)
+    menu: 0,              // the title's cursor: an index into TITLE_ROWS (src/titlemenu.js)
     diff: settings.difficulty,   // club matches: 0 ROOKIE .. 4 EXPERT (Teams.LEVELS)
     time: 0.5,            // real seconds, for UI blinks (0.5: born fractional, zeroed below)
     seed: (Date.now() & 0x7fffffff) || 1,
