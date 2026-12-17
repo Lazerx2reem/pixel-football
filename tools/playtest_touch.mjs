@@ -19,6 +19,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
+import { ROW, extrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -220,18 +221,17 @@ async function phone(browser) {
     const m3 = await page.evaluate(() => __pf.app.menu);
     check('first touch shows the controls; on the title a swipe down is DOWN, up is UP, a long swipe several steps',
       m0 === 0 && m1.vis && m1.menu === 1 && m2 === 0 && m3 >= 3, `menu ${m0} -> ${m1.menu} -> ${m2} -> ${m3}`);
-    // a tap on the EXTRAS row (y 91 + 6 * 8): the cursor goes there; on TOURNAMENT then moves it back
-    await R.tap(await R.v(160, 91 + 6 * 8 + 4));
-    await R.frames(10);
+    // a tap on the EXTRAS row (its hit region): the cursor goes there; a tap on 1 PLAYER moves it back
+    await R.tapRow(ROW.EXTRAS);
     const a = await page.evaluate(() => ({ menu: __pf.app.menu, screen: __pf.app.screen }));
     await R.pal('title-tapped');
-    await R.tap(await R.v(160, 91 + 0 * 8 + 4));
-    await R.frames(12);
+    await R.tapRow(ROW.ONE);
     const b = await page.evaluate(() => ({ menu: __pf.app.menu, screen: __pf.app.screen }));
     check('title: a tap on a row moves the cursor there (EXTRAS, then 1 PLAYER), the screen stays',
-      a.menu === 6 && a.screen === 0 && b.menu === 0 && b.screen === 0, `${JSON.stringify(a)} ${JSON.stringify(b)}`);
+      a.menu === ROW.EXTRAS && a.screen === 0 && b.menu === ROW.ONE && b.screen === 0, `${JSON.stringify(a)} ${JSON.stringify(b)}`);
     // tap the selected row: ENTER
-    await R.tap(await R.v(160, 91 + 4));
+    const hs = (await R.hits()).find((h) => h.kind !== 3 && h.a === 0 && h.sel);
+    await R.tap(await R.at(hs));
     await R.frames(4);
     const p = await page.evaluate(() => ({ screen: __pf.app.screen, ts: __pf.teams.screen, kind: __pf.teams.ui.kind, role: __pf.teams.ui.role, row: __pf.teams.ui.row, league: __pf.teams.ui.league }));
     const t = await R.texts();
@@ -633,10 +633,13 @@ async function phone(browser) {
 
   // ---- a club name: the hidden input ----------------------------------------------------------------
   {
-    // title -> TEAMS (row 5) -> pick -> squad -> RENAME TEAM -> name
-    await R.tap(await R.v(160, 91 + 5 * 8 + 4));
-    await R.frames(10);
-    await R.tap(await R.v(160, 91 + 5 * 8 + 4));
+    // title -> EXTRAS -> TEAMS -> pick -> squad -> RENAME TEAM -> name (the eight EXTRAS rows by taps)
+    await R.tapRow(ROW.EXTRAS);
+    await R.tapRow('sel');
+    const tRow = await extrasRow(page, 'teams');
+    await R.tapRow(tRow);
+    const tSel = await page.evaluate(() => ({ sel: __pf.extras.ui.sel, n: __pf.extras.ui.rows.length }));
+    await R.tapRow('sel');
     await R.frames(4);
     const a = await page.evaluate(() => ({ screen: __pf.app.screen, ts: __pf.teams.screen, kind: __pf.teams.ui.kind }));
     await R.tapRow('sel');
@@ -661,9 +664,9 @@ async function phone(browser) {
     await R.tapKey(UI.OK);                 // ENTER - SAVE in the footer
     await R.frames(4);
     const n3 = await page.evaluate(() => ({ ts: __pf.teams.screen, name: __pf.teams.ui.squad.name, act: document.activeElement.tagName, tm: __pf.input.textMode }));
-    check('TEAMS -> pick -> squad by taps; a tap on RENAME TEAM then on it again opens the name screen (text mode on)',
-      a.screen === 3 && a.ts === 'pick' && a.kind === 'teams' && sq.ts === 'squad' && ri > 0 && sel === ri && n0.ts === 'name' && n0.tm && n0.act !== 'INPUT',
-      `${JSON.stringify(a)} squad ${sq.ts} rename row ${ri} sel ${sel}; ${JSON.stringify(n0)}`);
+    check('EXTRAS (8 rows) -> TEAMS -> pick -> squad by taps; a tap on RENAME TEAM then on it again opens the name screen (text mode on)',
+      tSel.n === 8 && tSel.sel === tRow && a.screen === 3 && a.ts === 'pick' && a.kind === 'teams' && sq.ts === 'squad' && ri > 0 && sel === ri && n0.ts === 'name' && n0.tm && n0.act !== 'INPUT',
+      `EXTRAS ${JSON.stringify(tSel)}; ${JSON.stringify(a)} squad ${sq.ts} rename row ${ri} sel ${sel}; ${JSON.stringify(n0)}`);
     check('a tap on the name field focuses a hidden <input> holding the name (the phone keyboard opens); its input events type into the name, a deletion is a backspace',
       f.act === 'INPUT' && f.val === n0.text && f.vis && n1 === n0.text + 'XY' && n2.text === n0.text + 'X' && n2.vis,
       `focus ${f.act} "${f.val}", typed "${n1}", deleted "${n2.text}" (field "${n2.val}")`);
@@ -673,16 +676,17 @@ async function phone(browser) {
     await R.frames(3);
     await R.tapKey(ESC);
     await R.frames(3);
+    const back = await page.evaluate(() => ({ screen: __pf.app.screen, row: __pf.extras.ui.rows[__pf.extras.ui.sel].id }));
+    check('the BACK button out of TEAMS returns to EXTRAS with TEAMS selected', back.screen === 4 && back.row === 'teams', JSON.stringify(back));
   }
 
   // ---- extras: settings rows by tap; the arrows -----------------------------------------------------
   {
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await R.frames(3);
     await R.tapRow('sel');
     const ex = await page.evaluate(() => ({ screen: __pf.app.screen, es: __pf.extras.screen }));
-    const n = (await R.hits()).filter((h) => h.kind === 0).length;
-    await R.tapRow(n - 2);      // SETTINGS (SAVES is the last row)
+    await R.tapRow(await extrasRow(page, 'settings'));
     await R.tapRow('sel');
     const s0 = await page.evaluate(() => ({ es: __pf.extras.screen, sel: __pf.extras.ui.setSel, rep: __pf.extras.settings.replays }));
     await R.tapRow(4);          // REPLAYS
@@ -699,7 +703,7 @@ async function phone(browser) {
       ex.screen === 4 && ex.es === 'menu' && s0.es === 'settings' && s1 === 4 && s2 !== s0.rep && s3 === s0.rep && s4 === 'menu',
       `${JSON.stringify(ex)} ${JSON.stringify(s0)} sel ${s1} replays ${s0.rep} -> ${s2} -> ${s3}, back ${s4}`);
     // RECORDS registers no rows: a tap anywhere is ENTER (back to the menu)
-    await page.evaluate(() => { __pf.extras.ui.sel = 3; });      // RECORDS
+    await page.evaluate((r) => { __pf.extras.ui.sel = r; }, await extrasRow(page, 'records'));
     await R.frames(2);
     await R.tapRow('sel');
     const r0 = await page.evaluate(() => __pf.extras.screen);
@@ -765,7 +769,7 @@ async function narrow(browser) {
   await R.pal('drill-corners');
   check('corners: in a drill the prompt panel sits at the top, clear of the buttons', d.top && d.touch === 2, JSON.stringify(d));
   // a menu: the BACK button and the layout
-  await page.evaluate(() => { __pf.title(); __pf.app.menu = 3; });
+  await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.CAREER);
   await R.frames(3);
   await R.tapRow('sel');
   await R.pal('career-root');

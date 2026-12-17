@@ -12,6 +12,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
+import { ROW, TITLE_N, toTitleRow, setTitleRow, toExtrasRow, extrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -97,19 +98,15 @@ function makeRun(page, tag) {
   });
   R.records = () => page.evaluate(() => __pf.records());
   R.raw = (k) => page.evaluate((key) => localStorage.getItem(key), k);
-  // Title row -> Enter.
+  // Title row (a ROW value, tools/menu_rows.mjs) -> Enter.
   R.title = async (row) => {
-    const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (row - menu + 7) % 7);
-    const at = await page.evaluate(() => __pf.app.menu);
+    const at = await toTitleRow(page, R.press, row);
     await R.press('Enter');
     return at === row;
   };
-  // EXTRAS menu row -> Enter (0 TRAINING, 1 CHALLENGES, 2 ONLINE, 3 RECORDS, 4 ACHIEVEMENTS,
-  // 5 SETTINGS, 6 SAVES).
-  R.extras = async (row) => {
-    const u = await R.ex();
-    await R.press('ArrowDown', (row - u.sel + 7) % 7);
+  // EXTRAS menu row (an EXTRAS_ROWS id: 'training', 'records', 'settings' ...) -> Enter.
+  R.extras = async (id) => {
+    await toExtrasRow(page, R.press, id);
     await R.press('Enter');
     return (await R.ex()).screen;
   };
@@ -176,7 +173,7 @@ function makeRun(page, tag) {
   R.careerMatch = async (save, reload) => {
     await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SAVE_KEY, save]);
     await reload();
-    await R.title(3);
+    await R.title(ROW.CAREER);
     await R.waitScreen('root');
     await R.press('Enter');                       // CONTINUE
     const hub = await R.waitScreen('hub');
@@ -204,7 +201,7 @@ async function runSuite(browser, run, cs) {
   const URL = BASE + run.query;
   const reload = async () => { await page.goto(URL); await R.boot(); };
 
-  // ---- boot, title with seven rows, no commentary on the attract match ---------------------------
+  // ---- boot, the title's rows, no commentary on the attract match --------------------------------
   await page.goto(URL);
   await R.boot();
   await page.evaluate(() => localStorage.clear());
@@ -214,7 +211,7 @@ async function runSuite(browser, run, cs) {
     await R.press('ArrowUp'); rows.push(await page.evaluate(() => __pf.app.menu));
     await R.pal('title-extras');
     await R.press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
-    R.check('title: seven rows, UP from 1 PLAYER wraps to EXTRAS', same(rows, [6, 0]), `rows ${rows.join(',')}`);
+    R.check(`title: ${TITLE_N} rows, UP from the first wraps to the last`, same(rows, [TITLE_N - 1, 0]), `rows ${rows.join(',')}`);
     // the attract match plays on for 2 s (with a goal forced into it): never commentated
     const demo = await page.evaluate(async () => {
       const m = __pf.match, b = m.ball, { ST } = __pf;
@@ -233,26 +230,40 @@ async function runSuite(browser, run, cs) {
 
   // ---- EXTRAS: menu, RECORDS, ACHIEVEMENTS, SETTINGS ------------------------------------------
   {
-    await page.evaluate(() => { __pf.app.menu = 0; });
-    const at = await R.title(6);
+    await setTitleRow(page, ROW.ONE);
+    const at = await R.title(ROW.EXTRAS);
     const a = await R.ex();
     await R.pal('extras-menu');
-    // TRAINING (row 0 of seven): its own menu screen (app screen 6); ESC back to EXTRAS, on TRAINING
+    // TRAINING (the first of eight rows): its own menu screen (app screen 6); ESC back to EXTRAS,
+    // on TRAINING
     const rowsN = await page.evaluate(() => __pf.extras.ui.rows.map((r) => r.label).join(','));
-    await R.extras(0);
+    await R.extras('training');
     const trIn = await page.evaluate(() => ({ app: __pf.app.screen, sel: __pf.training.ui.sel }));
     await R.pal('training-menu');
     await R.press('Escape');
     const trOut = await R.ex();
-    R.check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
-      rowsN === 'TRAINING,CHALLENGES,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === 0,
+    const trRow = await extrasRow(page, 'training');
+    R.check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, TEAMS, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; TRAINING opens the TRAINING menu, ESC back to EXTRAS on TRAINING',
+      rowsN === 'TRAINING,CHALLENGES,ONLINE,TEAMS,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && trIn.app === 6 && trIn.sel === 0 && trOut.app === 4 && trOut.screen === 'menu' && trOut.sel === trRow,
       `${rowsN}; in ${JSON.stringify(trIn)}; out ${trOut.app}/${trOut.screen}/${trOut.sel}`);
+    // TEAMS (Phase 8.0, from the title): the club picker in TEAMS mode (app screen 3), ESC - BACK in
+    // its footer; ESC back to EXTRAS with TEAMS selected
+    await R.extras('teams');
+    const tmIn = await page.evaluate(() => ({ app: __pf.app.screen, screen: __pf.teams.screen, kind: __pf.teams.ui.kind,
+      foot: __pf.layout().items.some((i) => i.k === 't' && i.s === 'ESC - BACK') }));
+    await R.pal('extras-teams');
+    await R.press('Escape');
+    const tmOut = await R.ex();
+    const tmRow = await extrasRow(page, 'teams');
+    R.check('EXTRAS -> TEAMS opens the club picker (TEAMS mode, ESC - BACK); ESC back to EXTRAS on TEAMS',
+      tmIn.app === 3 && tmIn.screen === 'pick' && tmIn.kind === 'teams' && tmIn.foot && tmOut.app === 4 && tmOut.screen === 'menu' && tmOut.sel === tmRow && tmRow === await extrasRow(page, 'online') + 1,
+      `in ${JSON.stringify(tmIn)}; out ${tmOut.app}/${tmOut.screen}/${tmOut.sel} (TEAMS is row ${tmRow})`);
     // CHALLENGES (Phase 6.8): a real row now (PALE like the others, no longer the placeholder's
     // SLATE); ENTER opens the CHALLENGES list (app screen 8; tools/playtest_challenge.mjs), ESC back
     // to EXTRAS on CHALLENGES. SAVES (Phase 6.2) opens its own screen (tools/playtest_saves.mjs),
-    // ESC back on SAVES; the seven rows and the help line do not overlap
+    // ESC back on SAVES; the eight rows and the help line do not overlap
     const chal = [];
-    await R.press('ArrowDown', (1 - (await R.ex()).sel + 7) % 7);
+    await toExtrasRow(page, R.press, 'challenges');
     chal.push(await page.evaluate(() => ({ help: __pf.extras.ui.rows[__pf.extras.ui.sel].help, soon: !!__pf.extras.ui.rows[__pf.extras.ui.sel].soon })));
     await R.press('Enter');
     chal.push(await page.evaluate(() => ({ app: __pf.app.screen, screen: __pf.challenge.screen, msg: __pf.extras.ui.msg })));
@@ -260,13 +271,13 @@ async function runSuite(browser, run, cs) {
     await R.press('Escape');
     let e = await R.ex();
     chal.push({ sel: e.sel, screen: e.screen, app: e.app });
-    await R.press('ArrowDown', 5);
+    await toExtrasRow(page, R.press, 'saves');
     await R.press('Enter');
     e = await R.ex();
     await R.pal('extras-saves');
     await R.press('Escape');
     const savesOut = await R.ex();
-    await R.press('ArrowDown', (5 - (await R.ex()).sel + 7) % 7);       // the cursor off them: their tint
+    await toExtrasRow(page, R.press, 'settings');                         // the cursor off them: their tint
     const tints = await page.evaluate(async () => {
       const { PAL_U8, C } = await import('./src/palette.js');
       const L = __pf.layout(), f = __pf.renderer.readFrame();
@@ -288,20 +299,20 @@ async function runSuite(browser, run, cs) {
     });
     R.check('EXTRAS: CHALLENGES opens the CHALLENGES list (no longer COMING SOON; its text PALE like the others), ESC back to EXTRAS on CHALLENGES; SAVES opens the SAVES screen, ESC back on SAVES',
       !chal[0].soon && !/COMING SOON/.test(chal[0].help) && chal[1].app === 8 && chal[1].screen === 'list' && chal[1].msg !== 'COMING SOON' &&
-      chal[2].app === 4 && chal[2].screen === 'menu' && chal[2].sel === 1 &&
-      e.app === 4 && e.screen === 'saves' && savesOut.screen === 'menu' && savesOut.sel === 6 &&
+      chal[2].app === 4 && chal[2].screen === 'menu' && chal[2].sel === await extrasRow(page, 'challenges') &&
+      e.app === 4 && e.screen === 'saves' && savesOut.screen === 'menu' && savesOut.sel === await extrasRow(page, 'saves') &&
       tints.saves && tints.saves.pale > 5 && tints.saves.slate === 0 && tints.chal.pale > 5 && tints.chal.slate === 0 && tints.rec.pale > 5,
       `${JSON.stringify(chal)} ${e.screen}/${savesOut.screen}/${savesOut.sel} ${JSON.stringify([tints.saves, tints.chal, tints.rec])}`);
-    const s1 = await R.extras(3);
+    const s1 = await R.extras('records');
     await R.pal('records-empty');
     await R.press('Escape');
-    const s2 = await R.extras(4);
+    const s2 = await R.extras('achievements');
     await R.pal('achievements-top');
     await R.press('ArrowDown', 12);
     const sc = await R.ex();
     await R.pal('achievements-scrolled');
     await R.press('Escape');
-    const s3 = await R.extras(5);
+    const s3 = await R.extras('settings');
     await R.pal('settings');
     const ls = await page.evaluate(() => localStorage.length);
     R.check('title EXTRAS -> menu -> RECORDS / ACHIEVEMENTS (scrolls) / SETTINGS; ESC back to the menu; opening writes nothing',
@@ -481,7 +492,7 @@ async function runSuite(browser, run, cs) {
     // a reload keeps it: the renderer starts with the effects off
     await page.reload(); await R.boot();
     const rfxR = await page.evaluate(() => ({ fx: __pf.renderer.fx, s: __pf.settings.screenFx }));
-    await R.title(6); await R.extras(5); await goRow(11);
+    await R.title(ROW.EXTRAS); await R.extras('settings'); await goRow(11);
     await R.press('Enter');
     const fx2 = await R.ex(), rfx2 = await page.evaluate(() => __pf.renderer.fx), rawX2 = JSON.parse(await R.raw(SETTINGS_KEY));
     R.check('SCREEN EFFECTS (12th row) defaults ON (scanlines and vignette on); T does not toggle it; RIGHT -> OFF saved and handed to the renderer at once, kept after a reload; ENTER -> ON',
@@ -506,7 +517,7 @@ async function runSuite(browser, run, cs) {
     await R.press('Escape');
     R.check('ESC from the EXTRAS menu -> title', await page.evaluate(() => __pf.app.screen === 0));
     // the WEATHER setting seeds the match-up screen's weather (1 PLAYER from the title)
-    await R.title(0);
+    await R.title(ROW.ONE);
     const wxVs = await page.evaluate(() => ({ s: __pf.app.screen, kind: __pf.teams.ui.kind, w: __pf.teams.ui.weather, t: __pf.teams.ui.time }));
     await R.press('Escape');
     await R.frames(2);
@@ -518,8 +529,8 @@ async function runSuite(browser, run, cs) {
     const mOff = await page.evaluate(() => ({ s: __pf.app.screen, a: __pf.match.teams.map((t) => t.autoSwitch) }));
     await page.evaluate(() => __pf.title());
     await R.frames(2);
-    await R.title(6);
-    await R.extras(5);
+    await R.title(ROW.EXTRAS);
+    await R.extras('settings');
     await R.press('ArrowUp', 8); await R.press('ArrowLeft', 3);  // WEATHER back to RANDOM (UP wraps to CONTROLS, then up to it)
     const wxBack = await R.ex();
     await R.press('ArrowUp', 3); await R.press('ArrowRight');   // AUTO-SWITCH back ON (UP: REPLAYS, SHOOT-OUTS, AUTO-SWITCH)
@@ -537,16 +548,16 @@ async function runSuite(browser, run, cs) {
       mOff.s === 1 && mOff.a.join() === 'false,false' && asOn.settings.autoSwitch === true && wxBack.settings.weather === 'random' && mOn.s === 1 && mOn.a.join() === 'true,false' && m2p.join() === 'true,true',
       `off ${mOff.a}, on ${mOn.a}, 2p ${m2p}`);
     // the title's DIFFICULTY row is stored and survives a reload
-    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 7) % 7);
+    await toTitleRow(page, R.press, ROW.DIFF);
     await R.press('ArrowRight');
     const d1 = await page.evaluate(() => __pf.app.diff);
     const rawD = JSON.parse(await R.raw(SETTINGS_KEY));
     await reload();
     const d2 = await page.evaluate(() => ({ diff: __pf.app.diff, set: __pf.settings.difficulty, auto: __pf.settings.autoSwitch }));
-    await R.press('ArrowDown', (2 - (await page.evaluate(() => __pf.app.menu)) + 7) % 7);
+    await toTitleRow(page, R.press, ROW.DIFF);
     await R.press('ArrowLeft');
     const d3 = JSON.parse(await R.raw(SETTINGS_KEY));
-    await page.evaluate(() => { __pf.app.menu = 0; });
+    await setTitleRow(page, ROW.ONE);
     R.check('title DIFFICULTY (5 levels): a change is saved and survives a reload',
       d1 === 3 && rawD.difficulty === 3 && d2.diff === 3 && d2.set === 3 && d2.auto === true && d3.difficulty === 2,
       `diff ${d1}, saved ${rawD.difficulty}, after reload ${JSON.stringify(d2)}, back ${d3.difficulty}`);
@@ -555,7 +566,7 @@ async function runSuite(browser, run, cs) {
   // ---- 1P club match: commentary, stats, records, rematch ----------------------------------------
   {
     const r0 = await R.records();
-    await R.title(0);
+    await R.title(ROW.ONE);
     await R.press('Enter', 3);                // pick, pick, kick off from the match-up
     await page.waitForFunction(() => __pf.app.screen === 1, null, { timeout: 5000 }).catch(() => {});
     await R.frames(3);
@@ -655,8 +666,8 @@ async function runSuite(browser, run, cs) {
     R.check('a match without player names still gets lines (team + shirt number)', gl.goal && /BLUES NO\. 5/.test(gl.line), `'${gl.line}'`);
     await page.evaluate(() => __pf.title());
     await R.frames(2);
-    await R.title(6);
-    await R.extras(5);
+    await R.title(ROW.EXTRAS);
+    await R.extras('settings');
     await R.press('ArrowRight');                  // COMMENTARY OFF
     await R.press('ArrowDown'); await R.press('ArrowRight');   // STATS PAGE OFF
     const set = await R.ex();
@@ -674,8 +685,8 @@ async function runSuite(browser, run, cs) {
     R.check('STATS PAGE OFF: RIGHT on the result does nothing (and the match is still recorded)', set.settings.statsPage === 'off' && res.page === 0 && res.recorded);
     await R.press('Escape');
     await R.frames(2);
-    await R.title(6);
-    await R.extras(5);
+    await R.title(ROW.EXTRAS);
+    await R.extras('settings');
     await R.press('ArrowLeft');
     await R.press('ArrowDown'); await R.press('ArrowLeft');
     const back = await R.ex();
@@ -716,8 +727,8 @@ async function runSuite(browser, run, cs) {
     await R.press('Escape');
     await R.frames(2);
     // the row
-    await R.title(6);
-    await R.extras(5);
+    await R.title(ROW.EXTRAS);
+    await R.extras('settings');
     const ROWS = await page.evaluate(async () => (await import('./src/settings.js')).SETTINGS_SCREEN.map((r) => r.label));
     const fi = ROWS.indexOf('FOULS');
     await R.press('ArrowDown', (fi - (await R.ex()).setSel + ROWS.length) % ROWS.length);
@@ -741,8 +752,8 @@ async function runSuite(browser, run, cs) {
     await R.pal('stats-fouls-off');
     await R.press('Escape');
     await R.frames(2);
-    await R.title(6);
-    await R.extras(5);
+    await R.title(ROW.EXTRAS);
+    await R.extras('settings');
     await R.press('ArrowDown', (fi - (await R.ex()).setSel + ROWS.length) % ROWS.length);
     await R.press('Enter');
     const f2 = await R.ex();
@@ -802,7 +813,7 @@ async function runSuite(browser, run, cs) {
     await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SAVE_KEY, cs.champs]);
     const save0 = await R.raw(SAVE_KEY);
     await reload();
-    await R.title(3);
+    await R.title(ROW.CAREER);
     await R.waitScreen('root');
     await R.press('Enter');
     const rv = await R.waitScreen('review');
@@ -823,8 +834,8 @@ async function runSuite(browser, run, cs) {
     const set1 = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
     R.check('records and settings persist across a reload', same(before, after) && same(set0, set1) && after.modes['1p'].p >= 2,
       `1P ${after.modes['1p'].p}, 2P ${after.modes['2p'].p}, career ${after.modes.career.p}, ${after.ach.length} achievements, ${after.scorers.length} scorers`);
-    await R.title(6);
-    await R.extras(3);
+    await R.title(ROW.EXTRAS);
+    await R.extras('records');
     const recText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
     const so = after.shootouts || {};
     R.check('RECORDS: the BESTS box has a SHOOT-OUTS row (WON w OF p)', /SHOOT-OUTS/.test(recText) && recText.includes(`WON ${so.w} OF ${so.p}`),
@@ -834,7 +845,7 @@ async function runSuite(browser, run, cs) {
       /1 PLAYER\|.*CO-OP\|.*CAREER\|.*2 PLAYERS/.test(recText) && cp.p >= 1 && cp.w >= 1, `co-op ${JSON.stringify(cp)}`);
     await R.pal('records-filled');
     await R.press('Escape');
-    await R.extras(4);
+    await R.extras('achievements');
     await R.press('ArrowDown', 15);
     await R.pal('achievements-some');
     await R.press('Escape'); await R.press('Escape');
@@ -847,11 +858,11 @@ async function runSuite(browser, run, cs) {
     await reload();
     const rec = await R.records();
     const set = await page.evaluate(() => JSON.parse(JSON.stringify(__pf.settings)));
-    await R.title(6);
-    await R.extras(3);
+    await R.title(ROW.EXTRAS);
+    await R.extras('records');
     await R.pal('records-corrupt-defaults');
     await R.press('Escape');
-    await R.extras(5);
+    await R.extras('settings');
     const ex = await R.ex();
     await R.pal('settings-corrupt-defaults');
     const raws = [await R.raw(RECORDS_KEY), await R.raw(SETTINGS_KEY)];

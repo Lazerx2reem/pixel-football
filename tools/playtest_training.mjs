@@ -17,6 +17,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
+import { ROW, toExtrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -196,11 +197,10 @@ async function main(browser) {
 
   // ---- EXTRAS -> TRAINING: the menu --------------------------------------------------------------
   const toTraining = async () => {
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await R.frames(2);
     await R.press('Enter');                            // EXTRAS
-    const sel = await page.evaluate(() => __pf.extras.ui.sel);
-    await R.press('ArrowUp', sel);                     // TRAINING is the first row
+    await toExtrasRow(page, R.press, 'training');
     await R.press('Enter');
   };
   {

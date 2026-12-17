@@ -70,6 +70,7 @@ const FILES = [
   'src/teams/screens.js',
   'src/teams/teams.js',
   'src/teams/ui.js',
+  'src/titlemenu.js',
   'src/touch.js',
   'src/tournament/logic.js',
   'src/tournament/screens.js',
