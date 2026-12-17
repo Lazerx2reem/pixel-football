@@ -14,6 +14,7 @@ import { PK, PK_HIST } from './sim/pens.js';
 import { UI } from './input.js';
 import { titleHelp } from './keys.js';
 import { POSS_RING_T } from './possession.js';
+import { TITLE_ROWS } from './titlemenu.js';
 
 const UI_OK = UI.OK, UI_RIGHT = UI.RIGHT, UI_MUTE = UI.MUTE;
 
@@ -22,7 +23,6 @@ export const DIFFS = ['easy', 'normal', 'hard'];       // the engine's difficult
 // The title's DIFFICULTY row: the club-match levels (src/teams/teams.js LEVELS), 0..4.
 export const LEVEL_LABEL = ['ROOKIE', 'EASY', 'NORMAL', 'HARD', 'EXPERT'];
 export const LEVEL_TINT = [C.SKY, C.G5, C.YELLOW, C.ORANGE, C.RED];
-const MENU = ['1 PLAYER', '2 PLAYERS', 'DIFFICULTY', 'CAREER', 'TOURNAMENT', 'TEAMS', 'EXTRAS'];
 const NUM_MAX = 9999999;
 // Shoot-out HUD strings, built once: 'KICK 1'.. (a taker without a name), the hints.
 const KICK_STR = [];
@@ -954,10 +954,29 @@ export function drawToast(r, s) {
 }
 
 // ---- title ------------------------------------------------------------------
-// Rows: 0 1 PLAYER, 1 2 PLAYERS, 2 DIFFICULTY (with the level), 3 CAREER, 4 TOURNAMENT, 5 TEAMS,
-// 6 EXTRAS, 8 px apart (91..147), then the rule at 148 and the two help lines (150, 159), all
-// inside the panel (88..168), above the SOUND corner (171). (The CRT corner went: T is the team
-// key now and the scanlines are SETTINGS -> SCREEN EFFECTS.)
+// The rows are src/titlemenu.js TITLE_ROWS, 8 px apart in a panel laid out from their number:
+// the rows, then a rule and the two help lines, all inside the panel, which is centred in the
+// band between FIVES (ends at y 76) and the SOUND corner (171): TITLE_TOP..TITLE_BOT. Eight
+// rows fit (the panel is 8 n + 25 px high). The row with id 'diff' shows the level, with its
+// arrows outside. (The CRT corner went: T is the team key now and the scanlines are SETTINGS
+// -> SCREEN EFFECTS. The line 5-A-SIDE UNDER THE LIGHTS went in 8.0, to make room for rows.)
+const TITLE_TOP = 78, TITLE_BOT = 170, TITLE_PITCH = 8;
+// The layout for the rows drawn now (set once, and again by setTitleRows; never per frame).
+const TL = { rows: TITLE_ROWS, n: 0, diff: -1, top: 0, h: 0, y0: 0, rule: 0 };
+function titleLayout(rows) {
+  const n = rows.length, h = n * TITLE_PITCH + 25;
+  TL.rows = rows; TL.n = n; TL.h = h;
+  TL.diff = -1;
+  for (let i = 0; i < n; i++) if (rows[i].id === 'diff') TL.diff = i;
+  TL.top = TITLE_TOP + Math.max(0, (TITLE_BOT - TITLE_TOP - h) >> 1);
+  TL.y0 = TL.top + 3;
+  TL.rule = TL.y0 + n * TITLE_PITCH + 1;
+}
+titleLayout(TITLE_ROWS);
+// Debug / tests only: draw these rows ([{ id, label }]) instead of TITLE_ROWS (null: back to
+// them), to see the panel with more or fewer rows. The cursor (main.js) still walks TITLE_ROWS.
+export function setTitleRows(rows) { titleLayout(rows || TITLE_ROWS); }
+
 export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
   const time = scene.clock;
   const cx = VIEW_W / 2;
@@ -966,36 +985,37 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
   r.add(E[0], E[1], 24, 24, cx - 12, 1 + bob, 24, 24, -1, 1);
   labelC(r, 'FLOODLIGHT', cx, 27, C.CREAM, 3);
   labelC(r, 'FIVES', cx, 52, C.WHITE, 3);
-  labelC(r, '5-A-SIDE UNDER THE LIGHTS', cx, 78, C.STEEL, 1);
 
-  panel(r, 46, 88, 228, 81);
-  for (let i = 0; i < MENU.length; i++) {
-    const y = 91 + i * 8;
+  const rows = TL.rows, rule = TL.rule;
+  panel(r, 46, TL.top, 228, TL.h);
+  for (let i = 0; i < TL.n; i++) {
+    const y = TL.y0 + i * TITLE_PITCH;
     const sel = i === menuIndex;
     hitRow(47, y - 1, 226, 8, sel, 0);
     const tint = sel ? C.WHITE : C.STEEL;
-    if (i !== 2) {
-      labelC(r, MENU[i], cx, y, tint, 1);
+    const s = rows[i].label;
+    if (i !== TL.diff) {
+      labelC(r, s, cx, y, tint, 1);
       if (sel) { label(r, '>', cx - 42, y, C.YELLOW, 1); label(r, '<', cx + 36, y, C.YELLOW, 1); }
     } else {
       const d = LEVEL_LABEL[diffIndex];
-      const w = (MENU[i].length + 2 + d.length) * 6;
+      const w = (s.length + 2 + d.length) * 6;
       const x = Math.round(cx - w / 2);
-      label(r, MENU[i], x, y, tint, 1);
-      label(r, d, x + (MENU[i].length + 2) * 6, y, LEVEL_TINT[diffIndex], 1);
+      label(r, s, x, y, tint, 1);
+      label(r, d, x + (s.length + 2) * 6, y, LEVEL_TINT[diffIndex], 1);
       if (sel) { label(r, '<', x - 12, y, C.YELLOW, 1); label(r, '>', x + w + 6, y, C.YELLOW, 1); }
     }
   }
-  rect(r, 54, 148, 212, 1, C.SLATE, 1);
+  rect(r, 54, rule, 212, 1, C.SLATE, 1);
   if (TOUCH) {
     // the touch controls are on (src/touch.js): the same help, for thumbs
-    labelC(r, 'TAP A ROW TO CHOOSE, AGAIN TO GO', cx, 150, C.PALE, 1);
-    labelC(r, 'PLAY: LEFT STICK - RIGHT BUTTONS', cx, 159, C.PALE, 1);
+    labelC(r, 'TAP A ROW TO CHOOSE, AGAIN TO GO', cx, rule + 2, C.PALE, 1);
+    labelC(r, 'PLAY: LEFT STICK - RIGHT BUTTONS', cx, rule + 11, C.PALE, 1);
   } else {
     // player 1's keys (src/keys.js: the bindings; the lines are built once per change)
     const help = titleHelp();
-    labelFit(r, help[0], 47, 150, 226, C.PALE, 1);
-    labelFit(r, help[1], 47, 159, 226, C.PALE, 1);
+    labelFit(r, help[0], 47, rule + 2, 226, C.PALE, 1);
+    labelFit(r, help[1], 47, rule + 11, 226, C.PALE, 1);
   }
   label(r, muted ? (TOUCH ? 'SOUND OFF' : 'M SOUND OFF') : (TOUCH ? 'SOUND ON' : 'M SOUND ON'), 3, 171, C.STEEL, 1);
   hitKey(0, 168, 72, 12, UI_MUTE);
