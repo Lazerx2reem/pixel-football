@@ -63,6 +63,12 @@ export const QUICK = {
   golden: 60,
   on: [0x1f, 0x09, 0x0b],
   knock: 70,
+  // 1V1's lone CPU defender against a human carrier (ai.js jockey; tuned with measure:quick):
+  // a fixed stand-off (px), the commit gap (x the FEEL.commitMin..Max draw, the profile's factor
+  // left out) and a commit's length (x FEEL.commitTime)
+  soloStand: 20,
+  soloGap: 0.5,
+  soloCommit: 10,
 };
 
 // ---- Players ----------------------------------------------------------------
