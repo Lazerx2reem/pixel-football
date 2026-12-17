@@ -1,4 +1,4 @@
-// Moments (docs/specs/phase8-2-moments.md): twelve short story scenes of 8-14 s, won for 1-3
+// Moments (docs/specs/phase8-2-moments.md): twelve short story scenes of 10-14 s, won for 1-3
 // stars, told as one player's rise from a park pitch to a cup final. Pure logic, no DOM; runs
 // under Node (tools/moments_test.mjs).
 //

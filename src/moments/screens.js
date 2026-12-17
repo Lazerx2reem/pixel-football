@@ -7,8 +7,8 @@
 //   drawMomentHud(r, m, scene, s, u)   over a scene (the 320x180 match view; blinks on
 //                            scene.clock): the scene plate (top centre: its name, the score, the
 //                            seconds left), the targets plate (top left), the human's marker (the
-//                            penalty: the aim mark too), READY / GO!, the big word at the end, then
-//                            the pause panel or the result panel. Allocation-free: every string is
+//                            penalty: the aim mark too), READY? / GO!, the big word at the end,
+//                            the pause panel; the result panel alone once it is up. Allocation-free: every string is
 //                            prebuilt (logic.js scenes, END_WORD, the constants here), numbers digit
 //                            by digit, only whole numbers passed on.
 //   RES_ROWS, RES_Y, RES_PITCH, RES_HIT_X, RES_HIT_W   the result panel's rows (ui.js activate)
@@ -87,7 +87,7 @@ export function drawMomentsBrief(r, u) {
   label(r, a.code, x, y, a.kit.chip, 1);
   y += 11;
   info(r, 'SCORE', y);
-  label(r, sc.scoreText || 'LEVEL', B_VX, y, C.WHITE, 1);
+  label(r, sc.scoreText || '0-0', B_VX, y, C.WHITE, 1);
   label(r, 'LEVEL', 220, y, C.STEEL, 1);
   label(r, LEVEL_LABEL[sc.level], 262, y, LEVEL_TINT[sc.level], 1);
   y += 11;
@@ -123,13 +123,14 @@ function tenthsAt(r, t, x, y, tint) {
 }
 
 // The scene plate: its name, then the score (when the story has one) and the seconds left.
-function scenePlate(r, sc, s, clock) {
+// (q8: the clock in eighths of a second, a whole number: the blinks)
+function scenePlate(r, sc, s, q8) {
   panel(r, PLATE_X, 1, PLATE_W, 24);
   labelC(r, sc.name, MX, 4, C.YELLOW, 1);
   if (sc.scoreText) label(r, sc.scoreText, PLATE_X + 6, 14, C.PALE, 1);
   const t = Math.ceil(s.left * 10 - 1e-6) | 0;
-  const low = !s.over && s.freeze <= 0 && t <= 30 && (Math.floor(clock * 4) & 1) === 0;
-  tenthsAt(r, t, PLATE_X + PLATE_W - 12, 14, low ? C.RED : s.freeze > 0 ? C.STEEL : C.CHALK);
+  const low = !s.over && s.freeze <= 0 && t <= 30 && ((q8 >> 1) & 1) === 0;
+  tenthsAt(r, t, PLATE_X + PLATE_W - 18, 14, low ? C.RED : s.freeze > 0 ? C.STEEL : C.CHALK);
   label(r, 'S', PLATE_X + PLATE_W - 12, 14, C.STEEL, 1);
 }
 
@@ -157,9 +158,9 @@ function pausePanel(r, u) {
 }
 
 // The big word once it is over (before the result panel): GOAL! blinks, a fail in SALMON.
-function endWord(r, s, clock) {
+function endWord(r, s, q8) {
   const w = END_WORD[s.why], good = s.why === END.GOAL || s.why === END.SAFE || s.why === END.WON;
-  const blink = Math.floor(clock * 8) & 1;
+  const blink = q8 & 1;
   labelC(r, w, MX, 56, good ? (blink ? C.YELLOW : C.WHITE) : C.SALMON, 3);
 }
 
@@ -176,8 +177,8 @@ const RES_SEL = ['ENTER - NEXT', 'ENTER - RETRY', 'ENTER - SHARE', 'ENTER - LIST
 export const RES_Y = 132, RES_PITCH = 10, RES_HIT_X = MX - 50, RES_HIT_W = 100;
 const P_X = 44, P_W = 232, P_Y = 20, P_H = 156;
 
-function resultPanel(r, m, sc, s, u, clock) {
-  const blink2 = Math.floor(clock * 2) & 1, blink4 = Math.floor(clock * 4) & 1;
+function resultPanel(r, m, sc, s, u, q8) {
+  const blink2 = (q8 >> 2) & 1, blink4 = (q8 >> 1) & 1;
   logCover(P_X, P_Y, P_W, P_H);
   panel(r, P_X, P_Y, P_W, P_H);
   labelC(r, sc.name, MX, P_Y + 6, C.YELLOW, 1);
@@ -212,21 +213,22 @@ function resultPanel(r, m, sc, s, u, clock) {
 }
 
 export function drawMomentHud(r, m, scene, s, u) {
-  const sc = s.scene, clock = scene.clock;
+  const sc = s.scene;
   if (sc === null) return;
+  // the blinks from the clock in eighths (a whole number: no fractional number passed on)
+  const q8 = Math.floor(scene.clock * 8) | 0;
   const team = m.teams[0];
   if (!u.paused && !s.over) {
     if (!sc.pen || m.state === ST.PENALTY) marker(r, m, scene, sc.pen && m.pk !== null ? m.pk.taker : team.players[team.selected]);
     if (sc.pen && m.pk !== null && m.pk.phase === 1) aimMark(r, m, scene);
   }
-  scenePlate(r, sc, s, clock);
+  // the result panel alone (it lists the targets itself)
+  if (s.over && s.pt >= u.resultDelay) { resultPanel(r, m, sc, s, u, q8); return; }
+  scenePlate(r, sc, s, q8);
   targetsPlate(r, sc, s);
-  if (s.over) {
-    if (s.pt >= u.resultDelay) resultPanel(r, m, sc, s, u, clock);
-    else endWord(r, s, clock);
-    return;
-  }
+  if (s.over) { endWord(r, s, q8); return; }
   if (u.paused) { pausePanel(r, u); return; }
-  if (s.freeze > 0) labelC(r, 'READY?', MX, 58, C.WHITE, 2);
-  else if (s.t < 0.5) labelC(r, 'GO!', MX, 58, C.YELLOW, 2);
+  // READY? while the picture holds, GO! as it starts: high, clear of the players
+  if (s.freeze > 0) labelC(r, 'READY?', MX, 40, C.WHITE, 2);
+  else if (s.t < 0.5) labelC(r, 'GO!', MX, 40, C.YELLOW, 2);
 }
