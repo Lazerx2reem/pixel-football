@@ -225,6 +225,11 @@ How the lanes work:
    - **Guard:** engine check (z) scans the 23 modules that feed a match for any Math transcendental, `**` or a Math alias (outside dmath.js), and tests dmath against Math.* and known values. New `npm run test:xengine`: the same fingerprint (dmath's bits, 34 whole matches) in Node and a Chromium page. Safari and Firefox are not installed here: unproven by a run, covered by the IEEE argument in the spec.
    - **A deliberate sim change:** every fingerprint hash changed (all 73 kept their score and length); sim_baseline.json and sim_reference.txt rewritten. calibrate:difficulty, calibrate and calibrate:pens pass (pens identical; before/after in the spec); measure:fouls unchanged but for one row. No test seed moved. sw v30.
 
+7.4. **Keeper rush and chips that work (16 Dec, from the user's chip question; branch `worktree-agent-a66575e82103191e1`, not merged or pushed).** Spec docs/specs/keeper-rush-chips.md, with "Decisions taken".
+   - **What:** every keeper comes out at a real breakaway (a carrier through on goal, heading at it, nobody of his in the corridor), narrows the angle and smothers once it is close; a chip over a keeper well off his line is read late and he backpedals slowly, so it drops in; on his line he gets under it. **RUSH KEEPER:** hold SKILL while defending and your keeper charges the ball (P1, P2, co-op, online, touch). The chip's charge now sets its flight time and it crosses the line about 11 px up. CPU carriers shoot sooner when the keeper is out at them (they still never chip).
+   - **Measured** (`npm run measure:chips`, new): breakaway chips (0.4-0.8) 29% -> 72%, driven shots there 72% -> 55%; keeper 30+ px out at the strike 0% -> 100%; chips v a keeper normally placed 25% -> 14% (driven 22-24%); RUSH KEEPER reaches a carrier 80 px out in 0.77 s, a chip over him scores 67%. Every target MET.
+   - **A deliberate sim change:** fingerprint 73/73 and sim_reference rewritten; demo goals 1.38 -> 0.90 a match (keepers stop breakaways). Retuned: career DIFF hard speed 1.03 -> 1.055, LEVELS HARD 1.021 -> 1.03, EXPERT 1.028 -> 1.05; calibrate, calibrate:difficulty and calibrate:pens pass. New engine check (aa); state codec +4 doubles a player. sim cost about +4% a tick. sw v31.
+
 ## Working rules (apply to every phase)
 - **Process:**
   - Deliver phase by phase. At the end of each phase:
@@ -291,6 +296,7 @@ How the lanes work:
 | `npm run measure:fouls` | fouls and penalties per match by level (not a pass/fail) | – |
 | `npm run measure:stamina` | fatigue per role (not a pass/fail) | – |
 | `npm run measure:subs` | CPU subs per match (not a pass/fail) | – |
+| `npm run measure:chips` | chips v the keeper: on his line, come out, a breakaway, RUSH KEEPER (MET / MISSED per spec target, not a pass/fail) | – |
 | `npm run measure:support` | team shape: support runs, defenders' line, goal side, loose balls (not a pass/fail) | – |
 
 - **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161, 8163 and 8165.
