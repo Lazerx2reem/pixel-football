@@ -1,6 +1,8 @@
 // Renders the link preview picture (docs/specs/phase8-4-share.md): assets/social.png, 1200x630,
-// from the game itself. Opens the game headless (Playwright, the GPU flags the suites use), steps
-// the title's attract match on to a moment with no player under the words, then draws one 320x180 frame with the game's own renderer:
+// from the game itself. Opens the game headless (Playwright, the GPU flags the suites use), plays
+// the title's attract match on, stages its players on the open grass around the words with the
+// ball at a BLUES forward's feet (it fails if a player or the ball would sit under any text, or
+// the ball under the panel), then draws one 320x180 frame with the game's own renderer:
 // the night pitch under the floodlights (dimmed as the title does), the emblem, FLOODLIGHT FIVES
 // in the game's font and two plain lines. That frame is read back (palette-exact: the renderer
 // snaps every pixel to the 32 colours; checked here), scaled 4x with nearest-neighbour to
@@ -53,45 +55,40 @@ try {
     const { C, PAL_U8 } = await import('./src/palette.js');
     const { SPR } = await import('./src/procgen.js');
     const r = __pf.renderer, scene = __pf.scene, m = __pf.match;
-    // The attract match on into open play, then on a third of a second at a time until a frame
-    // shows at least three players with none under the words (view rects, 4 px to spare; the
-    // bottom panel is opaque, so a player may pass under it). All in this one task: the game's own
-    // frames do not step in between. If no such frame comes, the players under the words are
-    // moved aside (their positions only: this throwaway attract match is never played on).
+    // The attract match on into open play; then the picture is staged on it (positions only: this
+    // throwaway attract match is never played on). The words take the middle, so the players
+    // stand on the open grass around them, view (x, y) of their feet: a BLUES forward on the right
+    // with the ball at his feet and a RED defender coming in, the others spread around the edges,
+    // the keepers out of the picture. Checked: no player under the words (view rects, 4 px to
+    // spare) and the ball (with its shadow) clear of every word and the panel.
     const ZONES = [[144, 12, 32, 32], [66, 41, 188, 57], [87, 95, 146, 16]];
-    const under = (p) => {
-      const x = p.x - scene.camX - 8, y = p.y - scene.camY - 22;
-      for (const z of ZONES) if (x < z[0] + z[2] && x + 16 > z[0] && y < z[1] + z[3] && y + 26 > z[1]) return true;
-      return false;
-    };
-    const clear = () => {
-      __pf.render();
-      let shown = 0;
-      for (const t of m.teams) {
-        for (const p of t.players) {
-          const x = p.x - scene.camX, y = p.y - scene.camY;
-          if (x < 2 || x > 318 || y < 12 || y > 186) continue;
-          if (under(p)) return false;
-          shown++;
-        }
-      }
-      return shown >= 3;
-    };
+    const PANEL = [50, 115, 220, 39];
+    const hit = (a, z) => a[0] < z[0] + z[2] && a[0] + a[2] > z[0] && a[1] < z[1] + z[3] && a[1] + a[3] > z[1];
+    // [team, player, view x, view y]
+    const STAGE = [[0, 3, 280, 104], [1, 3, 300, 84], [0, 2, 288, 150], [1, 2, 34, 74], [0, 1, 46, 140],
+      [1, 1, 102, 33], [0, 4, 216, 33], [1, 4, 290, 40]];
     let k = 0;
     while (m.state !== __pf.ST.PLAY && k++ < 2000) __pf.step(1);
     __pf.step(60 * 10);
-    let tries = 0;
-    while (!clear() && tries++ < 600) __pf.step(20);
-    if (tries > 600) {
-      for (const t of m.teams) {
-        for (const p of t.players) {
-          if (!under(p)) continue;
-          const left = p.x - scene.camX < 160;
-          p.x = p.px = scene.camX + (left ? 50 : 270);
-        }
-      }
-      __pf.render();
+    __pf.render();
+    const cx0 = scene.camX, cy0 = scene.camY;
+    for (const t of m.teams) for (const p of t.players) { p.y = p.py = cy0 + 260; }     // off the picture
+    for (const [ti, pi, x, y] of STAGE) {
+      const p = m.teams[ti].players[pi];
+      p.x = p.px = cx0 + x; p.y = p.py = cy0 + y;
+      for (const z of ZONES) if (hit([x - 8 - 4, y - 22 - 4, 24, 34], z)) throw new Error(`player ${ti}/${pi} would stand under the words`);
     }
+    const hero = m.teams[0].players[3], b = m.ball;
+    b.owner = null;
+    b.x = b.px = hero.x - 7; b.y = b.py = hero.y + 1; b.z = b.pz = 0;
+    b.vx = 0; b.vy = 0; b.vz = 0;
+    {
+      const bx = b.x - cx0, by = b.y - cy0, box = [bx - 5, by - 9, 10, 12];
+      if (bx < 14 || bx > 306 || by < 18 || by > 164) throw new Error('the ball is out of the picture');
+      for (const z of ZONES.concat([PANEL])) if (hit(box, z)) throw new Error(`the ball (view ${bx}, ${by}) would sit under the words or the panel`);
+    }
+    __pf.render();
+    if (scene.camX !== cx0 || scene.camY !== cy0) throw new Error('the camera moved while the picture was staged');
     // One frame, laid out for the crop (view x 10..310, y 11..169 stay in the picture).
     const cx = 160, E = SPR.EMBLEM;
     scene.clock = __pf.app.time;
