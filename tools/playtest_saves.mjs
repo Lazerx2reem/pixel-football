@@ -19,7 +19,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary } from './frame_check.mjs';
-import { ROW, toExtrasRow } from './menu_rows.mjs';
+import { ROW, toExtrasRow, extrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -399,10 +399,11 @@ async function runSuite(browser) {
     // ESC back to EXTRAS (on SAVES); the hook goes with the screen
     await A.press('Escape');
     const back = await page.evaluate(() => ({ s: __pf.extras.screen, sel: __pf.extras.ui.sel, hook: __pf.input.onActivate !== null }));
+    const savesRow = await extrasRow(page, 'saves');
     await A.press('Escape');
     const t = await page.evaluate(() => ({ app: __pf.app.screen, hook: __pf.input.onActivate !== null }));
     check('ESC: SAVES -> EXTRAS (on SAVES) -> title; the press-time hook only while SAVES is open',
-      back.s === 'menu' && back.sel === 6 && !back.hook && t.app === 0 && !t.hook, JSON.stringify([back, t]));
+      back.s === 'menu' && back.sel === savesRow && !back.hook && t.app === 0 && !t.hook, JSON.stringify([back, t]));
     await A.ctx.close();
   }
 

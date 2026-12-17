@@ -17,10 +17,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        suite: [playtest, playtest_career, playtest_challenge, playtest_controls, playtest_extras,
-          playtest_music, playtest_pwa, playtest_saves, playtest_teams, playtest_touch,
-          playtest_tournament, playtest_training, online_test, xengine_test]
+        # The machines draw 15-30 frames a second. Each suite runs on the system that copes better
+        # with it (first run, 17 Dec 2026): these two on a Mac, the rest on Linux.
+        include:
+          - { suite: playtest, os: macos-latest }
+          - { suite: playtest_touch, os: macos-latest }
+          - { suite: playtest_career, os: ubuntu-latest }
+          - { suite: playtest_challenge, os: ubuntu-latest }
+          - { suite: playtest_controls, os: ubuntu-latest }
+          - { suite: playtest_extras, os: ubuntu-latest }
+          - { suite: playtest_music, os: ubuntu-latest }
+          - { suite: playtest_pwa, os: ubuntu-latest }
+          - { suite: playtest_saves, os: ubuntu-latest }
+          - { suite: playtest_teams, os: ubuntu-latest }
+          - { suite: playtest_tournament, os: ubuntu-latest }
+          - { suite: playtest_training, os: ubuntu-latest }
+          - { suite: online_test, os: ubuntu-latest }
+          - { suite: share_test, os: ubuntu-latest }
+          - { suite: xengine_test, os: ubuntu-latest }
     steps:
       - uses: actions/checkout@v7
         with:
