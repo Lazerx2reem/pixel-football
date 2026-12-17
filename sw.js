@@ -58,6 +58,7 @@ const FILES = [
   'src/saves.js',
   'src/scene.js',
   'src/settings.js',
+  'src/share.js',
   'src/sim/ai.js',
   'src/sim/defs.js',
   'src/sim/dmath.js',
