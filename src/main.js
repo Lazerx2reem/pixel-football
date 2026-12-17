@@ -11,7 +11,7 @@ import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, makeInputSlot, matchOver, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
-import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, setTitleRows, setTitleNow, hitClear, setTouchUi,
+import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, setTitleRows, hitClear, setTouchUi,
   SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint, drawPossession, drawKeeper } from './ui.js';
 import { createPossession, trackPossession, createKeeperWatch, trackKeeper } from './possession.js';
 import { Touch, TOUCH } from './touch.js';
@@ -40,8 +40,7 @@ import { createOnlineUi } from './online/ui.js';
 import { drawHostPaused, drawGuestMenu, drawWaiting, drawNetDebug } from './online/screens.js';
 import { createSession, createEventDedupe, eventWho, clockRateTo, CMD_SKIP } from './online/rollback.js';
 import { createHostSnap, createGuestInput, SNAP_HZ, DELAY, DELAY_CLOUD, X_FLAGS, X_RPROG, X_EVN, X_EV, EV_F, F_PAUSED, F_REPLAY, F_SLOW } from './online/snap.js';
-import { TITLE_ROWS, TITLE_N, ROW } from './titlemenu.js';
-import { FORMATS, rowFormat, nextFormat, quickClub, quickOpponent, quickLevel, quickSpec, quickOpts, quickWon } from './quick.js';
+import { TITLE_ROWS, TITLE_N } from './titlemenu.js';
 
 const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7, CHALLENGE: 8 };
 const RESULT_DELAY = 1.6;       // seconds of celebration before the result panel
@@ -140,17 +139,10 @@ async function boot() {
     renderer.fx = s.screenFx !== false;     // SCREEN EFFECTS: scanlines and vignette
   }
   applySettings(settings);
-  // PLAY NOW's stored fields (src/quick.js) live in `settings` too; the SETTINGS screen hands back
-  // its own copy, so they are carried over to it (a blocked store would have lost them there)
-  function keepQuick(s) {
-    s.quickFormat = settings.quickFormat; s.quickClub = settings.quickClub;
-    s.diffChosen = settings.diffChosen; s.quickWon = settings.quickWon;
-  }
-  setTitleNow(FORMATS[rowFormat(settings)].label);
   input.setBindings(loadKeys(storage));
   // EXTRAS -> SAVES downloads and reads save files through the browser side (src/extras/files.js).
   const extrasUi = createExtrasUi({ input, sfx, storage, files: createFiles(window),
-    onSettings: (s) => { s.difficulty = app.diff; keepQuick(s); settings = s; applySettings(s); } });
+    onSettings: (s) => { s.difficulty = app.diff; settings = s; applySettings(s); } });
   // ONLINE (src/online/): the connection, the lobby screens, the host's snapshot and the guest's
   // input messages (made once, here).
   const net = createNet();
@@ -222,10 +214,7 @@ async function boot() {
     match: null,
     mode: 'demo',         // 'demo' | '1p' | '2p' | 'coop' (two humans v the CPU) | 'career'
     paused: false,
-    menu: ROW.NOW,        // the title's cursor: an index into TITLE_ROWS (src/titlemenu.js); PLAY NOW at boot
-    // PLAY NOW (src/quick.js): { m, home, away, fmt } of the quick match being played; it is this
-    // match only while app.match === quick.m (every other start leaves it behind)
-    quick: null,
+    menu: 0,              // the title's cursor: an index into TITLE_ROWS (src/titlemenu.js)
     diff: settings.difficulty,   // club matches: 0 ROOKIE .. 4 EXPERT (Teams.LEVELS)
     time: 0.5,            // real seconds, for UI blinks (0.5: born fractional, zeroed below)
     seed: (Date.now() & 0x7fffffff) || 1,
@@ -546,7 +535,6 @@ async function boot() {
       kitsPainted = true;
     }
     const coop = spec.humans[0] === 2, two = !coop && !!spec.humans[1];
-    if (spec.humans[0]) quickHome(spec.home);          // PLAY NOW's club: player 1's last
     scene.keepFocus = false;
     input.twoPlayer = two || coop;
     input.textMode = false;
@@ -576,53 +564,6 @@ async function boot() {
     scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
   }
-
-  // ---- PLAY NOW (docs/specs/phase8-1-quick-matches.md; src/quick.js) ----------------------------
-  // The settings' club for PLAY NOW: the last club kicked off with as player 1 (saved on a change).
-  function quickHome(id) {
-    if (settings.quickClub === id) return;
-    settings.quickClub = id;
-    storeSettings(storage, settings);
-  }
-  // A quick match, format fmt (FORMATS index): your club (quickClub) against a random club within a
-  // star (not `not`: PLAY AGAIN's last opponent), at the title's DIFFICULTY (ROOKIE for a newcomer:
-  // quickLevel), 1 player against the CPU, the WEATHER setting on grass (the time of day random),
-  // TEAMS edits applied. One period, golden goal, the shoot-out; FOULS as the setting; no stamina,
-  // tactics or subs. Never in the records or the achievements.
-  function startQuick(fmt, not) {
-    const edits = teamsUi.edits || Teams.loadEdits(storage);
-    const home = quickClub(settings), seed = nextSeed();
-    const away = quickOpponent(home, seed, not);
-    let played = false;
-    try {
-      const rec = Records.loadRecords(storage);
-      for (const k of Records.MODES) if (rec.modes[k] && rec.modes[k].p > 0) played = true;
-    } catch (e) { /* none */ }
-    const spec = quickSpec(edits, home, away, quickLevel(settings, played), seed);
-    if (!spec) { toTitle(); return; }
-    paintSpecKits(spec);                       // (PLAY AGAIN's home kit stays; the away one changes)
-    quickHome(home);
-    scene.keepFocus = false;
-    input.twoPlayer = false;
-    input.textMode = false;
-    app.mode = '1p';
-    app.side = -1; app.pens0 = -1; app.pens1 = -1; app.committed = false;
-    app.cup = false; app.hudSide = -1; app.cupAch = NO_TOASTS; app.challenge = null;
-    app.training = false; scene.marks = null;
-    app.teams = null; app.teamSpec = spec; app.careerSpec = null;
-    app.screen = SCREEN.MATCH;
-    app.paused = false;
-    app.pauseIdx = 0;
-    const o = quickOpts(spec, input.slots[0], fmt, settings);
-    o.weather = weatherFor(String(settings.weather || 'random').toUpperCase(), 'RANDOM', spec.seed);
-    applyConditions(o.weather);
-    app.match = createMatch(o);
-    app.quick = { m: app.match, home, away, fmt };
-    kickoff(app.match);
-    scene.snap(app.match, focusOf(app.match));
-    T[ACC] = 0;
-  }
-  function inQuick() { return app.quick !== null && app.quick.m === app.match; }
 
   // A career fixture (spec from the career UI, which has set state.live and saved).
   function startCareerMatch(spec) {
@@ -1197,12 +1138,6 @@ async function boot() {
     app.resultPage = 0;
     // CHALLENGES: never a match in the records; the challenge's stars instead (a better result only)
     if (app.challenge !== null) { challengeUi.matchDone(m); return; }
-    // PLAY NOW: never in the records or the achievements; a win ends a newcomer's ROOKIE level
-    if (inQuick()) {
-      if (!stats.ready) stats.finish(m);
-      if (quickWon(m) && settings.quickWon !== true) { settings.quickWon = true; storeSettings(storage, settings); }
-      return;
-    }
     try {
       if (!stats.ready) stats.finish(m);
       const rec = Records.loadRecords(storage);
@@ -1607,17 +1542,9 @@ async function boot() {
       const l = input.take(UI.LEFT), r = input.take(UI.RIGHT);
       const nd = Teams.LEVELS.length;
       if (id === 'diff' && (l || r)) { app.diff = (app.diff + (r ? 1 : nd - 1)) % nd; sfx.blip(false); saveDiff(); }
-      if (id === 'now' && (l || r)) {
-        // PLAY NOW's format (the ones the row offers: src/quick.js FORMATS), saved at once
-        settings.quickFormat = nextFormat(rowFormat(settings), r ? 1 : -1);
-        storeSettings(storage, settings);
-        setTitleNow(FORMATS[settings.quickFormat].label);
-        sfx.blip(false);
-      }
       if (input.take(UI.OK)) {
         sfx.blip(true);
-        if (id === 'now') startQuick(rowFormat(settings));
-        else if (id === 'diff') { app.diff = (app.diff + 1) % nd; saveDiff(); }
+        if (id === 'diff') { app.diff = (app.diff + 1) % nd; saveDiff(); }
         else if (id === 'career') {
           careerUi.open();
           app.screen = SCREEN.CAREER;
@@ -1712,8 +1639,7 @@ async function boot() {
         } else if (ok) {
           // rematch: the same clubs and sides (club match), or the same mode
           sfx.blip(true);
-          if (inQuick()) startQuick(app.quick.fmt, app.quick.away);   // PLAY AGAIN: a new opponent
-          else if (app.teams !== null) startTeamsMatch(app.teams);
+          if (app.teams !== null) startTeamsMatch(app.teams);
           else startMatch(app.mode, m.difficulty);
         }
         else if (input.take(UI.BACK) || input.take(UI.QUIT)) toTitle();
@@ -1778,7 +1704,6 @@ async function boot() {
   // The title's difficulty, saved with the settings (a blocked store keeps it for the session).
   function saveDiff() {
     settings.difficulty = app.diff;
-    settings.diffChosen = true;       // PLAY NOW: a chosen level ends a newcomer's ROOKIE
     storeSettings(storage, settings);
   }
 
@@ -1904,7 +1829,7 @@ async function boot() {
       if (result && chal) challengeUi.drawResult(renderer, cur, app.time);
       else if (result) {
         // (online: no stats page)
-        drawResult(renderer, cur, inQuick() ? 'quick' : app.mode, scene, app.side, app.pens0, app.pens1, app.resultPage,
+        drawResult(renderer, cur, app.mode, scene, app.side, app.pens0, app.pens1, app.resultPage,
           settings.statsPage !== 'off' && app.online === ROLE.NONE ? stats : null, app.cup);
         const n = app.toasts.length;
         if (n > 0) {
@@ -2095,8 +2020,6 @@ async function boot() {
       startCareer: startCareerMatch,
       teams: teamsUi,
       startTeams: startTeamsMatch,
-      startQuick,                     // PLAY NOW: startQuick(fmt, not) (fmt a src/quick.js FORMATS index)
-      inQuick,
       tournament: cupUi,
       startTournament: startTournamentMatch,
       extras: extrasUi,

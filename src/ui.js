@@ -5,7 +5,7 @@
 // string concatenation, template strings, arrays or closures. Team names come from
 // m.info (set once at match start) and scorer names from m.pname (pre-built strings).
 
-import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC, SUBS, FOUL, MATCH, QUICK } from './config.js';
+import { VIEW_W, VIEW_H, TEAM_INFO, FIELD, GOAL, KICK, STAMINA, TACTIC, SUBS, FOUL, MATCH } from './config.js';
 import { SPR, KIT } from './procgen.js';
 import { C } from './palette.js';
 import { ST } from './sim/defs.js';
@@ -413,9 +413,7 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
   }
   const low = m.time <= 10 && m.state === ST.PLAY && (Math.floor(time * 4) & 1) === 0;
   clock(r, m, VIEW_W / 2, 14, low ? C.RED : C.CHALK);
-  // (a quick match: one period, no 1ST; golden goal: GOLDEN GOAL under the plate, the whole of it)
-  if (!m.quick) label(r, m.half === 1 ? '1ST' : '2ND', VIEW_W / 2 - 40, 14, C.STEEL, 1);
-  else if (m.golden) labelC(r, 'GOLDEN GOAL', VIEW_W / 2, 27, C.YELLOW, 1);
+  label(r, m.half === 1 ? '1ST' : '2ND', VIEW_W / 2 - 40, 14, C.STEEL, 1);
   if (penOn) { drawPenaltyHud(r, m, scene, info); return; }
 
   // Big centre calls.
@@ -436,13 +434,9 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
     scoreLine(r, m, 82, 1);
   } else if (m.state === ST.DEAD && m.restart.kind === 2) {
     labelC(r, 'PENALTY', VIEW_W / 2, 58, C.WHITE, 2);
-  } else if (m.golden && m.time > QUICK.golden - 2.5 && m.state === ST.PLAY) {
-    // the first seconds of golden goal (play went on through the whistle)
-    labelC(r, 'GOLDEN GOAL', VIEW_W / 2, 58, C.YELLOW, 2);
-    labelC(r, 'NEXT GOAL WINS', VIEW_W / 2, 78, C.WHITE, 1);
   }
   const tn = m.tactics !== null && tacticNote(r, m, info);
-  let ny = tn || m.golden ? 37 : 28;
+  let ny = tn ? 37 : 28;
   if (m.bench !== null && subNote(r, m, info, ny)) ny += 9;
   if (m.state === ST.DEAD && m.restart.kind === 1) freeKickCall(r, m, ny);
 }
@@ -776,9 +770,7 @@ function penAt(pk, t, k) { return k < PK_HIST ? pk.hist[t * PK_HIST + k] : -1; }
 // when the STATS PAGE setting is OFF: no page 1 and no hint). cont (a SUMMER CUP match): the
 // verdict as its mode, the one career prompt ENTER - CONTINUE (no rematch). Online (mode 'online'
 // on the host, 'guest' on the guest): versus reads as 2P (<NAME> WIN!), co-op (team 0 has a second
-// human, m.teams[0].h2) as 1P (YOU WIN! / YOU LOSE), with the online prompts. A quick match
-// (PLAY NOW, mode 'quick'): as 1P, GOLDEN GOAL under the score when one decided it, and the
-// prompts ENTER - PLAY AGAIN / ESC - TITLE.
+// human, m.teams[0].h2) as 1P (YOU WIN! / YOU LOSE), with the online prompts.
 export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont) {
   const time = scene.clock;
   const info = m.info || TEAM_INFO;
@@ -795,7 +787,6 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont
   const shot = a === b && pens0 >= 0 && pens1 >= 0 && pens0 !== pens1;
   const coop = m.teams[0].h2.ctrl !== null;
   const versus = mode === '2p' || ((mode === 'online' || mode === 'guest') && !coop);
-  if (m.golden && a !== b) labelC(r, 'GOLDEN GOAL', cx, 71, C.YELLOW, 1);     // (a quick match)
   if (shot) {
     labelC(r, 'PENALTIES', cx, 71, C.CHALK, 1);
     if (versus) {
@@ -816,7 +807,7 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont
     else if (mine > theirs) labelC(r, 'YOU WIN!', cx, 76, C.YELLOW, 2);
     else labelC(r, 'YOU LOSE', cx, 76, C.SALMON, 2);
   } else if (a === b) labelC(r, 'DRAW', cx, 76, C.CHALK, 2);
-  else if (mode === '1p' || mode === 'quick' || mode === 'coop' || coop) labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
+  else if (mode === '1p' || mode === 'coop' || coop) labelC(r, a > b ? 'YOU WIN!' : 'YOU LOSE', cx, 76, a > b ? C.YELLOW : C.SALMON, 2);
   else {
     // "<NAME> WIN!" drawn in two parts, laid out exactly as labelC would the joined string.
     // Mirror match (same club both sides): the code can't tell them apart, so say P1 / P2.
@@ -847,12 +838,6 @@ export function drawResult(r, m, mode, scene, side, pens0, pens1, page, st, cont
     labelC(r, 'ESC - LEAVE', cx, 139, C.STEEL, 1);
     hitKeyC('ENTER - REMATCH', cx, 128, UI_OK);
     hitKeyC('ESC - LEAVE', cx, 139, HIT_ESC);
-  } else if (mode === 'quick') {
-    // PLAY NOW: the same club and format against a new opponent
-    if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - PLAY AGAIN', cx, 128, C.WHITE, 1);
-    labelC(r, 'ESC - TITLE', cx, 139, C.STEEL, 1);
-    hitKeyC('ENTER - PLAY AGAIN', cx, 128, UI_OK);
-    hitKeyC('ESC - TITLE', cx, 139, HIT_ESC);
   } else {
     if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - REMATCH', cx, 128, C.WHITE, 1);
     labelC(r, 'ESC - TITLE', cx, 139, C.STEEL, 1);
@@ -947,11 +932,6 @@ function drawStatsPage(r, m, mode, st, time, cont) {
   }
   if (mode === 'career' || cont) {
     if (Math.floor(time * 2) & 1) labelC(r, 'ENTER - CONTINUE', cx, yc, C.WHITE, 1);
-  } else if (mode === 'quick') {
-    // "ENTER - PLAY AGAIN  ESC - TITLE", the first part blinking
-    const x = Math.round(cx - 31 * 3);
-    if (Math.floor(time * 2) & 1) label(r, 'ENTER - PLAY AGAIN', x, yc, C.WHITE, 1);
-    label(r, 'ESC - TITLE', x + 20 * 6, yc, C.STEEL, 1);
   } else {
     // "ENTER - REMATCH   ESC - TITLE", the first part blinking
     const x = Math.round(cx - 29 * 3);
@@ -982,12 +962,12 @@ export function drawToast(r, s) {
 // -> SCREEN EFFECTS. The line 5-A-SIDE UNDER THE LIGHTS went in 8.0, to make room for rows.)
 const TITLE_TOP = 78, TITLE_BOT = 170, TITLE_PITCH = 8;
 // The layout for the rows drawn now (set once, and again by setTitleRows; never per frame).
-const TL = { rows: TITLE_ROWS, n: 0, diff: -1, now: -1, top: 0, h: 0, y0: 0, rule: 0 };
+const TL = { rows: TITLE_ROWS, n: 0, diff: -1, top: 0, h: 0, y0: 0, rule: 0 };
 function titleLayout(rows) {
   const n = rows.length, h = n * TITLE_PITCH + 25;
   TL.rows = rows; TL.n = n; TL.h = h;
-  TL.diff = -1; TL.now = -1;
-  for (let i = 0; i < n; i++) { if (rows[i].id === 'diff') TL.diff = i; if (rows[i].id === 'now') TL.now = i; }
+  TL.diff = -1;
+  for (let i = 0; i < n; i++) if (rows[i].id === 'diff') TL.diff = i;
   TL.top = TITLE_TOP + Math.max(0, (TITLE_BOT - TITLE_TOP - h) >> 1);
   TL.y0 = TL.top + 3;
   TL.rule = TL.y0 + n * TITLE_PITCH + 1;
@@ -996,10 +976,6 @@ titleLayout(TITLE_ROWS);
 // Debug / tests only: draw these rows ([{ id, label }]) instead of TITLE_ROWS (null: back to
 // them), to see the panel with more or fewer rows. The cursor (main.js) still walks TITLE_ROWS.
 export function setTitleRows(rows) { titleLayout(rows || TITLE_ROWS); }
-// The PLAY NOW row's format (src/quick.js FORMATS label: 5V5, 3V3), set by main.js at boot and on
-// every change (never per frame).
-let titleNow = '5V5';
-export function setTitleNow(label) { titleNow = typeof label === 'string' && label ? label : '5V5'; }
 
 export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
   const time = scene.clock;
@@ -1018,15 +994,7 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
     hitRow(47, y - 1, 226, 8, sel, 0);
     const tint = sel ? C.WHITE : C.STEEL;
     const s = rows[i].label;
-    if (i === TL.now) {
-      // PLAY NOW: 5V5, the format in LIME; LEFT / RIGHT change it (the arrows as the DIFFICULTY row's)
-      const w = (s.length + 2 + titleNow.length) * 6;
-      const x = Math.round(cx - w / 2);
-      label(r, s, x, y, tint, 1);
-      label(r, ':', x + s.length * 6, y, tint, 1);
-      label(r, titleNow, x + (s.length + 2) * 6, y, C.LIME, 1);
-      if (sel) { label(r, '<', x - 12, y, C.YELLOW, 1); label(r, '>', x + w + 6, y, C.YELLOW, 1); }
-    } else if (i !== TL.diff) {
+    if (i !== TL.diff) {
       labelC(r, s, cx, y, tint, 1);
       // the arrows at their old places, moved out for a label longer than TOURNAMENT
       const hw = s.length * 3;

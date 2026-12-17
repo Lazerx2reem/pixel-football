@@ -363,35 +363,5 @@
   "hash": "5a1e5c91",
   "score": "1-3",
   "ticks": 12588
- },
- "quick/1v1/1p": {
-  "hash": "91255fb5",
-  "score": "1-12",
-  "ticks": 11061
- },
- "quick/3v3/1p": {
-  "hash": "80d22e27",
-  "score": "0-12",
-  "ticks": 10881
- },
- "quick/5v5/1p": {
-  "hash": "9ccf0d0d",
-  "score": "1-3",
-  "ticks": 8609
- },
- "quick/1v1/demo": {
-  "hash": "f763a9bf",
-  "score": "0-1",
-  "ticks": 7969
- },
- "quick/3v3/demo": {
-  "hash": "a58a71c2",
-  "score": "1-1",
-  "ticks": 16448
- },
- "small/3v3/2p": {
-  "hash": "9333a48e",
-  "score": "3-4",
-  "ticks": 13280
  }
 }

@@ -452,7 +452,7 @@ function validRecords(x) {
   const lv = { v: 1, music: 0 };
   for (let i = 0; i < 12; i++) S.cycleSetting(lv, 'music', -1);
   const lvLow = lv.music; S.cycleSetting(lv, 'music', -1, true);
-  s1.difficulty = 4; s1.quickFormat = 1; s1.quickClub = 9; s1.diffChosen = true; s1.quickWon = true;
+  s1.difficulty = 4;
   const ok2 = S.storeSettings(st, s1);
   const sb = S.loadSettings(st);
   const decs = ['{"v":1}', '{"v":1,"commentary":false}', '{"v":2,"commentary":true}', '{"v":1,"commentary":"no"}', '{"v":1,"x":1}', '[]', 'null', '{"v":1,"statsPage":"off","commentary":true}', '{',
@@ -461,28 +461,23 @@ function validRecords(x) {
     '{"v":1,"weather":"snow"}', '{"v":1,"weather":"SNOW"}', '{"v":1,"weather":"fog"}',
     '{"v":1,"music":0,"effects":10,"crowd":3}', '{"v":1,"music":11}', '{"v":1,"crowd":-1}', '{"v":1,"effects":5.5}', '{"v":1,"music":"6"}',
     '{"v":1,"vibration":false}', '{"v":1,"vibration":"off"}', '{"v":1,"fouls":false}', '{"v":1,"fouls":1}',
-    '{"v":1,"screenFx":false}', '{"v":1,"screenFx":"off"}',
-    '{"v":1,"quickFormat":2,"quickClub":15,"diffChosen":true,"quickWon":true}', '{"v":1,"quickFormat":3}', '{"v":1,"quickClub":16}', '{"v":1,"quickClub":-2}',
-    '{"v":1,"diffChosen":1}', '{"v":1,"quickWon":"yes"}', '{"v":1,"quickClub":0}'];
+    '{"v":1,"screenFx":false}', '{"v":1,"screenFx":"off"}'];
   const dres = decs.map((d) => S.decodeSettings(d));
-  const base = { v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, drawPens: false, replays: true, weather: 'random', music: 6, effects: 8, crowd: 8, vibration: true, fouls: true, screenFx: true, difficulty: 2,
-    quickFormat: 0, quickClub: -1, diffChosen: false, quickWon: false };
+  const base = { v: 1, commentary: true, statsPage: 'auto', autoSwitch: true, drawPens: false, replays: true, weather: 'random', music: 6, effects: 8, crowd: 8, vibration: true, fouls: true, screenFx: true, difficulty: 2 };
   const D = (o) => JSON.stringify(Object.assign({}, base, o));
   check('settings', same(s0, base) &&
-    same(s1, { v: 1, commentary: false, statsPage: 'off', autoSwitch: false, drawPens: true, replays: false, weather: 'windy', music: 5, effects: 10, crowd: 0, vibration: false, fouls: false, screenFx: false, difficulty: 4,
-      quickFormat: 1, quickClub: 9, diffChosen: true, quickWon: true }) &&
+    same(s1, { v: 1, commentary: false, statsPage: 'off', autoSwitch: false, drawPens: true, replays: false, weather: 'windy', music: 5, effects: 10, crowd: 0, vibration: false, fouls: false, screenFx: false, difficulty: 4 }) &&
     ok2 && same(sb, s1) && lvLow === 0 && lv.music === 10 &&
     same(dres.map((x) => (x ? JSON.stringify(x) : null)), [JSON.stringify(s0), D({ commentary: false }), null, null, null, null, null,
       D({ statsPage: 'off' }), null, D({ autoSwitch: false, difficulty: 0 }), null, null, null, D({ drawPens: true }), null, D({ replays: false }), null,
-      D({ weather: 'snow' }), null, null, D({ music: 0, effects: 10, crowd: 3 }), null, null, null, null, D({ vibration: false }), null, D({ fouls: false }), null, D({ screenFx: false }), null,
-      D({ quickFormat: 2, quickClub: 15, diffChosen: true, quickWon: true }), null, null, null, null, null, D({ quickClub: 0 })]) &&
+      D({ weather: 'snow' }), null, null, D({ music: 0, effects: 10, crowd: 3 }), null, null, null, null, D({ vibration: false }), null, D({ fouls: false }), null, D({ screenFx: false }), null]) &&
     S.SETTING_ROWS.map((r) => r.key).join() === 'commentary,statsPage,autoSwitch,drawPens,replays,weather,music,effects,crowd,vibration,fouls,screenFx' &&
     S.SETTINGS_SCREEN.map((r) => r.label).join() === 'COMMENTARY,STATS PAGE,AUTO-SWITCH,SHOOT-OUTS,REPLAYS,WEATHER,MUSIC,EFFECTS,CROWD,VIBRATION,FOULS,SCREEN EFFECTS,CONTROLS' &&
     same(S.loadSettings(thrower), s0) && S.storeSettings(thrower, s1) === false && S.SETTINGS_KEY === 'floodlight-fives.settings.v1',
     'defaults ON / AUTO / AUTO-SWITCH ON / SHOOT-OUTS OFF / REPLAYS ON / WEATHER RANDOM / MUSIC 6 / EFFECTS 8 / CROWD 8 / VIBRATION ON / FOULS ON / SCREEN EFFECTS ON / difficulty NORMAL (2); ' +
     'LEFT/RIGHT cycle (WEATHER LEFT wraps to WINDY; a volume stops at 0 and 10, ENTER wraps 10 -> 0); ' +
     'strict decode (a missing known key takes its default, so saves from before AUTO-SWITCH, SHOOT-OUTS, REPLAYS, WEATHER, the volumes, VIBRATION, FOULS, SCREEN EFFECTS and the difficulty load; ' +
-    'weather random/clear/rain/snow/windy only; volumes whole 0..10 only); difficulty 0..4 only; PLAY NOW: quickFormat 0..2, quickClub -1..15, diffChosen / quickWon booleans (defaults 0, -1, false, false); the screen lists CONTROLS last; blocked storage -> defaults, store false');
+    'weather random/clear/rain/snow/windy only; volumes whole 0..10 only); difficulty 0..4 only; the screen lists CONTROLS last; blocked storage -> defaults, store false');
   // settings fuzz: never throws
   const rng = new Rng(77); let threw = 0;
   for (let k = 0; k < 2000; k++) {
@@ -493,8 +488,7 @@ function validRecords(x) {
       const x = S.decodeSettings(a.join(''));
       const lvl = (v) => Number.isInteger(v) && v >= 0 && v <= 10;
       if (x && !(x.v === 1 && [true, false].includes(x.commentary) && ['auto', 'off'].includes(x.statsPage) && [true, false].includes(x.autoSwitch) && [true, false].includes(x.drawPens) && [true, false].includes(x.replays) &&
-        lvl(x.music) && lvl(x.effects) && lvl(x.crowd) && [true, false].includes(x.vibration) && [true, false].includes(x.fouls) && [0, 1, 2, 3, 4].includes(x.difficulty) &&
-        [0, 1, 2].includes(x.quickFormat) && Number.isInteger(x.quickClub) && x.quickClub >= -1 && x.quickClub <= 15 && [true, false].includes(x.diffChosen) && [true, false].includes(x.quickWon))) threw++;
+        lvl(x.music) && lvl(x.effects) && lvl(x.crowd) && [true, false].includes(x.vibration) && [true, false].includes(x.fouls) && [0, 1, 2, 3, 4].includes(x.difficulty))) threw++;
     } catch (e) { threw++; }
   }
   check('settings-fuzz', threw === 0, '2000 mutated settings: never throws, never returns a bad value');

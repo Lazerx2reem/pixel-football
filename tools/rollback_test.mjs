@@ -2,7 +2,7 @@
 //   1. the state codec (src/online/state.js): every field of the match graph saved and restored
 //      (each leaf perturbed in turn), and the save / restore round trip on many seeds and every
 //      mode the fingerprint covers (normal, 2P, pens, fouls, celebrations, subs, co-op, tactics,
-//      fatigue, weather, the cage, quick matches 3V3 and 1V1), into the same match and into another built alike;
+//      fatigue, weather, the cage), into the same match and into another built alike;
 //      and the hidden-class rule (a restored match keeps the maps of a twin stepped without it);
 //   2. the rollback session (src/online/rollback.js): two peers through a fake link (5-150 ms,
 //      jitter, frame jitter, one run with arrivals reordered) with seeded human inputs, in versus,
@@ -38,7 +38,7 @@ function check(name, ok, detail) {
 // parts or m.ev); for each number, boolean or reference it perturbs the value, checks the saved
 // state changes, restores the unperturbed save and checks the value is back.
 const CONST = new Set([
-  'm.mode', 'm.difficulty', 'm.pens', 'm.feel', 'm.cage', 'm.stamina', 'm.drill', 'm.small', 'm.quick', 'm.info', 'm.ev', 'm.cele.on',
+  'm.mode', 'm.difficulty', 'm.pens', 'm.feel', 'm.cage', 'm.stamina', 'm.drill', 'm.info', 'm.ev', 'm.cele.on',
   'p.team', 'p.role', 'p.idx', 'p.gi', 't.idx', 't.ctrl', 't.skill', 't.players', 'h.ctrl',
   'tac.sets', 'b.n', 'b.spd', 'b.aim', 'b.pow', 'b.pas', 'b.tak', 'b.sheet', 'b.pos', 'b.name', 'b.label', 'b.calls',
   'm.pname', 'm.teams', 'm.players',

@@ -5,8 +5,7 @@
 // `stamina` and `tactics`), goal celebrations (v: the opt-in `celebrate`) and substitutions (w:
 // the opt-in `bench`), the team AI (x: loose balls, support runs, holding the back), the keeper's
 // distribution (y), deterministic math (z: no engine-approximated Math in anything that feeds a
-// match; src/sim/dmath.js against Math.*), the keeper's rush and lob read, RUSH KEEPER (aa) and
-// quick matches (ab: the opt-in `small` and `quick`).
+// match; src/sim/dmath.js against Math.*) and the keeper's rush and lob read, RUSH KEEPER (aa).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -21,7 +20,7 @@ import { createStateCodec } from '../src/online/state.js';
 import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
 import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
 import { ST, PS, EV, ACT, PSTAT, PSTAT_N, FRAME, oppGoalX, ownGoalX, inOwnArea } from '../src/sim/defs.js';
-import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R, STAMINA, TACTIC, PROFILE_KEYS, SUBS, MATCH, CELEBRATE, QUICK } from '../src/config.js';
+import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R, STAMINA, TACTIC, PROFILE_KEYS, SUBS, MATCH, CELEBRATE } from '../src/config.js';
 import { readFileSync } from 'node:fs';
 import { tacticProfiles, MAP, teamSetup, tacticOf } from '../src/career/model.js';
 import * as Teams from '../src/teams/teams.js';
@@ -132,8 +131,8 @@ function drivePadsT(ps) {
   const r = spawnSync(process.execPath, [resolve(ROOT, 'tools/sim_fingerprint.mjs')], { encoding: 'utf8' });
   const line = (r.stdout || '').trim().split('\n').pop();
   // the 34 original cases plus 6 with autoSwitch on, 4 with weather on, 5 with feel on, 5 co-op,
-  // 3 cage, 5 fouls, 2 start, 5 fatigue / tactics, 4 substitutions and 6 quick / small, appended
-  report('a', r.status === 0 && /^79\/79 cases identical/.test(line), `fingerprint: ${line}`);
+  // 3 cage, 5 fouls, 2 start, 5 fatigue / tactics and 4 substitutions, appended
+  report('a', r.status === 0 && /^73\/73 cases identical/.test(line), `fingerprint: ${line}`);
 }
 
 // ---- (b) neutral career == demo ---------------------------------------------
@@ -4040,268 +4039,6 @@ function drivePro(m, team, pro, slot, st) {
       `rollback codec: rush ${before} saved, scrambled and restored as ${after}; plays on identically to its twin for 240 ticks (${same})`);
   }
   report('aa', ok, `keeper rush, lob read, RUSH KEEPER: ${R.join('; ')}`);
-}
-
-// ---- (ab) quick matches: small 3V3 / 1V1 and quick (docs/specs/phase8-1-quick-matches.md) ---------
-// Every trap the spec lists: the refusals; the parked players never touched (after every kick-off,
-// every restart, free kick, penalty and the shoot-out: still p.off at the park spot, never the
-// ball's owner, a pass's target, a free kick's or penalty's taker, a keeper's receiver or a human's
-// selection); the shoot-out's takers (1V1 the same man, 3V3 slots 3 and 1); a 1V1 outfielder's pass
-// with no one to take it (the knock ahead), the AI never passing to its keeper there; free kicks
-// with a wall of one or two and fk.last in 1V1; golden goal (play goes on, a whistle, QUICK.golden
-// s, the next goal ends it after its celebration with no kick-off, level again: the shoot-out);
-// goal minutes 1..90 (a golden goal 90); a penalty in flight at 0:00 played out first; no NaN;
-// deterministic; small 0 the same as no small.
-{
-  const R = [];
-  let ok = true;
-  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
-  const F0 = { ...FOUL };
-  const ON = (m, p) => ((QUICK.on[m.small] >> p.idx) & 1) === 1;
-  // the invariant, after every step: -> a count of breaches (and the first one's text in bad[0])
-  const bad = [];
-  const watch = (m) => {
-    const fail = (t) => { if (bad.length < 3) bad.push(`tick ${m.tick} state ${m.state}: ${t}`); };
-    for (const p of m.players) {
-      if (ON(m, p)) { if (p.off) fail(`on player ${p.gi} off`); continue; }
-      if (!p.off || p.x !== -400 || p.y !== -400) fail(`parked ${p.gi} at ${p.x},${p.y} off ${p.off}`);
-      if (m.ball.owner === p) fail(`parked ${p.gi} on the ball`);
-      if (m.passTarget === p) fail(`a pass to parked ${p.gi}`);
-      if (m.fk !== null && m.fk !== undefined && m.fk.taker === p) fail(`parked ${p.gi} takes a free kick`);
-      if (m.pk !== null && (m.state === ST.PENS || m.state === ST.PENALTY) && (m.pk.taker === p || m.pk.keeper === p)) fail(`parked ${p.gi} in a penalty`);
-      if (p.team.selected === p.idx && p.team.ctrl !== null) fail(`parked ${p.gi} selected`);
-      for (const q of m.players) if (q.cmd.passTo === p || q.ai.passTo === p) fail(`${q.gi} aims a pass at parked ${p.gi}`);
-    }
-  };
-  const base = (o) => ({ difficulty: 'normal', quick: true, feel: true, fouls: true, celebrate: true, ...o });
-
-  // refusals
-  {
-    const throws = (o) => { try { createMatch({ difficulty: 'normal', ...o }); return false; } catch (e) { return true; } };
-    const r = [throws({ small: 3 }), throws({ small: 2, ctrl0: makeInputSlot(), ctrl0b: makeInputSlot() }), throws({ small: 1, lock: [3, -1], ctrl0: makeInputSlot() }),
-      throws({ small: 2, bench: [[], []] }), throws({ small: 1, drill: { kind: 'x' } }), throws({ quick: true, drill: { kind: 'x' } }),
-      throws({ quick: true, start: { half: 2 } })];
-    const fine = [!throws({ small: 0 }), !throws({ small: null }), !throws({ small: 1 }), !throws({ small: 2, quick: true })];
-    need(r.every(Boolean) && fine.every(Boolean), `refused: small 3, small with co-op, lock mode, a bench, a drill; quick with a drill or a second-half start (${r.join(' ')}); allowed: small 0 / null / 1, small with quick (${fine.join(' ')})`);
-  }
-  // small 0 and null are no small at all; quick off is no quick (whole matches, the same hash)
-  {
-    const h = [{}, { small: 0 }, { small: null }, { quick: false }].map((x) => play(createMatch({ mode: 'demo', difficulty: 'normal', seed: 8101, fouls: true, ...x })));
-    need(h.every((v) => v === h[0]), `small 0 / null and quick false play the same match as without them (${h.length} hashes equal)`);
-  }
-
-  // whole quick matches: 1V1 and 3V3, CPU v CPU and a scripted human (auto-switch on), fouls on
-  {
-    let n = 0, golden = 0, so = 0, goals = 0, minBad = 0, gMin = 0, keeperPass = 0, selBad = 0, noShot = 0, loose = 0, pkTk = 0, fkN = 0, fkLast = 0;
-    const takers = [new Set(), new Set(), new Set()];
-    const hashes = [];
-    for (const small of [1, 2]) {
-      for (let s = 0; s < 6; s++) {
-        const pad = makeInputSlot(), human = s >= 3;
-        const ps = [{ s: 8201 + s * 37, hold: 0, slot: pad }];
-        const m = createMatch(base({ mode: human ? '1p' : 'demo', seed: 8301 + s * 7919 + small, small, ctrl0: human ? pad : undefined, autoSwitch: [true, false] }));
-        watch(m);
-        let sawGolden = false, lastPkN = -1, looseT = 0, wasFk = false, fkTaker = null;
-        const has = [0, 0];
-        let guard = 0;
-        while (!matchOver(m) && guard++ < 60 * 400) {
-          if (human) drivePadsT(ps);
-          stepMatch(m);
-          watch(m);
-          if (m.golden) sawGolden = true;
-          if (m.state === ST.PLAY && m.ball.owner === null) { looseT += DT; if (looseT > 8) loose++; } else looseT = 0;
-          if (m.state === ST.PLAY && m.ball.owner !== null) has[m.ball.owner.team.idx]++;
-          if (small === 1) for (const p of m.players) if (!p.keeper && p.cmd.passTo !== null && p.cmd.passTo.keeper) keeperPass++;
-          if (human && (m.teams[0].selected === undefined || !ON(m, m.teams[0].players[m.teams[0].selected]))) selBad++;
-          if (m.state === ST.PENS && m.pk.n !== lastPkN && m.pk.phase === PK.AIM) { lastPkN = m.pk.n; takers[small].add(`${m.pk.kt}:${m.pk.taker.idx}`); }
-          if (m.state === ST.PENALTY && m.pk.taker !== null && !ON(m, m.pk.taker)) pkTk++;
-          const isFk = m.state === ST.DEAD && m.restart.kind === 1 && m.fk.phase === 2;
-          if (isFk) fkTaker = m.fk.taker;
-          if (wasFk && m.state === ST.PLAY) { fkN++; if (small === 1 ? m.fk.last !== null : m.fk.last !== fkTaker) fkLast++; }
-          wasFk = isFk;
-          if (!finite(m)) nanSeen++;
-        }
-        n++;
-        if (sawGolden) golden++;
-        if (m.pensDone) so++;
-        if (!human && (m.shots[0] + m.shots[1] === 0 || Math.min(has[0], has[1]) < 0.15 * (has[0] + has[1]))) noShot++;
-        const gl = m.glog;
-        goals += gl.n;
-        for (let k = 0; k < gl.n; k++) {
-          if (gl.min[k] < 1 || gl.min[k] > 90 || (k > 0 && gl.min[k] < gl.min[k - 1])) minBad++;
-          if (sawGolden && k === gl.n - 1 && !m.pensDone) { gMin++; if (gl.min[k] !== 90) minBad++; }
-        }
-        hashes.push(hashState(1, m));
-      }
-    }
-    // determinism: the first 1V1 and 3V3 CPU matches again
-    const again = [1, 2].map((small) => { const m = createMatch(base({ mode: 'demo', seed: 8301 + small, small, autoSwitch: [true, false] })); let g = 0; while (!matchOver(m) && g++ < 60 * 400) stepMatch(m); return hashState(1, m); });
-    need(bad.length === 0, `${n} whole quick matches (1V1, 3V3; CPU v CPU and a scripted human; fouls, celebrations): the parked players never moved, never on the ball, never a pass's target or a keeper's receiver, never a taker, never selected (${bad.join(' | ') || 'none'})`);
-    // a shoot-out in each format (level at the end of golden goal), the takers of every kick
-    for (const small of [1, 2]) {
-      const m = createMatch(base({ mode: 'demo', seed: 8351 + small, small }));
-      let g = 0;
-      while (m.state !== ST.PLAY && g++ < 600) { stepMatch(m); watch(m); }
-      m.time = DT / 2; stepMatch(m); watch(m);
-      m.time = DT / 2; stepMatch(m); watch(m);
-      let lastPkN = -1;
-      g = 0;
-      while (!matchOver(m) && g++ < 60 * 200) {
-        stepMatch(m); watch(m);
-        if (m.state === ST.PENS && m.pk.n !== lastPkN && m.pk.phase === PK.AIM) { lastPkN = m.pk.n; takers[small].add(`${m.pk.kt}:${m.pk.taker.idx}`); }
-      }
-      if (m.pensDone) so++;
-    }
-    need(takers[1].size === 2 && [...takers[1]].every((t) => t.endsWith(':3')) && [...takers[2]].every((t) => /:(3|1)$/.test(t)) && takers[2].size === 4 && so >= 2,
-      `${so} shoot-outs: 1V1 takers ${[...takers[1]].join(' ')} (slot 3 only), 3V3 ${[...takers[2]].join(' ')} (slots 3 and 1)`);
-    need(golden > 0 && minBad === 0 && gMin > 0, `${goals} goals, minutes 1..90 in order (${minBad} bad); golden goal in ${golden}/${n}, ${gMin} golden goals read 90`);
-    need(keeperPass === 0, `1V1: an outfielder never passes to his keeper (${keeperPass} ticks)`);
-    need(selBad === 0, `a human's selection always on the pitch, auto-switch on (${selBad} ticks)`);
-    need(noShot === 0 && loose === 0, `every CPU v CPU match has shots and each side the ball 15% of the time or more (${noShot} not); the ball never loose over 8 s in play (${loose} ticks)`);
-    need(pkTk === 0 && fkLast === 0, `penalties taken by players on the pitch (${pkTk} not); ${fkN} free kicks: fk.last null in 1V1, the taker in 3V3 (${fkLast} not)`);
-    need(again[0] === hashes[0] && again[1] === hashes[6], `deterministic: the same 1V1 and 3V3 matches twice (${again[0] === hashes[0]}, ${again[1] === hashes[6]})`);
-  }
-
-  // scenes: a match past its kick-off
-  const live = (o) => {
-    const m = createMatch(base({ mode: 'demo', ...o }));
-    let g = 0;
-    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
-    return m;
-  };
-  // team 0's slot 3 on the ball at (x, y) facing the goal it attacks; team 1's slot 3 sliding into
-  // its back (fouls forced): -> the EV.FOUL tick or -1
-  const foulAt = (m, x, y) => {
-    const t0 = m.teams[0], d = t0.side, c = t0.players[3], s = m.teams[1].players[3];
-    resetPlayer(c, x, y); c.fx = d; c.fy = 0;
-    resetBall(m.ball, x + 3 * d, y); takeBall(m, c);
-    resetPlayer(s, x - 11 * d, y);
-    s.state = PS.SLIDE; s.stateT = 0; s.stateDur = PLAYER.slideTime; s.sdx = d; s.sdy = 0; s.fx = d; s.fy = 0;
-    s.slideV0 = PLAYER.slideV0; s.slideV1 = PLAYER.slideV1; s.slideHit = false; s.slideFoul = false;
-    for (let i = 0; i < 12 && m.state === ST.PLAY; i++) {
-      stepMatch(m); watch(m);
-      for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.FOUL) return i;
-    }
-    return -1;
-  };
-  const FORCE = { front: 1, side: 1, behind: 1, slowMul: 1, missMul: 1, wonMul: 1, standMul: 1, areaMul: 1 };
-  try {
-    Object.assign(FOUL, F0, FORCE, { wonMul: 0, standMul: 0 });
-    // a free kick 100 px from goal: a wall of min(fkWallN, outfielders on) on the line to goal,
-    // the parked players untouched, the kick taken (1V1: a knock ahead), fk.last as it should be
-    const res = [];
-    for (const small of [1, 2]) {
-      const m = live({ seed: 8401 + small, small });
-      const gx = oppGoalX(m.teams[0]), d = m.teams[0].side, x = gx - d * 100, y = FIELD.cy;
-      const a = foulAt(m, x, y);
-      let g = 0, tk = null;
-      while (m.state === ST.DEAD && g++ < 60 * 12) { stepMatch(m); watch(m); if (m.fk.taker !== null) tk = m.fk.taker; if (m.fk.phase === 2 && m.ball.owner !== null) tk = m.ball.owner; }
-      const rx = m.restart.x, ry = m.restart.y;
-      // where the wall stood (sampled at the kick): the fouling side's outfielders fkDist toward goal
-      const rd = Math.hypot(gx - rx, FIELD.cy - ry);
-      res.push({ small, a, kind: m.restart.kind, played: m.state === ST.PLAY, last: m.fk.last, tk, rd });
-    }
-    // the wall itself: set up again and stop at the whistle
-    const walls = [];
-    for (const small of [1, 2]) {
-      const m = live({ seed: 8411 + small, small });
-      const gx = oppGoalX(m.teams[0]), d = m.teams[0].side;
-      foulAt(m, gx - d * 100, FIELD.cy);
-      let g = 0;
-      while (m.state === ST.DEAD && m.fk.phase < 2 && g++ < 60 * 12) { stepMatch(m); watch(m); }
-      for (let i = 0; i < 20; i++) { if (m.state !== ST.DEAD) break; stepMatch(m); watch(m); }
-      const rx = m.restart.x, ry = m.restart.y, rd = Math.hypot(gx - rx, FIELD.cy - ry);
-      const wx = rx + (gx - rx) / rd * FOUL.fkDist, wy = ry + (FIELD.cy - ry) / rd * FOUL.fkDist;
-      let wall = 0;
-      for (const q of m.teams[1].players) if (!q.keeper && !q.off && Math.hypot(q.x - wx, q.y - wy) < PLAYER.radius + 3) wall++;
-      walls.push(wall);
-    }
-    need(res.every((r) => r.a >= 0 && r.played && r.tk !== null && ON({ small: r.small }, r.tk)) &&
-      res[0].last === null && res[1].last === res[1].tk && walls[0] === 1 && walls[1] === Math.min(FOUL.fkWallN, 2) && bad.length === 0,
-      `free kicks 100 px out: a wall of ${walls.join(' / ')} (1V1 / 3V3), taken (${res.map((r) => r.played).join(' / ')}), fk.last ${res[0].last === null ? 'null' : 'set'} in 1V1, the taker in 3V3 (${res[1].last === res[1].tk})`);
-
-    // a penalty in a small match: the taker on the pitch, the parked players untouched; and in flight
-    // at 0:00 it is played out first (in the period, and in golden goal)
-    const flight = [];
-    for (const g0 of [false, true]) {
-      for (const small of [1, 2]) {
-        const m = live({ seed: 8501 + small * 3 + (g0 ? 1 : 0), small });
-        if (g0) { m.time = DT / 2; stepMatch(m); watch(m); }
-        const wasGolden = m.golden;
-        const gx = oppGoalX(m.teams[0]), d = m.teams[0].side;
-        const a = foulAt(m, gx - d * 24, FIELD.cy - 6);
-        let g = 0;
-        while ((m.state === ST.DEAD || m.state === ST.PENALTY) && g++ < 60 * 12) { stepMatch(m); watch(m); }
-        const tkOn = m.pk.taker !== null && ON(m, m.pk.taker);
-        // in flight now (ST.PLAY): the clock to 0:00
-        const inFlight = m.state === ST.PLAY && m.pk.flight;
-        m.time = DT / 2;
-        let endedEarly = false, whistles = 0;
-        g = 0;
-        while (m.pk.flight && g++ < 60 * 4) {
-          stepMatch(m); watch(m);
-          if (m.pk.flight && (m.state === ST.FULLTIME || m.golden !== wasGolden)) endedEarly = true;
-        }
-        // then: a goal (the celebration, then over) or no goal (golden goal starts, or it is over)
-        g = 0;
-        while (m.state !== ST.FULLTIME && !(m.golden && !wasGolden) && g++ < 60 * 10) { stepMatch(m); watch(m); }
-        const after = m.state === ST.FULLTIME ? 'over' : m.golden && !wasGolden ? 'golden' : 'neither';
-        flight.push({ a, tkOn, inFlight, endedEarly, after, wasGolden });
-      }
-    }
-    need(flight.every((f) => f.a >= 0 && f.tkOn && f.inFlight && !f.endedEarly && f.after !== 'neither') && bad.length === 0,
-      `penalties in 1V1 and 3V3 (in the period, then in golden goal): taken by a player on the pitch; in flight at 0:00 the kick is played out first, then ${flight.map((f) => f.after).join(' / ')}`);
-  } finally { Object.assign(FOUL, F0); }
-
-  // golden goal: level at 0:00, play goes on (no stoppage, the ball where it was), a whistle,
-  // QUICK.golden s; the next goal: the celebration, then full time (no kick-off); level again:
-  // the shoot-out
-  {
-    const m = live({ seed: 8601, small: 1 });
-    m.score[0] = m.score[1] = 1;
-    m.time = DT / 2;
-    const bx = m.ball.x, st = m.state;
-    stepMatch(m); watch(m);
-    let wh = 0;
-    for (let k = 0; k < m.ev.n; k++) if (m.ev.type[k] === EV.WHISTLE) wh++;
-    const g1 = m.golden && m.state === ST.PLAY && st === ST.PLAY && Math.abs(m.time - QUICK.golden) < 1e-9 && wh === 1 && Math.abs(m.ball.x - bx) < 6;
-    let g = 0, goalT = -1, kickoff = false, fullT = -1;
-    while (!matchOver(m) && g++ < 60 * 90) {
-      stepMatch(m); watch(m);
-      if (m.state === ST.GOAL && goalT < 0) goalT = m.tick;
-      if (goalT >= 0 && m.state === ST.KICKOFF) kickoff = true;
-      if (m.state === ST.FULLTIME && fullT < 0) fullT = m.tick;
-    }
-    const cel = goalT >= 0 && fullT >= 0 && Math.abs((fullT - goalT) * DT - MATCH.celebrateDelay) < 2 * DT;
-    // level again: a second match at the end of its golden goal
-    const m2 = live({ seed: 8603, small: 2 });
-    m2.time = DT / 2; stepMatch(m2); watch(m2);
-    m2.time = DT / 2; stepMatch(m2); watch(m2);
-    const full2 = m2.state === ST.FULLTIME && m2.pensDue;
-    g = 0;
-    while (!matchOver(m2) && g++ < 60 * 120) { stepMatch(m2); watch(m2); }
-    need(g1 && goalT >= 0 && !kickoff && cel && m.glog.min[m.glog.n - 1] === 90 && full2 && m2.pensDone && m2.pk.winner >= 0 && bad.length === 0,
-      `golden goal: play goes on (${g1}: state PLAY, ${QUICK.golden} s, ${wh} whistle, the ball where it was); the golden goal (${goalT >= 0}) ends it after the celebration (${cel}), no kick-off (${!kickoff}), minute ${m.glog.min[m.glog.n - 1]}; level again: full time and the shoot-out (${full2}, won by ${m2.pk.winner})`);
-  }
-
-  // the 1V1 knock: a human outfielder passing with no one ahead plays it on at QUICK.knock
-  {
-    const pad = makeInputSlot();
-    const m = live({ mode: '1p', seed: 8701, small: 1, ctrl0: pad });
-    const t = m.teams[0], p = t.players[3], d = t.side;
-    resetPlayer(p, FIELD.cx, FIELD.cy); p.fx = d; p.fy = 0;
-    const o = m.teams[1].players[3]; resetPlayer(o, FIELD.cx - d * 60, FIELD.cy + 40);
-    resetBall(m.ball, FIELD.cx + 3 * d, FIELD.cy); takeBall(m, p); t.selected = 3;
-    pad.mx = d; pad.my = 0; pad.pass = true; pad.passPressed = true;
-    let v = 0, tgt = null;
-    for (let i = 0; i < 20; i++) {
-      stepMatch(m); watch(m); pad.passPressed = false; pad.pass = false;
-      if (m.ball.owner === null) { v = Math.hypot(m.ball.vx, m.ball.vy); tgt = m.passTarget; break; }
-    }
-    need(v > QUICK.knock * 0.8 && v < QUICK.knock * 1.15 && m.ball.vx * d > 0 && (tgt === null || !tgt.keeper),
-      `1V1: a pass with no one to take it is a knock ahead at ${v.toFixed(1)} px/s (QUICK.knock ${QUICK.knock}), forward, to no one (${tgt === null})`);
-  }
-  report('ab', ok && nanSeen === 0, `quick matches: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

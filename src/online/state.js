@@ -196,7 +196,7 @@ function saveMatch(m, F, i) {
   F[i++] = m.ctrlTicks[0]; F[i++] = m.ctrlTicks[1]; F[i++] = m.playTicks;
   F[i++] = m.pensDue ? 1 : 0; F[i++] = m.pensDone ? 1 : 0; F[i++] = m.pensScore[0]; F[i++] = m.pensScore[1];
   F[i++] = m.grip; F[i++] = m.speed; F[i++] = m.windX; F[i++] = m.windY;
-  F[i++] = m.golden ? 1 : 0;                                  // (quick matches: was the spare)
+  F[i++] = 0;                                                 // (spare)
   return i;
 }
 function restoreMatch(m, F, i, ps) {
@@ -214,7 +214,7 @@ function restoreMatch(m, F, i, ps) {
   m.ctrlTicks[0] = F[i++]; m.ctrlTicks[1] = F[i++]; m.playTicks = F[i++] | 0;
   m.pensDue = F[i++] !== 0; m.pensDone = F[i++] !== 0; m.pensScore[0] = F[i++] | 0; m.pensScore[1] = F[i++] | 0;
   m.grip = F[i++]; m.speed = F[i++]; m.windX = F[i++]; m.windY = F[i++];
-  m.golden = F[i++] !== 0;
+  i++;
   return i;
 }
 

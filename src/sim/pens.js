@@ -7,8 +7,7 @@
 // Every kick is taken at the right-hand goal (FIELD.x1) so the camera stays put: at each
 // kick's setup the kicking team's side is set to 1 and the keeping team's to -1, so doShoot,
 // inOwnArea and keeperTouch work unchanged. Five kicks each, alternating, then sudden death;
-// takers in PEN_ORDER by player index (a small match: SMALL_ORDER, the outfielders on the pitch
-// only). The match score, goal log, shots, saves and pstat are
+// takers in PEN_ORDER by player index. The match score, goal log, shots, saves and pstat are
 // never changed (scoreGoal is not called; the stats are restored from a snapshot every tick).
 // Penalty practice (a training drill, m.drill.kicks > 0): that many kicks each, alternating,
 // whatever the score, then full time (src/training/logic.js); no drill: as above, unchanged.
@@ -50,9 +49,6 @@ import { sin as dsin, cos as dcos } from './dmath.js';   // never Math.sin etc. 
 import { resetPlayer, resetBall, clearCmd, doShoot, updatePlayer, updateBall, possession, setPiece, releaseKeeper } from './match.js';
 
 export const PEN_ORDER = [3, 4, 2, 1, 0];
-// A small match (m.small, quick matches' 1V1 / 3V3): only the outfielders on the pitch take
-// kicks, in this order (1V1: the same man every time); the parked players never appear.
-const SMALL_ORDER = [null, [3], [3, 1]];
 export const PK = { SETUP: 0, AIM: 1, FLIGHT: 2, RESULT: 3 };
 export const PK_HIST = 40;
 
@@ -108,8 +104,7 @@ function setupKick(m) {
   const pk = m.pk, kt = pk.kt, kick = m.teams[kt], keep = m.teams[1 - kt];
   kick.side = 1; keep.side = -1;
   pk.end = 1;
-  const so = SMALL_ORDER[m.small];
-  const taker = kick.players[so === null ? PEN_ORDER[pk.taken[kt] % 5] : so[pk.taken[kt] % so.length]], keeper = keep.players[0];
+  const taker = kick.players[PEN_ORDER[pk.taken[kt] % 5]], keeper = keep.players[0];
   pk.taker = taker; pk.keeper = keeper;
   pk.phase = PK.SETUP; pk.t = 0; pk.aimY = 0; pk.charge = 0;
   pk.dived = false; pk.started = false; pk.scored = false; pk.saved = false; pk.gkDir = 0; pk.gkAt = 0;
@@ -132,7 +127,7 @@ function setupKick(m) {
     let j = 0;
     for (let i = 0; i < 5; i++) {
       const p = tm.players[i];
-      if (p === taker || p === keeper || p.off) continue;
+      if (p === taker || p === keeper) continue;
       resetPlayer(p, ROW_X + j * ROW_DX, cy + (t === 0 ? -ROW_DY : ROW_DY));
       p.fx = 1; p.fy = 0;
       j++;
@@ -454,7 +449,6 @@ export function startPenalty(m) {
       while (kick.players[ai] === taker) ai++;
       p = kick.players[ai++];
     }
-    if (p.off) continue;                                       // (a small match: he stays parked)
     resetPlayer(p, gx - end * ARC_DX[i], cy + ARC_DY[i]);
     p.fx = end; p.fy = 0;
   }

@@ -5,8 +5,7 @@
 //     drawPens: false | true, replays: true | false,
 //     weather: 'random' | 'clear' | 'rain' | 'snow' | 'windy',
 //     music: 0..10, effects: 0..10, crowd: 0..10, vibration: true | false, fouls: true | false,
-//     screenFx: true | false, difficulty: 0..4, quickFormat: 0..2, quickClub: -1..15,
-//     diffChosen: true | false, quickWon: true | false }
+//     screenFx: true | false, difficulty: 0..4 }
 // drawPens (SHOOT-OUTS, default OFF): a drawn friendly (1 PLAYER / 2 PLAYERS) goes to penalties.
 // replays (REPLAYS, default ON): a replay of every goal in a 1P / 2P / career match.
 // weather (WEATHER, default RANDOM): the weather the match-up (vs) screen starts on for 1 PLAYER
@@ -20,11 +19,7 @@
 // renderer's scanlines and vignette (src/renderer.js fx; the T key toggled them before T
 // became the team key).
 // difficulty is the title's DIFFICULTY row (club matches, 0 ROOKIE .. 4 EXPERT, default 2
-// NORMAL): a stored field with no row on the SETTINGS screen (SETTING_FIELDS). So are the title's
-// PLAY NOW fields (src/quick.js, docs/specs/phase8-1-quick-matches.md): quickFormat (an index into
-// FORMATS: 5V5, 3V3, 1V1; default 0), quickClub (the last club kicked off with as player 1, -1
-// before any: HOLLOWMEAD), diffChosen (a DIFFICULTY was chosen on the title) and quickWon (a quick
-// match won): either ends a newcomer's ROOKIE level in PLAY NOW.
+// NORMAL): a stored field with no row on the SETTINGS screen (SETTING_FIELDS).
 //
 // API:
 //   SETTINGS_KEY = 'floodlight-fives.settings.v1'
@@ -94,10 +89,6 @@ export function rowDefault(r) { return r.def !== undefined ? r.def : r.values[0]
 
 export const SETTING_FIELDS = [
   { key: 'difficulty', values: [0, 1, 2, 3, 4], def: 2 },     // default NORMAL
-  { key: 'quickFormat', values: [0, 1, 2], def: 0 },           // PLAY NOW: 5V5
-  { key: 'quickClub', values: [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], def: -1 },
-  { key: 'diffChosen', values: [false, true], def: false },
-  { key: 'quickWon', values: [false, true], def: false },
 ];
 
 function rowOf(key) {

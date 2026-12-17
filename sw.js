@@ -52,7 +52,6 @@ const FILES = [
   'src/online/ui.js',
   'src/palette.js',
   'src/procgen.js',
-  'src/quick.js',
   'src/records.js',
   'src/renderer.js',
   'src/replay.js',

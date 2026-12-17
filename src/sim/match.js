@@ -5,7 +5,7 @@
 import {
   DT, FIELD, WALL_PAD, BOARD_H, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, AI, FORMATION,
   WORLD_W, WORLD_H, TEAM_INFO, PROFILE_KEYS, PEN, FEEL, FOUL, AREA_R, STAMINA, TACTIC, SUBS, CELEBRATE,
-  TEAMAI, QUICK,
+  TEAMAI,
 } from '../config.js';
 import { Rng } from './rng.js';
 import { sin as dsin, cos as dcos, sinCosAt } from './dmath.js';   // never Math.sin etc. (7.3)
@@ -283,32 +283,11 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        puts every player and the ball back as without it, so whole matches end
 //                        with the same results (only the goal states are longer). m.cele (on
 //                        false: nothing reads the rest). Ignored in a drill.
-//   small      1 | 2     quick matches' 1V1 / 3V3 (docs/specs/phase8-1-quick-matches.md, config
-//                        QUICK): the outfield players a side, on the same pitch (1V1: slots 0 and 3;
-//                        3V3: 0, 1 and 3). The rest are parked for the whole match (p.off, setOff;
-//                        every kick-off parks them again before anything reads them). Penalties
-//                        and the shoot-out are taken by the outfielders on the pitch only (pens.js);
-//                        a 1V1 outfielder's pass with no one to take it is a knock ahead
-//                        (QUICK.knock), his free kick leaves him free to play it again, and the
-//                        AI never passes back to its keeper there. m.small (absent, null or 0: 0,
-//                        all four, and every path is exactly as without it). Refused with co-op
-//                        (ctrl0b), lock mode, a bench or a drill.
-//   quick      bool      one period of halfSeconds (default QUICK.seconds): no half time; level
-//                        at 0:00, golden goal (m.golden: play goes on, EV.WHISTLE, QUICK.golden s
-//                        on the clock, the next goal ends the match after its celebration); level
-//                        again, the shoot-out (quick implies `pens`). A penalty kick in flight at
-//                        0:00 is played out first, in both periods. Goal minutes run 1..90 over
-//                        the period; a golden goal reads 90. m.quick. Refused with a drill or a
-//                        start in the second half.
 // In mode 'career' ctrl0 and ctrl1 are taken as given (normally one of them null).
 export function createMatch(opts) {
   const mode = opts.mode || '1p';
   const diff = opts.difficulty || 'normal';
-  const quick = !!opts.quick;
-  const half = opts.halfSeconds || (quick ? QUICK.seconds : MATCH.halfSeconds);
-  const small = smallOf(opts);
-  if (quick && opts.drill) throw new Error('createMatch: quick has no drill');
-  if (quick && opts.start && opts.start.half === 2) throw new Error('createMatch: quick has no second half');
+  const half = opts.halfSeconds || MATCH.halfSeconds;
   let s0 = 'mate', s1 = diff, c0 = opts.ctrl0 || null, c1 = null;
   if (mode === '2p') { s1 = 'mate'; c1 = opts.ctrl1 || null; }
   else if (mode === 'demo') { s0 = 'normal'; s1 = 'normal'; c0 = null; }
@@ -355,10 +334,7 @@ export function createMatch(opts) {
     playTicks: 0,                   // ticks in PLAY (the denominator for ctrlTicks)
     // Shoot-out (opt-in `pens`): pensDue = level at full time, the shoot-out still to come;
     // pensDone = it was played to a finish; pensScore = its score; pk = its record (pens.js).
-    pens: !!opts.pens || quick, pensDue: false, pensDone: false, pensScore: [0, 0], pk: null,
-    // Quick matches (opt-in `small` / `quick`, see above): small = outfielders a side (0: all
-    // four), quick = one period, golden = the golden goal is on (m.time is its clock)
-    small, quick, golden: false,
+    pens: !!opts.pens, pensDue: false, pensDone: false, pensScore: [0, 0], pk: null,
     // Weather (opt-in `weather`): per-match multipliers, exactly neutral by default.
     grip: D, speed: D, windX: D, windY: D,
     feel: !!opts.feel,              // opt-in `feel` (see above)
@@ -446,43 +422,6 @@ export function createMatch(opts) {
 
 // The match is finished: full time with no shoot-out still to come (or the shoot-out over).
 export function matchOver(m) { return m.state === ST.FULLTIME && !m.pensDue; }
-
-// ---- quick matches (opt-in createMatch `small` / `quick`; config QUICK) -----------------------
-// createMatch's `small`: 0 (absent, null or 0: all four outfielders), 1 or 2; refused where it
-// cannot work (co-op, lock mode, a bench, a drill).
-function smallOf(o) {
-  const s = o.small;
-  if (s === undefined || s === null || s === 0) return 0;
-  if (s !== 1 && s !== 2) throw new Error(`createMatch: bad small ${s} (1 or 2 outfielders a side)`);
-  if (o.ctrl0b) throw new Error('createMatch: small has no co-op (ctrl0b)');
-  if (o.lock && (o.lock[0] !== -1 || o.lock[1] !== -1)) throw new Error('createMatch: small has no lock mode');
-  if (o.bench) throw new Error('createMatch: small has no bench');
-  if (o.drill) throw new Error('createMatch: small has no drill');
-  return s;
-}
-
-// Is slot i (0..4) on the pitch in this match? (Every slot without `small`.)
-export function smallOn(m, i) { return ((QUICK.on[m.small] >> i) & 1) === 1; }
-
-// A small match: everyone not on the pitch parked again (setupKickoff placed them all).
-function parkSmall(m) {
-  for (let i = 0; i < 10; i++) { const p = m.players[i]; if (!smallOn(m, p.idx)) setOff(p, true); }
-}
-
-// The minute now in a quick match (the goal log's): 1..90 over the one period, 90 in golden goal.
-function quickMinute(m) {
-  if (m.golden) return 90;
-  const hs = m.halfSeconds;
-  return Math.min(90, Math.floor((hs - m.time) / hs * 90) + 1);
-}
-
-// Level at 0:00 of a quick match's period: golden goal. Play goes on (no stoppage: the ball, the
-// players, a pass in flight all carry on), with QUICK.golden s on the clock and a whistle.
-function startGolden(m) {
-  m.golden = true;
-  m.time = QUICK.golden;
-  emit(m, EV.WHISTLE, 0, 0, 0);
-}
 
 // ---- drills (opt-in createMatch `drill`; src/training/logic.js drives them) -----------------
 function makeDrill(d) {
@@ -769,7 +708,6 @@ export function queuedFor(m, t, gi) {
 
 // The minute now, as the goal log counts it (1..90).
 function minuteNow(m) {
-  if (m.quick) return quickMinute(m);
   const hs = m.halfSeconds;
   return Math.min(45, Math.floor((hs - m.time) / hs * 45) + 1) + (m.half === 2 ? 45 : 0);
 }
@@ -1005,7 +943,6 @@ function setupKickoff(m, teamIdx) {
     team.perc.x = cx; team.perc.y = cy; team.perc.z = 0; team.perc.vx = 0; team.perc.vy = 0; team.perc.vz = 0;
     team.percDelay = 0; team.seenShot = m.ball.shotId;
   }
-  if (m.small !== 0) parkSmall(m);          // a small match: the rest parked again, now
 }
 
 // ---- kicks ------------------------------------------------------------------
@@ -1150,8 +1087,7 @@ function doPass(m, p) {
   }
 
   if (!t) {
-    // (1V1, m.small 1: an outfielder with no one to take it knocks it ahead into space)
-    kick(m, p, ix, iy, m.small === 1 && !p.keeper ? QUICK.knock : 190, 0, 0);
+    kick(m, p, ix, iy, 190, 0, 0);
     m.shotBy = null;
     return;
   }
@@ -1437,7 +1373,7 @@ function scoreGoal(m, end) {
   if (g.n < 64) {
     const k = g.n, hs = m.halfSeconds;
     g.team[k] = scoring.idx;
-    g.min[k] = m.quick ? quickMinute(m) : Math.min(45, Math.floor((hs - m.time) / hs * 45) + 1) + (m.half === 2 ? 45 : 0);
+    g.min[k] = Math.min(45, Math.floor((hs - m.time) / hs * 45) + 1) + (m.half === 2 ? 45 : 0);
     if (s !== null) {
       g.scorer[k] = s.gi; g.og[k] = 0;
       g.assist[k] = scoring.prevTouch !== null ? scoring.prevTouch.gi : -1;
@@ -1837,8 +1773,7 @@ export function stageFoul(m, pen, ti) {
   resetPlayer(c, x, y); c.fx = dir; c.fy = 0;
   resetBall(b, x + dir * 3, y);
   takeBall(m, c);
-  let s = t1.players[2];
-  if (s.off) s = t1.players[3];          // (a small match: slot 3 is always on)
+  const s = t1.players[2];
   resetPlayer(s, x - dir * 11, y);
   s.state = PS.SLIDE; s.stateT = 0; s.stateDur = PLAYER.slideTime;
   s.sdx = dir; s.sdy = 0; s.fx = dir; s.fy = 0;
@@ -2310,7 +2245,6 @@ function doRestart(m) {
     let bd = 1e9;
     for (let i = 1; i < 5; i++) {
       const p = team.players[i];
-      if (p.off) continue;                  // (a small match's parked players)
       const d = Math.sqrt((p.x - r.x) * (p.x - r.x) + (p.y - r.y) * (p.y - r.y));
       if (d < bd) { bd = d; taker = p; }
     }
@@ -2327,7 +2261,6 @@ function doRestart(m) {
   const opp = m.teams[1 - r.team];
   for (let i = 0; i < 5; i++) {
     const q = opp.players[i];
-    if (q.off) continue;
     q.stealCd = 1.0;
     if (q.state !== PS.NORMAL) { q.state = PS.NORMAL; }
     let dx = q.x - r.x, dy = q.y - r.y;
@@ -2343,16 +2276,12 @@ function doRestart(m) {
   emit(m, EV.WHISTLE, 0, 0, 0);
 }
 
-// The clock reached 0:00 (a penalty kick in flight played out first). A quick match: level in
-// its period, golden goal (play goes on); otherwise full time (level again: the shoot-out).
-// golden: also after a golden goal's celebration (stepMatch ST.GOAL).
 function endHalf(m) {
-  if (m.quick && !m.golden && m.score[0] === m.score[1]) { startGolden(m); return; }
   const b = m.ball;
   if (b.owner !== null) { b.owner.holding = false; b.owner = null; }
   clearPlay(m);
   for (let i = 0; i < 10; i++) { m.players[i].charging = false; m.players[i].charge = 0; }
-  if (m.half === 1 && !m.quick) {
+  if (m.half === 1) {
     m.state = ST.HALFTIME; m.stateT = 0; m.skip = false;
     emit(m, EV.HALF, 0, 0, 0);
   } else {
@@ -2409,7 +2338,6 @@ export function stepMatch(m) {
       simulate(m, dt, false);
       // (celebrate: a longer goal state, for the celebration)
       if (m.stateT >= (m.cele.on ? MATCH.celebrateDelay : MATCH.goalDelay) && m.drill === null) {
-        if (m.golden) { endHalf(m); break; }        // quick: a golden goal ends the match
         if (m.bench !== null) stoppageSubs(m);      // subs: as play restarts
         setupKickoff(m, 1 - m.lastGoalTeam);
       }

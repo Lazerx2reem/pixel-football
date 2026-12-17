@@ -41,35 +41,3 @@ New `npm run measure:quick`: each format at each level, against the scripted cas
 
 ## Checks
 test:engine with new checks for every trap above; fingerprint 73/73 unchanged, then new cases added for small / quick; sim_matches diff; test:rollback; test:records if settings changed; a browser run: boot, ENTER, in a match; each format; golden goal; shoot-out; play again; touch.
-
-## Decisions taken
-- **1V1 is left out of the title row.** It met three of its four targets but not the fourth. Measured by `npm run measure:quick`:
-  - Goals a match: 8.7-10.3.
-  - Shoot-outs: 0-1%.
-  - Win rate: 67 / 65 / 45 / 28 / 3% from ROOKIE to EXPERT, falling.
-  - Matches with no spell over 25 s without a shot: 97 / 99 / 97 / 94 / 97% at 150 matches a level. HARD settled at 94% over 600 matches, below the 95% target.
-
-  The engine keeps `small: 1`, and `__pf.startQuick(2)` plays it. To offer it, set `row: true` on its entry in `src/quick.js` FORMATS.
-- **The 1V1 tuning round** (only when `small` is 1, in `ai.js`):
-  - The lone CPU defender jockeys at a fixed stand-off (QUICK.soloStand, 20 px).
-  - It commits after a fixed gap: QUICK.soloGap 0.5 times the commit draw, without the profile's factor.
-  - A commit lasts QUICK.soloCommit times commitTime (10).
-
-  Before this round the human won 2-15% at every level, and only 50-77% of matches stayed under 25 s without a shot. Jockeying alone held the ball up and the casual human never got into shooting range.
-- **3V3 and 5V5 meet every target.** For 3V3 at NORMAL, 60 matches gave 80% (a miss). 150 a level gave 95 / 79 / 75 / 52 / 43%, and 600 gave EASY 85%, NORMAL 72%. Neither format was tuned.
-- **A 1V1 outfielder's pass with no one to take it** is a knock ahead along his facing at QUICK.knock (70 px/s). A keeper keeps his long hoof.
-- **The keeper in 1V1.** In 1V1 the AI never passes back to its own keeper, from open play or a free kick. A free kick's taker may play it again at once there (`fk.last` stays null): no one else can touch it first.
-- **Who takes the penalties.** Shoot-out and match penalties are taken by outfielders on the pitch only:
-  - 1V1: slot 3 every kick.
-  - 3V3: slots 3 and 1 in turn.
-- **Golden goal.** `quick` implies `pens`, and its period defaults to 120 s (`halfSeconds` still overrides it). Golden goal keeps the match in play:
-  - Nothing is reset. `m.golden` is set, the clock goes to 60 s and EV.WHISTLE sounds.
-  - The golden goal ends the match through `endHalf` after its celebration, with no kick-off.
-- **New match fields.** `m.small` and `m.quick` are constants of the match. `m.golden` is saved in the rollback codec's spare match slot.
-- **The opponent.** It is picked with a mixed hash of the seed, from the clubs within a star. PLAY AGAIN avoids the last opponent when another club is there.
-- **New settings fields:**
-  - `quickFormat`: 0-2, default 0. An index into FORMATS; a stored format that is not on the row reads as 5V5.
-  - `quickClub`: -1 to 15, default -1 (HOLLOWMEAD). Set by every kick-off with player 1 on the home club: a team-picker match or PLAY NOW.
-  - `diffChosen`: set by any DIFFICULTY change on the title.
-  - `quickWon`: set by a quick match won, golden goal or shoot-out included.
-- **Weather and stats.** The weather is the WEATHER setting with a random time of day, never the cage. A parked player is never player of the match; this applies to a challenge's parked players too.

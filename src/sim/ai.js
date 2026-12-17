@@ -8,7 +8,7 @@
 //
 // Nothing here allocates: scratch values live in module-level variables.
 
-import { DT, FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL, TEAMAI, QUICK } from '../config.js';
+import { DT, FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL, TEAMAI } from '../config.js';
 import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
 import { sin as dsin, cos as dcos, exp as dexp, logAt } from './dmath.js';   // never Math.sin etc. (7.3)
 
@@ -37,9 +37,6 @@ const OUT = 23;                  // out: segDist() / nearestOpp() distance
 const GA = 24, GK = 25, WSPD = 26;
 const QSC = 27, QRISK = 28, QOPP = 29;   // out: passScore() - one receiver's score, lane risk, nearest opponent
 let _pass = null;
-// A 1V1 quick match (m.small 1; set by thinkTeam): an outfielder never passes back to his keeper,
-// the only mate he has (he carries it, shoots, or knocks it ahead: match.js doPass).
-let _solo = false;
 // Support roles for this tick (supportRoles; docs/specs/prio-2-team-ai.md 2): the anchor kept
 // back, the runner arriving for the strike, the link offering the short pass (null: none).
 let _anc = null, _run = null, _lnk = null;
@@ -170,13 +167,12 @@ function evalPass(team, opp, p) {
 }
 
 // One team-mate q as a pass target for p: his score -> S[QSC] (-1e9: he cannot be passed to: p
-// himself, not on his feet, parked (p.off), the keeper in 1V1 (_solo), nearer than 22 or further
-// than 235 px), the worst lane risk (0..1,
+// himself, not on his feet, nearer than 22 or further than 235 px), the worst lane risk (0..1,
 // after the lofted pass's discount) -> S[QRISK] and the nearest opponent's distance to him ->
 // S[QOPP].
 function passScore(team, opp, p, q) {
   S[QSC] = -1e9; S[QRISK] = 1; S[QOPP] = 0;
-  if (q === p || q.state !== PS.NORMAL || q.off || (_solo && q.keeper)) return;
+  if (q === p || q.state !== PS.NORMAL) return;
   const side = team.side, own = ownGoalX(team), gx = oppGoalX(team), gy = FIELD.cy;
   const adv = (p.x - own) * side / FIELD.w;
   {
@@ -613,7 +609,7 @@ function roleSpot(team, opp, p, carrier, role) {
     // goal side of their most advanced outfielder, central and leaning to the ball's side
     adv = cadv - TEAMAI.anchorGap + (sk.push - FORMATION.attackPush) * TEAMAI.pushK;
     let od = 1;
-    for (let i = 1; i < 5; i++) { const o = opp.players[i]; const oa = (o.x - own) * side / W; if (oa < od && !o.off) od = oa; }
+    for (let i = 1; i < 5; i++) { const o = opp.players[i]; const oa = (o.x - own) * side / W; if (oa < od) od = oa; }
     if (adv > od - TEAMAI.anchorOpp) adv = od - TEAMAI.anchorOpp;
     adv = Math.min(Math.max(adv, TEAMAI.anchorMin), TEAMAI.anchorMax);
     y = FIELD.cy + (carrier.y - FIELD.cy) * TEAMAI.anchorY;
@@ -814,14 +810,9 @@ function pressCarrier(m, team, p, owner, dt) {
 // (possession() itself is unchanged: within PLAYER.stealR he may nick it). The time between
 // commits (and the stand-off) comes from the profile's aggression and pressDist; it runs
 // faster near our goal and against a carrier standing still, never under FEEL.commitMinWait.
-// 1V1 (_solo, docs/specs/phase8-1-quick-matches.md): the only defender jockeys at a fixed stand-off
-// (QUICK.soloStand) and commits after a fixed gap (QUICK.soloGap x the commit draw, not the
-// profile's: alone, a longer stand-off defended better, so the low levels played harder), for
-// QUICK.soloCommit x commitTime (nearly a press once in: jockeying alone held the ball up for long
-// spells with no shot). The levels differ by everything else in the profile.
 function drawCommit(m, sk, a) {
   const jf = (1 - sk.aggression) * sk.pressDist / FEEL.jfRef;
-  a.comT = (FEEL.commitMin + (FEEL.commitMax - FEEL.commitMin) * m.rng.next()) * (_solo ? QUICK.soloGap : Math.min(Math.max(jf, FEEL.gapMulMin), FEEL.gapMulMax));
+  a.comT = (FEEL.commitMin + (FEEL.commitMax - FEEL.commitMin) * m.rng.next()) * Math.min(Math.max(jf, FEEL.gapMulMin), FEEL.gapMulMax);
   a.jkT = 0;
 }
 
@@ -840,7 +831,7 @@ function jockey(m, team, p, owner, dt) {
     if (dg < FEEL.nearGoal) rate *= FEEL.nearGoalRate;
     if (osp < FEEL.stillSpeed) rate *= FEEL.stillRate;
     a.comT -= dt * rate;
-    if (a.comT <= 0 && a.jkT >= FEEL.commitMinWait) a.comOn = FEEL.commitTime * (_solo ? QUICK.soloCommit : 1);
+    if (a.comT <= 0 && a.jkT >= FEEL.commitMinWait) a.comOn = FEEL.commitTime;
   }
   if (a.comOn > 0) {
     // commit: in at the ball
@@ -850,7 +841,7 @@ function jockey(m, team, p, owner, dt) {
     if (d < 18 && d > 8 && a.slideCd <= 0 && m.rng.next() < sk.slide * dt) slideAt(team, p, owner);
     return;
   }
-  let stand = _solo ? QUICK.soloStand : FEEL.standK * (1 - sk.aggression) * sk.pressDist;
+  let stand = FEEL.standK * (1 - sk.aggression) * sk.pressDist;
   if (dg < FEEL.nearGoal) stand *= FEEL.standNearGoal;
   stand = Math.min(Math.max(stand, FEEL.standMin), FEEL.standMax);
   S[TX] = pc.x + owner.vx * lead + (dxg / dg) * stand;
@@ -921,7 +912,6 @@ export function thinkTeam(m, team, dt) {
   const b = m.ball, sk = team.skill, rng = m.rng, side = team.side;
   const opp = m.teams[1 - team.idx];
   S[GA] = BALL.rollDecel * m.grip; S[GK] = BALL.groundDrag * m.grip; S[WSPD] = m.speed;
-  _solo = m.small === 1;
   perceive(m, team, dt);
   const pc = team.perc;
   const owner = b.owner;

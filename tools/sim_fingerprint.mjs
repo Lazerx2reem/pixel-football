@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMatch, stepMatch, makeInputSlot, setTactic, queueSub, matchOver } from '../src/sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, setTactic, queueSub } from '../src/sim/match.js';
 import { ST } from '../src/sim/defs.js';
 import { AI } from '../src/config.js';
 import { conditions } from '../src/weather.js';
@@ -132,11 +132,9 @@ function run(c, cel) {
   if (c.start) opts.start = c.start;
   if (c.bench === 'plain') opts.bench = Teams.plainBench();
   if (c.lock) opts.lock = c.lock;
-  if (c.small) opts.small = c.small;
-  if (c.quick) opts.quick = true;
   const m = createMatch(opts);
   let h = 2166136261, guard = 0, outside = 0, goalTicks = 0;
-  while (!matchOver(m)) {             // (a quick match's shoot-out included: FULLTIME with pensDue)
+  while (m.state !== ST.FULLTIME) {
     if (m.state === ST.HALFTIME && (c.seed & 1)) m.skip = true;
     const held = cel !== undefined && m.state === ST.GOAL;      // --celebrate: pads still in the goal state
     if (c.mode !== 'demo' && !held) { drive(p0); if (c.mode === '2p' || c.coop) drive(p1); }
@@ -217,14 +215,6 @@ cases.push({ id: 'subs/club', mode: '1p', difficulty: 'normal', seed: 10401, fee
 cases.push({ id: 'subs/1p', mode: '1p', difficulty: 'hard', seed: 10433, feel: true, fouls: true, stamina: true, tactics: true, bench: 'plain', subAt: [[4000, 0, 3, 12]] });
 cases.push({ id: 'subs/coop', mode: '1p', difficulty: 'normal', seed: 10459, feel: true, coop: true, stamina: true, tactics: true, bench: 'plain', subAt: [[7000, 0, 0, 10]] });
 cases.push({ id: 'subs/lock', mode: '1p', difficulty: 'normal', seed: 10487, feel: true, fouls: true, stamina: true, bench: 'plain', lock: [3, -1] });
-// quick matches (docs/specs/phase8-1-quick-matches.md): the opt-in small (1V1, 3V3) and quick (one
-// period, golden goal, the shoot-out), as src/main.js startQuick plays them, and small alone
-cases.push({ id: 'quick/1v1/1p', mode: '1p', difficulty: 'normal', seed: 10501, feel: true, fouls: true, autoSwitch: [true, false], small: 1, quick: true });
-cases.push({ id: 'quick/3v3/1p', mode: '1p', difficulty: 'hard', seed: 10513, feel: true, fouls: true, autoSwitch: [true, false], small: 2, quick: true });
-cases.push({ id: 'quick/5v5/1p', mode: '1p', difficulty: 'easy', seed: 10529, feel: true, fouls: true, autoSwitch: [true, false], quick: true });
-cases.push({ id: 'quick/1v1/demo', mode: 'demo', difficulty: 'normal', seed: 10531, fouls: true, small: 1, quick: true });
-cases.push({ id: 'quick/3v3/demo', mode: 'demo', difficulty: 'normal', seed: 10559, fouls: true, small: 2, quick: true });
-cases.push({ id: 'small/3v3/2p', mode: '2p', difficulty: 'normal', seed: 10567, feel: true, small: 2 });
 
 if (process.argv.includes('--celebrate')) {
   let bad = 0, goals = 0, extra = 0, seen = 0;

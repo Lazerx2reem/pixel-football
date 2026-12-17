@@ -54,16 +54,11 @@ export function optsFor(mode, seed, s0, s1) {
     }
     case 'weather': o.weather = conditions('WINDY', 'DUSK', seed); o.cage = false; o.feel = true; break;
     case 'cage': o.mode = '2p'; o.cage = true; o.feel = true; break;
-    case 'quick3':          // as a quick 3V3 (src/main.js startQuick), short enough to reach golden goal
-    case 'quick1':
-      o.quick = true; o.small = mode === 'quick3' ? 2 : 1; o.halfSeconds = 20; o.feel = true; o.fouls = true; o.celebrate = true;
-      o.autoSwitch = [true, false];
-      break;
     default: o.feel = true; break;     // normal 1P
   }
   return o;
 }
-export const MODES = ['normal', '2p', 'pens', 'fouls', 'celebrate', 'coop', 'tactics', 'subs', 'online', 'weather', 'cage', 'quick3', 'quick1'];
+export const MODES = ['normal', '2p', 'pens', 'fouls', 'celebrate', 'coop', 'tactics', 'subs', 'online', 'weather', 'cage'];
 
 // The mode's extra events at tick k of a run (the same on every replay of it): a shoot-out
 // started, a foul staged, a tactic changed, a sub queued.
