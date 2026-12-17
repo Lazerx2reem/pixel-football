@@ -8,7 +8,7 @@
 //
 // Nothing here allocates: scratch values live in module-level variables.
 
-import { FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL, TEAMAI } from '../config.js';
+import { DT, FIELD, WALL_PAD, GOAL, MATCH, PLAYER, KEEPER, BALL, KICK, FORMATION, FEEL, TEAMAI } from '../config.js';
 import { PS, ACT, ownGoalX, oppGoalX, inOwnArea } from './defs.js';
 import { sin as dsin, cos as dcos, exp as dexp, logAt } from './dmath.js';   // never Math.sin etc. (7.3)
 
@@ -40,8 +40,6 @@ let _pass = null;
 // Support roles for this tick (supportRoles; docs/specs/prio-2-team-ai.md 2): the anchor kept
 // back, the runner arriving for the strike, the link offering the short pass (null: none).
 let _anc = null, _run = null, _lnk = null;
-// RUSH KEEPER this tick (thinkTeam -> keeperThink; docs/specs/keeper-rush-chips.md 3)
-let _rushK = false;
 // Marking for this tick (markAssign; docs/specs/prio-2-team-ai.md 3): per outfielder (1..4) the
 // opponent (1..4) he picks up, 0 none. Scratch, rebuilt every tick: no memory in the match.
 const MK = new Int8Array(5);
@@ -239,7 +237,8 @@ function decide(m, team, opp, p) {
     if (pressure) shootScore += 0.06;
     if (D < 45) shootScore += 0.3;          // point blank: just hit it
     // their keeper coming out at us (docs/specs/keeper-rush-chips.md): hit it before he smothers it
-    if (k.ai.rush !== 0) shootScore += KEEPER.rushShoot;
+    // (no branch: a path first taken late in a match deoptimizes the hot code around it)
+    shootScore += KEEPER.rushShoot * Math.min(k.ai.rush, 1);
     if (a.holdT > 3.5) shootScore += 0.15;
   }
 
@@ -387,37 +386,46 @@ function keeperPlan(team, opp, p, dt) {
 // KEEPER.rushFar of it, in front of it (not out wide or in a corner), heading at it (his run, or
 // his facing when he is nearly still), and none of our outfielders goal side of him in the
 // corridor to the goal. `keep`: the keeper is already out (a little more leeway).
+// Every load, sum and comparison runs on every call (the answer is put together at the end):
+// it runs each tick while they have the ball, and optimized code that meets one it has never
+// run is thrown away; run unoptimized for seconds after, it boxed every double (test:online).
 function breakaway(team, o, keep) {
   const side = team.side, gx = ownGoalX(team), gy = FIELD.cy;
   const ex = (o.x - gx) * side, ey = o.y - gy;
-  if (ex <= 0) return false;
-  const dc = Math.sqrt(ex * ex + ey * ey);
-  if (dc > KEEPER.rushFar + (keep ? 15 : 0) || Math.abs(ey) > GOAL.half + KEEPER.rushCone * ex) return false;
+  const dc = Math.sqrt(ex * ex + ey * ey), d2 = dc * dc;
   const ux = gx - o.x, uy = gy - o.y;
-  let hx = o.vx, hy = o.vy, hl = Math.sqrt(hx * hx + hy * hy);
-  if (hl < KEEPER.rushSlow) { hx = o.fx; hy = o.fy; hl = Math.sqrt(hx * hx + hy * hy) || 1; }
-  if ((ux * hx + uy * hy) < (keep ? KEEPER.rushCosKeep : KEEPER.rushCos) * dc * hl) return false;
+  const vx = o.vx, vy = o.vy, fx = o.fx, fy = o.fy;
+  const vl = Math.sqrt(vx * vx + vy * vy), fl = Math.sqrt(fx * fx + fy * fy) || 1;
+  const slow = vl < KEEPER.rushSlow;
+  const hx = slow ? fx : vx, hy = slow ? fy : vy, hl = slow ? fl : vl;
+  const cosK = KEEPER.rushCosKeep, cosN = KEEPER.rushCos, far = KEEPER.rushFar;
+  const inFront = ex > 0, near = dc <= far + (keep ? 15 : 0), inCone = Math.abs(ey) <= GOAL.half + KEEPER.rushCone * ex;
+  const heading = (ux * hx + uy * hy) >= (keep ? cosK : cosN) * dc * hl;
+  const lane = KEEPER.rushLane, laneK = KEEPER.rushLaneGoal - KEEPER.rushLane, stun = PS.STUN;
+  let blocked = false;
   for (let i = 1; i < 5; i++) {
     const q = team.players[i];
-    if (q.off || q.state === PS.STUN) continue;
     const qx = q.x - o.x, qy = q.y - o.y;
-    const t = (qx * ux + qy * uy) / (dc * dc);
-    if (t <= 0 || t >= 1) continue;
-    if (Math.abs(qx * uy - qy * ux) < (KEEPER.rushLane + (KEEPER.rushLaneGoal - KEEPER.rushLane) * t) * dc) return false;
+    const t = (qx * ux + qy * uy) / d2;
+    const on = !q.off, up = q.state !== stun, ahead = t > 0, short = t < 1;
+    const inLane = Math.abs(qx * uy - qy * ux) < (lane + laneK * t) * dc;
+    if (on && up && ahead && short && inLane) blocked = true;
   }
-  return true;
+  return inFront && near && inCone && heading && !blocked;
 }
 
 // The keeper's new plays (docs/specs/keeper-rush-chips.md), out of keeperThink so it stays small
 // (V8's inlining budget: a bigger keeperThink / thinkTeam stopped exp being inlined into the roll
-// model, and its return was boxed every tick). Each returns true when it has set his command.
+// model, and its return was boxed every tick). Each returns true when it has set his command. They
+// take no fractional argument (a double passed to a call V8 does not inline is boxed: a heap
+// number a call, every tick): the tick is config DT, as thinkTeam's dt always is.
 
 // A lob: a chip on its way toward our goal and still above his reach (the ball is loose). He goes
 // back toward where it crosses the line to get under it. Within KEEPER.lobOff of his line at the
 // strike: once he has seen it (team.perc), at full pace. Further out (latched per strike in
 // a.lobShot): caught off his line, he stands for lobRead x (1.6 - keeperRead) s from the strike
 // (and until he has seen it), then backpedals, slower than he runs (backMul).
-function lobThink(m, team, p, dt) {
+function lobThink(m, team, p) {
   const b = m.ball, pc = team.perc, a = p.ai, c = p.cmd, side = team.side, gx = ownGoalX(team), gy = FIELD.cy;
   if (!b.chip || b.vx * side >= 0 || (b.z <= KEEPER.reachZ && b.vz <= 0)) return false;
   if (a.lobShot !== b.shotId && (p.x - gx) * side > KEEPER.lobOff) { a.lobShot = b.shotId; a.lobT = 0; }
@@ -425,7 +433,7 @@ function lobThink(m, team, p, dt) {
   if (!far && team.percDelay > 0) return false;
   a.rush = 0; a.rushT = 0;
   if (far) {
-    a.lobT += dt;
+    a.lobT += DT;
     if (a.lobT < KEEPER.lobRead * (1.6 - team.skill.keeperRead) || team.percDelay > 0) return true;   // (cmd cleared: he stops)
   }
   S[TX] = gx + side * KEEPER.lobLine;
@@ -435,15 +443,29 @@ function lobThink(m, team, p, dt) {
   return true;
 }
 
-// RUSH KEEPER (_rushK, set by thinkTeam): his human holds SKILL while the other side has the ball
-// or is nearer a loose one - straight at the ball (a loose one: where he meets it), at sprint
-// pace, for as long as it is held. A high loose ball is left to the reads above.
-function rushHeld(m, team, p) {
-  const b = m.ball, pc = team.perc, a = p.ai, sk = team.skill;
-  const loose = b.owner === null;
-  if (loose && pc.z >= KEEPER.reachZ + 10) return false;
+// RUSH KEEPER (docs/specs/keeper-rush-chips.md 3; keeperThink calls this only while a human of
+// this side - P1 or co-op's P2 - holds SKILL): while the other side has the ball, or a loose ball
+// is nearer one of theirs than any outfielder of ours, he goes straight at the ball (a loose
+// one: where he meets it), at sprint pace, for as long as it is held. A high loose ball is left
+// to the reads above. Not in a drill. (Live play only: set pieces and shoot-outs never think.)
+// (Out of thinkTeam, and called only while SKILL is held: inlined there it took the inlining
+// budget moveTo needed, and the doubles at that call were boxed every tick.)
+function rushHeld(m, team, opp, p) {
+  const b = m.ball, o = b.owner;
+  if (m.drill !== null || o !== null && o.team === team) return false;
+  if (o === null) {
+    let du = 1e9, dt2 = 1e9;
+    for (let i = 1; i < 5; i++) {
+      const q = team.players[i], r = opp.players[i];
+      if (!q.off) { const d = (q.x - b.x) * (q.x - b.x) + (q.y - b.y) * (q.y - b.y); if (d < du) du = d; }
+      if (!r.off) { const d = (r.x - b.x) * (r.x - b.x) + (r.y - b.y) * (r.y - b.y); if (d < dt2) dt2 = d; }
+    }
+    if (dt2 >= du) return false;
+  }
+  const pc = team.perc, a = p.ai, sk = team.skill;
+  if (o === null && pc.z >= KEEPER.reachZ + 10) return false;
   a.rush = 2; a.rushT = 0;
-  if (loose) {
+  if (o === null) {
     S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd * p.sta * S[WSPD]; interceptTime(p);
     S[TX] = S[IX]; S[TY] = S[IY];
   } else { S[TX] = pc.x; S[TY] = pc.y; }
@@ -456,13 +478,13 @@ function rushHeld(m, team, p) {
 // line, further the nearer the carrier is; once the ball is within smotherDc of the goal, or
 // smotherR of him, he goes straight at it (the smother: his hands in the area). He drops back to
 // his usual spot once it is over.
-function breakawayThink(m, team, p, dt) {
+function breakawayThink(m, team, p) {
   const b = m.ball, pc = team.perc, a = p.ai, o = b.owner;
   if (o === null || o.team === team || o.holding || m.drill !== null || !breakaway(team, o, a.rush === 1)) {
     a.rush = 0; a.rushT = 0;
     return false;
   }
-  a.rushT += dt;
+  a.rushT += DT;
   if (a.rushT < KEEPER.rushDelay * (1 - team.skill.keeperSkill)) return false;
   a.rush = 1;
   const gx = ownGoalX(team), gy = FIELD.cy;
@@ -473,24 +495,6 @@ function breakawayThink(m, team, p, dt) {
   S[TX] = gx + (dxg / dg) * ro; S[TY] = gy + (dyg / dg) * ro;
   moveTo(p, true, 3);
   return true;
-}
-
-// RUSH KEEPER this tick (docs/specs/keeper-rush-chips.md 3) -> _rushK: a human of this side (P1
-// or co-op's P2) holds SKILL while the other side has the ball, or a loose ball is nearer one of
-// theirs than any outfielder of ours. Not in a drill. (Live play only: set pieces and shoot-outs
-// never think.)
-function rushHeldNow(m, team, opp, weHave, theyHave) {
-  _rushK = false;
-  if (m.drill !== null || weHave || !(team.ctrl && team.ctrl.skill === true || team.h2.ctrl !== null && team.h2.ctrl.skill === true)) return;
-  if (theyHave) { _rushK = true; return; }
-  const b = m.ball;
-  let du = 1e9, dt2 = 1e9;
-  for (let i = 1; i < 5; i++) {
-    const q = team.players[i], o = opp.players[i];
-    if (!q.off) { const d = (q.x - b.x) * (q.x - b.x) + (q.y - b.y) * (q.y - b.y); if (d < du) du = d; }
-    if (!o.off) { const d = (o.x - b.x) * (o.x - b.x) + (o.y - b.y) * (o.y - b.y); if (d < dt2) dt2 = d; }
-  }
-  _rushK = dt2 < du;
 }
 
 function keeperThink(m, team, opp, p, dt) {
@@ -522,7 +526,7 @@ function keeperThink(m, team, opp, p, dt) {
   const dxg = pc.x - gx, dyg = pc.y - gy;
   const dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
 
-  if (loose && lobThink(m, team, p, dt)) return;
+  if (loose && lobThink(m, team, p)) return;
 
   // Incoming shot? Read where it crosses our depth and get across (or dive).
   if (loose && -pc.vx * side > 90) {
@@ -541,8 +545,9 @@ function keeperThink(m, team, opp, p, dt) {
     }
   }
 
-  if (_rushK && rushHeld(m, team, p)) return;
-  if (a.rush === 2) a.rush = 0;
+  if ((team.ctrl && team.ctrl.skill === true || team.h2.ctrl !== null && team.h2.ctrl.skill === true) &&
+    rushHeld(m, team, opp, p)) return;
+  a.rush = a.rush === 2 ? 0 : a.rush;   // (no branch: see decide)
 
   // Claim a loose ball near goal if we get there first.
   if (loose && (dg < KEEPER.rushDist || inOwnArea(team, pc)) && pc.z < KEEPER.reachZ + 10) {
@@ -559,7 +564,7 @@ function keeperThink(m, team, opp, p, dt) {
     }
   }
 
-  if (breakawayThink(m, team, p, dt)) return;
+  if (breakawayThink(m, team, p)) return;
 
   // Otherwise sit on the ball-to-goal line, narrowing the angle as it gets close.
   const out = Math.min(Math.max(dg < 60 ? dg * 0.45 : dg * 0.2, KEEPER.lineMin), KEEPER.lineMax);
@@ -934,7 +939,6 @@ export function thinkTeam(m, team, dt) {
   const bxN = Math.min(Math.max((pc.x - gx) * side / FIELD.w, 0), 1);
   const byN = Math.min(Math.max((pc.y - FIELD.y0) / FIELD.h, 0), 1);
   team.marked = null;
-  rushHeldNow(m, team, opp, weHave, theyHave);   // RUSH KEEPER (docs/specs/keeper-rush-chips.md 3)
 
   // Who goes to the ball: best intercept time, with hysteresis. (mate: the best of the players
   // no human plays, for the human side's loose-ball rule below)

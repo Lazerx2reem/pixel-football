@@ -125,10 +125,20 @@ keeper's AI free.
   KEEPER) and p.ai.rushT, new fields in makePlayer, reset by resetPlayer. Not in a training drill
   (the shooting gallery is a fixed exercise; there the keeper plays as before).
 - **Code shape:** the new plays are small functions beside keeperThink (lobThink, rushHeld,
-  breakawayThink, rushHeldNow for thinkTeam). Written inline first, they grew keeperThink and
-  thinkTeam past V8's inlining budget: exp stopped being inlined into the roll model and its
-  result was boxed every tick (test:training-ui's drill check went from about 15-35 to 160-290
-  B/frame). Split out, the drill check is back to 16-36 B/frame.
+  breakawayThink). Written inline first, they grew keeperThink and thinkTeam past V8's inlining
+  budget: exp stopped being inlined into the roll model and its result was boxed every tick
+  (test:training-ui's drill check went from about 15-35 to 160-290 B/frame). Three more costs
+  showed on the online host, which re-simulates up to 12 ticks a rollback (test:online's host
+  check, best window 47-63 B/frame against main's 28 under the same load): the RUSH KEEPER test
+  ran in thinkTeam every tick, and inlined there it took the budget moveTo needed; lobThink /
+  breakawayThink took the tick (a double) as an argument, which V8 boxes at a call it does not
+  inline; and a branch first taken late in a match (decide's bonus against a rushing keeper,
+  keeperThink's RUSH KEEPER reset; breakaway's far end) deoptimizes the hot code around it,
+  which then runs unoptimized, boxing every double, until it is optimized again. Now the SKILL
+  test sits in keeperThink and rushHeld is called only while SKILL is held, the helpers use
+  config DT (thinkTeam's dt always is), those two are written without a branch, and breakaway
+  (run each tick while they have the ball) does every load, sum and comparison on every call and
+  puts the answer together at the end. TurboFan inlines the same functions as on main.
 - **The lob (keeperThink, first block for a loose ball).** A chip (`ball.chip`) going toward our
   goal and above reachZ (or rising): if the keeper is more than KEEPER.lobOff (28 px: beyond his
   usual lineMax of 26) off his line at the strike he is latched to it (p.ai.lobShot = shotId,
@@ -138,7 +148,7 @@ keeper's AI free.
   sprint pace to 3 px off the line where it crosses: on his usual spot he gets under it. The
   latch uses the true ball's chip flag and direction (he knows it was chipped); where it
   crosses comes from his perceived ball. No new random draws.
-- **RUSH KEEPER (thinkTeam -> keeperThink, `_rushK`).** Read straight from the side's input
+- **RUSH KEEPER (keeperThink -> rushHeld).** Read straight from the side's input
   slots each tick (P1's `team.ctrl.skill` or co-op's P2 `team.h2.ctrl.skill`), so it is the same
   bit on both computers online (the rollback input word's bit 8; the snap fallback carries it
   too) and on touch (the SKILL button sets `skill`). On while held, our side not on the ball, and
