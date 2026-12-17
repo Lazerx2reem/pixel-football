@@ -256,7 +256,7 @@ function drawControls(r, u, t) {
 // ---- saves ----------------------------------------------------------------------------------
 // EXPORT SAVE FILE and IMPORT SAVE FILE at 32 and 50 (centred rows 200 wide), the rule at 70 and
 // the selected row's help at 78, then the ON THIS BROWSER box (92..200): one line per item, 14 px
-// apart from 112, its name and what is stored (green: there, slate: nothing, salmon: damaged).
+// apart from 112 (more than six items: 11 px apart from 108), its name and what is stored (green: there, slate: nothing, salmon: damaged).
 const SAVES_Y0 = 32, SAVES_PITCH = 18, SAVES_W = 200;
 const SAVES_N = 2;
 
@@ -285,9 +285,9 @@ function drawSaves(r, u) {
     labelC(r, 'THE BROWSER WILL NOT LET THE GAME READ OR SAVE', CX, 142, C.PALE, 1);
     labelC(r, '(A PRIVATE WINDOW, OR A SITE DATA SETTING)', CX, 154, C.STEEL, 1);
   } else {
-    const L = info.lines;
+    const L = info.lines, many = L.length > 6;
     for (let i = 0; i < L.length; i++) {
-      const y = 112 + i * 14, ln = L[i];
+      const y = (many ? 108 : 112) + i * (many ? 11 : 14), ln = L[i];
       label(r, ln.item.label, 42, y, C.STEEL, 1);
       labelFit(r, ln.sum, 140, y, 222, ln.state === 'saved' ? C.G5 : ln.state === 'damaged' ? C.SALMON : C.SLATE, 0);
     }
@@ -297,7 +297,7 @@ function drawSaves(r, u) {
 
 // ---- import: the confirm screen ---------------------------------------------------------------
 // The file's name in the header, when it was saved at 24, the rule at 34, column heads at 40,
-// one line per item 12 px apart from 54 (its name, what happens to it, what it holds after the
+// one line per item 12 px apart from 54 (more than six items: 10 px apart from 50; its name, what happens to it, what it holds after the
 // import), the count at 130, the rule at 144, IMPORT AND RESTART at 156 and CANCEL at 174.
 const IMP_Y0 = 54, IMP_PITCH = 12, IMP_ROW_Y = [156, 174];
 const IMP_DO = { replace: ['REPLACE', C.YELLOW], damaged: ['DAMAGED - SKIPPED', C.SALMON], absent: ['NOT IN FILE - KEPT', C.STEEL] };
@@ -313,7 +313,8 @@ function drawImport(r, u) {
   label(r, 'AFTERWARDS', 222, 40, C.STEEL, 1);
   const cur = u.saveInfo && !u.saveInfo.blocked ? u.saveInfo.lines : null;
   for (let i = 0; i < p.items.length; i++) {
-    const it = p.items[i], y = IMP_Y0 + i * IMP_PITCH, d = IMP_DO[it.state] || IMP_DO.absent;
+    const many = p.items.length > 6;
+    const it = p.items[i], y = many ? 50 + i * 10 : IMP_Y0 + i * IMP_PITCH, d = IMP_DO[it.state] || IMP_DO.absent;
     label(r, it.item.label, 16, y, C.CHALK, 1);
     label(r, d[0], 104, y, d[1], 1);
     // what it holds afterwards: the file's for a replaced item, else what this browser keeps

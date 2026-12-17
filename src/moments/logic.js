@@ -124,7 +124,7 @@ export const MOMENTS = [
     id: 'one-on-one', name: 'ONE ON ONE', chapter: 0, light: 'DAY',
     brief: ['ONE DEFENDER LEFT, AND HIS SOCKS ARE ROUND HIS', 'ANKLES. TAKE HIM ON AND SCORE.'],
     home: 15, away: 14, level: 0, secs: 12, hint: 'dribble', mods: [[1, 1, 'spd', 0.75], [1, 1, 'tak', 0.25]],
-    players: [[0, 3, R(175, 12), 1, 0], [0, 4, R(150, -72), 1, 0], [1, 1, R(112, -18), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
+    players: [[0, 3, R(222, 12), 1, 0], [0, 4, R(196, -72), 1, 0], [1, 1, R(140, -18), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
     rules: [goal(), within(10), rule('noPass')],
     goals: [['SCORE', 'SCORE'], ['SCORE WITHIN 10 SECONDS', 'IN 10 S'], ['DO IT ALL YOURSELF: NO PASSES', 'NO PASS']],
@@ -197,7 +197,7 @@ export const MOMENTS = [
   make({
     id: 'hold-out', name: 'HOLD OUT', chapter: 2, kind: 'defend', lose: 0,
     brief: ['1-0 UP WITH 12 SECONDS LEFT, AND THEY ARE ALL', 'COMING. KEEP THEM OUT. NO HEROICS. WELL, MAYBE ONE.'],
-    home: 10, away: 8, level: 3, secs: 12, score: [1, 0], scoreText: '1-0 UP', hint: 'defend', mods: [[0, 1, 'tak', 0.3]],
+    home: 10, away: 8, level: 2, secs: 12, score: [1, 0], scoreText: '1-0 UP', hint: 'defend', mods: [[0, 1, 'tak', 0.3]],
     players: [[1, 3, L(150, 12), -1, 0], [1, 4, L(128, -52), -1, 0], [1, 2, L(176, 62), -1, 0],
       [0, 0, [GK_X0, CY], 1, 0], [0, 3, L(98, 18), 1, 0], [0, 1, L(80, -30), 1, 0]],
     ball: [1, 3],

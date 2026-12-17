@@ -1,0 +1,194 @@
+// Moments checks (src/moments/logic.js and save.js, docs/specs/phase8-2-moments.md): the twelve
+// scenes as data, every scene played in a real engine match through player 1's input slot by
+// scripted players (tools/moments_bots.mjs): a planned player gets 3 stars in every scene, an idle
+// one none in a scoring scene, a clumsy one (late, off target, half the charge) a star in most of
+// chapter 1, and a "shoot at once" player is reported scene by scene (it must not win them); the
+// judge on made-up end states; the opening freeze; the locks; the save decoder, fuzzed.
+//   node tools/moments_test.mjs
+// Deterministic (fixed seeds). One PASS/FAIL line per check; exits non-zero on any failure.
+
+import { makeInputSlot, stepMatch } from '../src/sim/match.js';
+import { DT } from '../src/config.js';
+import { TEAM_CLUBS } from '../src/teams/data.js';
+import { LEVELS } from '../src/teams/teams.js';
+import { WEATHER, TIMES } from '../src/weather.js';
+import * as L from '../src/moments/logic.js';
+import * as S from '../src/moments/save.js';
+import { play, setup, BOTS } from './moments_bots.mjs';
+
+const T0 = Date.now();
+let failed = 0, passed = 0;
+function check(id, okv, msg) {
+  if (okv) passed++; else failed++;
+  console.log(`${okv ? 'PASS' : 'FAIL'}  (${id}) ${msg}`);
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const FONT = /^[A-Z0-9 .,'!?:()/+%&-]*$/;
+const SEEDS = (n) => Array.from({ length: n }, (_, i) => (i + 1) * 7919);
+const M = L.MOMENTS;
+
+// ---- the twelve: data ---------------------------------------------------------------------------
+{
+  const bad = [];
+  for (const sc of M) {
+    const why = [];
+    if (!/^[a-z0-9-]+$/.test(sc.id)) why.push('id');
+    if (sc.name.length < 1 || sc.name.length > 15 || !FONT.test(sc.name)) why.push('name');
+    // the brief's lines fit the 400 px menu (64 chars), the result panel's targets 31, the HUD's 10
+    if (sc.brief.length !== 2 || sc.brief.some((s) => s.length > 60 || !FONT.test(s))) why.push('brief');
+    if (sc.goals.length !== 3 || sc.goals.some((g) => g[0].length > 31 || g[1].length > 10 || !FONT.test(g[0]) || !FONT.test(g[1]))) why.push('goals');
+    if (sc.rules.length !== 3) why.push('rules');
+    if (!(sc.home >= 0 && sc.home < TEAM_CLUBS.length && sc.away >= 0 && sc.away < TEAM_CLUBS.length && sc.home !== sc.away)) why.push('clubs');
+    if (!(sc.level >= 0 && sc.level < LEVELS.length)) why.push('level');
+    if (!WEATHER.includes(sc.weather) || !TIMES.includes(sc.time)) why.push('weather');
+    if (!(sc.secs >= 10 && sc.secs <= 20)) why.push('secs');
+    if (!sc.pen) {
+      const hero = sc.players.filter((p) => p[0] === 0 && p[1] === 3);
+      if (hero.length !== 1) why.push('hero');
+      if (!sc.ball || !sc.players.some((p) => p[0] === sc.ball[0] && p[1] === sc.ball[1])) why.push('ball');
+      const keys = sc.players.map((p) => p[0] * 5 + p[1]);
+      if (new Set(keys).size !== keys.length) why.push('twice');
+    }
+    for (let k = 0; k < 3; k++) if (!L.ruleMet(sc.rules[k], Object.assign(L.newEnd(), allTrue()))) why.push('rule ' + k);
+    if (L.hintFor(sc, 0).length > 60 || L.hintFor(sc, 1).length > 60 || L.hintFor(sc, 2).length > 60) why.push('hint');
+    if (why.length) bad.push(sc.id + ': ' + why.join(','));
+  }
+  check('data', M.length === 12 && new Set(L.MOMENT_IDS).size === 12 && L.CHAPTERS.length === 3 &&
+    M.every((sc, i) => sc.chapter === (i >> 2)) && bad.length === 0,
+    `12 scenes, 3 chapters of 4, ids unique, words in the font and in their room, 10-20 s, the hero (slot 3) in every scene${bad.length ? ': ' + bad.join(' | ') : ''}`);
+}
+// an end record where every rule is met (each rule's own field)
+function allTrue() {
+  return { goal: true, t: 1, passes: 0, passOk: 1, oneTwo: true, fromOneTwo: true, chip: true, charged: true, far: true, through: true,
+    assist: true, firstTime: true, dist: 500, shots: 1, survived: true, onTarget: 0, won: true, wonMe: true, mateAssist: true, corner: true, power: 1 };
+}
+
+// ---- the judge, on made-up end states -------------------------------------------------------------
+{
+  const e = (o) => Object.assign(L.newEnd(), o);
+  const by = (id) => L.momentById(id);
+  const cases = [
+    ['first-touch', { goal: true, t: 2.9 }, 3], ['first-touch', { goal: true, t: 4 }, 2], ['first-touch', { goal: true, t: 5.5 }, 1], ['first-touch', {}, 0],
+    ['one-on-one', { goal: true, t: 11, passes: 0 }, 1], ['one-on-one', { goal: true, t: 6, passes: 1 }, 2], ['one-on-one', { goal: true, t: 6 }, 3],
+    ['give-and-go', { oneTwo: true }, 1], ['give-and-go', { goal: true }, 0], ['give-and-go', { oneTwo: true, goal: true }, 2],
+    ['give-and-go', { oneTwo: true, goal: true, fromOneTwo: true }, 3],
+    ['over-the-top', { goal: true, t: 2 }, 1], ['over-the-top', { goal: true, chip: true, t: 5 }, 2], ['over-the-top', { goal: true, chip: true, t: 3 }, 3],
+    ['round-the-block', { goal: true, far: true }, 1], ['round-the-block', { goal: true, charged: true, far: true }, 3],
+    ['thread-it', { through: true }, 1], ['thread-it', { through: true, goal: true, assist: true }, 2], ['thread-it', { through: true, goal: true, assist: true, firstTime: true }, 3],
+    ['thread-it', { goal: true, assist: true, firstTime: true }, 0],
+    ['two-on-one', { goal: true, t: 5 }, 1], ['two-on-one', { goal: true, passOk: 1, t: 7 }, 2], ['two-on-one', { goal: true, passOk: 1, t: 5 }, 3],
+    ['from-distance', { goal: true, dist: 100, shots: 1 }, 1], ['from-distance', { goal: true, dist: 130, shots: 2 }, 2], ['from-distance', { goal: true, dist: 130, shots: 1 }, 3],
+    ['hold-out', { survived: true, onTarget: 1 }, 1], ['hold-out', { survived: true, won: true }, 2], ['hold-out', { survived: true, won: true, wonMe: true }, 3],
+    ['hold-out', { against: true, survived: false, wonMe: true }, 0],
+    ['last-kick', { goal: true, t: 9 }, 1], ['last-kick', { goal: true, t: 7 }, 2], ['last-kick', { goal: true, t: 7, mateAssist: true }, 3], ['last-kick', { goal: true, t: 7, chip: true }, 3],
+    ['the-final', { goal: true, power: 0.9 }, 1], ['the-final', { goal: true, corner: true, power: 0.7 }, 2], ['the-final', { goal: true, corner: true, power: 0.8 }, 3],
+  ];
+  const wrong = cases.filter(([id, o, n]) => L.judge(by(id), e(o)) !== n).map(([id, o, n]) => `${id} ${JSON.stringify(o)} -> ${L.judge(by(id), e(o))} (want ${n})`);
+  check('judge', wrong.length === 0, `${cases.length} made-up end states judged right, stars cumulative (a later rule without the earlier ones is no star)${wrong.length ? ': ' + wrong.join(' | ') : ''}`);
+}
+
+// ---- the opening freeze ---------------------------------------------------------------------------
+{
+  const { m, s } = setup(M[0], 7919, makeInputSlot());
+  const x0 = m.ball.x, t0 = m.time;
+  let n = 0;
+  while (L.frozen(s)) { L.tickMoment(s, m); n++; }
+  const held = m.ball.x === x0 && s.t === 0 && s.left === M[0].secs;
+  for (let i = 0; i < 10; i++) { stepMatch(m); L.tickMoment(s, m); }
+  check('freeze', Math.abs(n * DT - L.FREEZE) < DT + 1e-9 && held && s.t > 0 && m.time === t0 && !s.over,
+    `the opening picture holds ${(n * DT).toFixed(2)} s (FREEZE ${L.FREEZE}), nothing moves and no time runs; then the scene's clock runs (the match clock never does)`);
+}
+
+// ---- the scripted players -------------------------------------------------------------------------
+const rows = [];
+{
+  const N = 8, seeds = SEEDS(N);
+  const res = { good: [], idle: [], clumsy: [], rush: [] };
+  for (let i = 0; i < M.length; i++) {
+    for (const b of Object.keys(res)) {
+      const n = b === 'idle' ? 4 : N;
+      res[b].push(seeds.slice(0, n).map((sd) => play(M[i], sd, BOTS[b](i)).stars));
+    }
+  }
+  const three = (a) => a.filter((x) => x === 3).length;
+  const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  for (let i = 0; i < M.length; i++) {
+    rows.push(`${String(i + 1).padStart(2)} ${M[i].name.padEnd(16)} good 3* ${three(res.good[i])}/${N}   clumsy ${res.clumsy[i].join('')}   rush ${res.rush[i].join('')}   idle ${res.idle[i].join('')}`);
+  }
+  console.log('  stars per seed (8 seeds; idle 4):\n  ' + rows.join('\n  '));
+  const noThree = M.filter((sc, i) => three(res.good[i]) === 0).map((sc) => sc.name);
+  check('good', noThree.length === 0, `a planned player gets 3 stars in every scene (rates: ${M.map((sc, i) => three(res.good[i])).join(' ')} of ${N})${noThree.length ? ': none in ' + noThree.join(', ') : ''}`);
+  const weak = M.filter((sc, i) => three(res.good[i]) < 3).map((sc) => sc.name);
+  check('good-rate', weak.length === 0, `... in at least 3 of ${N} seeds each${weak.length ? ': fewer in ' + weak.join(', ') : ''}`);
+  const idleWon = M.filter((sc, i) => sc.kind !== 'defend' && res.idle[i].some((x) => x > 0)).map((sc) => sc.name);
+  check('idle', idleWon.length === 0, `touching nothing wins no star in any scoring scene${idleWon.length ? ': stars in ' + idleWon.join(', ') : ''}`);
+  const ch1 = [0, 1, 2, 3].filter((i) => median(res.clumsy[i]) >= 1).length;
+  check('clumsy', ch1 >= 3, `a clumsy player (1.5 s late, 14 px off target, half the charge) gets a star in ${ch1} of the 4 park scenes (most of seeds)`);
+  // shooting at once is the whole idea of FIRST TOUCH (the keeper is down); nowhere else does it win
+  const trick = M.filter((sc, i) => i > 0 && three(res.rush[i]) > N / 4).map((sc) => sc.name);
+  check('rush', trick.length === 0, `"shoot at once" gets 3 stars in no scene but FIRST TOUCH (3 stars: ${M.map((sc, i) => three(res.rush[i])).join(' ')} of ${N})${trick.length ? ': too often in ' + trick.join(', ') : ''}`);
+  // the same seed plays the same way
+  const a = play(M[6], 7919, BOTS.good(6)), b = play(M[6], 7919, BOTS.good(6));
+  check('replay', a.stars === b.stars && a.ticks === b.ticks && same(a.e, b.e), 'a scene played twice with the same seed and player ends the same, tick for tick');
+}
+
+// ---- the end record in a real scene: what a goal was ----------------------------------------------
+{
+  const r5 = play(M[4], 7919, BOTS.good(4)), r7 = play(M[6], 7919, BOTS.good(6)), r3 = play(M[2], 7919, BOTS.good(2));
+  check('end-kinds', r5.e.chip && r5.why === L.END.GOAL && r7.e.through && r7.e.assist && r7.e.firstTime && r3.e.oneTwo && r3.e.fromOneTwo,
+    `read from the match: OVER THE TOP's goal a chip, THREAD IT's a through-ball and a first-time assist, GIVE AND GO's from the one-two`);
+  const idle = play(M[0], 7919, BOTS.idle(0)), pen = play(M[11], 7919, BOTS.idle(11));
+  check('end-ways', idle.why === L.END.LOST && pen.why === L.END.TIME && pen.t >= M[11].secs - 1e-6 && idle.t < M[0].secs,
+    `left alone, FIRST TOUCH ends when they have the ball ${L.LOSE_TIME} s (${idle.t.toFixed(1)} s); THE FINAL's penalty not taken ends at time up`);
+}
+
+// ---- locks ------------------------------------------------------------------------------------------
+{
+  const b = new Uint8Array(12);
+  const open0 = M.map((sc, i) => L.unlocked(b, i));
+  b[0] = 1; b[1] = 0; b[2] = 3;
+  const open1 = M.map((sc, i) => L.unlocked(b, i));
+  check('locks', same(open0, [true].concat(Array(11).fill(false))) && same(open1.slice(0, 5), [true, true, false, true, false]) && !L.unlocked(b, 12) && !L.unlocked(b, -1),
+    'the first scene is always open; a star in a scene opens the next; nothing else');
+}
+
+// ---- the save --------------------------------------------------------------------------------------
+{
+  const mem = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => m.delete(k) }; };
+  const st = mem();
+  const best = new Uint8Array(12); best[0] = 3; best[1] = 1; best[11] = 2;
+  const w = S.saveBest(st, best);
+  const back = S.loadBest(st);
+  const text = st.m.get(S.MOMENTS_KEY);
+  check('save', w && same([...back], [...best]) && same(JSON.parse(text), { v: 1, stars: { 'first-touch': 3, 'one-on-one': 1, 'the-final': 2 } }) &&
+    S.totalStars(back) === 6 && S.momentsSum(S.decodeMoments(text)) === '6/36 STARS' && S.MOMENTS_KEY === 'floodlight-fives.moments.v1',
+    `round trip under ${S.MOMENTS_KEY}: ${text}`);
+  const refused = ['', 'x', 'null', '[]', '1', '{}', '{"v":2,"stars":{}}', '{"v":1}', '{"v":1,"stars":[]}', '{"v":1,"stars":{"nope":1}}',
+    '{"v":1,"stars":{"first-touch":0}}', '{"v":1,"stars":{"first-touch":4}}', '{"v":1,"stars":{"first-touch":1.5}}', '{"v":1,"stars":{"first-touch":"2"}}',
+    '{"v":1,"stars":{},"x":1}', '{"v":"1","stars":{}}', 'x'.repeat(3000)];
+  const let_ = refused.filter((t) => S.decodeMoments(t) !== null);
+  const thrower = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+  const dam = mem(); dam.setItem(S.MOMENTS_KEY, '{"v":1,"stars":{"first-touch":9}}');
+  check('save-refusals', let_.length === 0 && S.decodeMoments(undefined) === null && S.decodeMoments(42) === null && same(JSON.parse(JSON.stringify(S.decodeMoments('{"v":1,"stars":{}}'))), { v: 1, stars: {} }) &&
+    S.loadBest(thrower).every((x) => x === 0) && S.loadBest(dam).every((x) => x === 0) && S.loadBest(null).every((x) => x === 0) && S.saveBest(thrower, best) === false && S.saveBest(null, best) === false,
+    `strict: ${refused.length} damaged texts refused; damaged, blocked or no storage loads as no stars and never throws${let_.length ? ': let through ' + let_.join(' | ') : ''}`);
+  let seed = 77, bad = 0, ok = 0;
+  const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let i = 0; i < 3000; i++) {
+    const a = text.split('');
+    const n = 1 + Math.floor(rnd() * 3);
+    for (let j = 0; j < n; j++) a[Math.floor(rnd() * a.length)] = String.fromCharCode(32 + Math.floor(rnd() * 95));
+    try {
+      const d = S.decodeMoments(a.join(''));
+      if (d !== null) {
+        ok++;
+        for (const [id, v] of Object.entries(d.stars)) if (!L.MOMENT_IDS.includes(id) || !Number.isInteger(v) || v < 1 || v > 3) bad++;
+        if (Object.keys(d).length !== 2 || d.v !== 1) bad++;
+      }
+    } catch (e) { bad++; }
+  }
+  check('save-fuzz', bad === 0, `3000 mutated saves never throw and never pass a bad value (${ok} still valid)`);
+}
+
+console.log(`\n${failed ? 'FAILED' : 'OK'}: ${passed} passed, ${failed} failed (${((Date.now() - T0) / 1000).toFixed(1)}s)`);
+process.exit(failed ? 1 : 0);
