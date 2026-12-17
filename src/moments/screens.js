@@ -169,7 +169,7 @@ const SHARE_MSG = ['', 'COPIED - PASTE IT TO A FRIEND', 'SHARED', 'COULD NOT SHA
 const SHARE_TINT = [C.WHITE, C.G5, C.G5, C.SALMON, C.YELLOW];
 const STARS_WORD = ['NO STARS', '1 STAR', '2 STARS', '3 STARS!'];
 const STARS_TINT = [C.SALMON, C.WHITE, C.WHITE, C.YELLOW];
-const BEST_WORD = ['NO STARS YET', 'YOUR BEST: 1 STAR', 'YOUR BEST: 2 STARS', 'YOUR BEST: 3 STARS'];
+const BEST_WORD = ['HAVE ANOTHER GO', 'YOUR BEST: 1 STAR', 'YOUR BEST: 2 STARS', 'YOUR BEST: 3 STARS'];
 // The rows: NEXT, RETRY, SHARE, LIST (ui.js RES_*), 10 px apart from RES_Y; a row that cannot be
 // used (no next scene open, nothing to share) is SLATE and the cursor skips it.
 export const RES_ROWS = ['NEXT', 'RETRY', 'SHARE', 'LIST'];
