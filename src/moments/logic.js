@@ -16,7 +16,8 @@
 //
 // How a scene ends: a goal (either side), the ball out, their keeper holding it, the other side on
 // the ball for LOSE_TIME s (a scene where they start with it: only once we have had it), or time
-// up. A defending scene (kind 'defend') ends when they score, when we win the ball, when the ball
+// up; and LOOSE_TIME s after a shot of ours that nobody has picked up since (a miss off the post,
+// a parry rolling away: no waiting for the clock). A defending scene (kind 'defend') ends when they score, when we win the ball, when the ball
 // goes out or at time up. The penalty (kind 'pen') ends with the kick: a goal, or the flight over.
 //
 // Stars: rules[k] is star k + 1's rule; stars are cumulative (star n needs rules 1..n). Every rule
@@ -31,7 +32,8 @@
 //   passed              a goal, after a pass of yours reached a mate
 //   dist n              a goal from n px or more    firstShot    a goal with your first shot
 //   survive             they did not score          noOnTarget   no shot on target against you
-//   won                 your side won the ball      mateOrChip   the hero scored from a mate's pass, or a chip went in
+//   won                 the player you control won the ball (not a mate, not the keeper)
+//   mateOrChip   the hero scored from a mate's pass, or a chip went in
 //   corner              a goal CORNER px or more off the goal's middle
 //   power n             a goal struck at n or more of the full charge
 //
@@ -50,7 +52,8 @@
 // A scene's fields: id, name, chapter (0..2), brief [2 lines], home / away (club ids), level
 // (0 ROOKIE .. 4 EXPERT), weather, time (of day), secs (seconds of play), kind ('score' | 'defend'
 // | 'pen'), score (at the start), scoreText (the HUD's, '' none), lose (1 the loss rule always, 2
-// once we have had the ball, 0 never), rush, players ([team, slot, [x, y], fx, fy]), ball ([team,
+// once we have had the ball, 0 never), rush, players ([team, slot, [x, y], fx, fy, down?]: down,
+// seconds he lies on the ground at the start), ball ([team,
 // slot] the owner), hint, rules [3], goals [3 x [the brief's words, the HUD's short words]], lines
 // (the HUD's words), side (the hero's side of the middle at the start: -1, 0, 1).
 //
@@ -59,7 +62,7 @@
 // (END), stars, met (Uint8Array(3): each rule met on its own), e (the end record).
 
 import { FIELD, KEEPER, DT } from '../config.js';
-import { ST, PSTAT, PSTAT_N } from '../sim/defs.js';
+import { ST, PS, PSTAT, PSTAT_N } from '../sim/defs.js';
 import { drillLive } from '../sim/match.js';
 import { startPenalty } from '../sim/pens.js';
 import { place, allOff, giveTo } from '../training/logic.js';
@@ -73,6 +76,7 @@ export const FREEZE = 0.6;          // seconds the opening picture holds before 
 export const LOSE_TIME = 0.7;       // seconds the other side may have the ball before it is over
 export const FIRST_TIME = 0.6;      // a "first-time" finish: struck within this long of getting it
 export const CORNER = 15;           // px off the goal's middle (at the line) that counts as a corner
+export const LOOSE_TIME = 2;        // seconds after a shot of ours with the ball nobody's: it is over
 
 // Why it ended (the HUD's big word: END_WORD)
 export const END = { NONE: 0, GOAL: 1, SAVED: 2, LOST: 3, OUT: 4, TIME: 5, CONCEDED: 6, SAFE: 7, WON: 8, MISSED: 9 };
@@ -110,8 +114,8 @@ export const MOMENTS = [
   make({
     id: 'first-touch', name: 'FIRST TOUCH', chapter: 0, light: 'DAY',
     brief: ['SUNDAY MORNING IN THE PARK. THEIR KEEPER HAS SLIPPED', 'IN THE MUD. KIPPS JUST HAS TO TAP IT IN.'],
-    home: 15, away: 14, level: 0, secs: 8,
-    players: [[0, 3, R(46, -12), 1, 0], [1, 0, R(64, 34), -1, 0], [1, 1, R(110, -6), 1, 0]],
+    home: 15, away: 14, level: 0, secs: 10, mods: [[1, 1, 'spd', 0.8]],
+    players: [[0, 3, R(46, -12), 1, 0], [1, 0, R(30, 30), -1, 0, 2.6], [1, 1, R(175, -6), 1, 0]],
     ball: [0, 3],
     rules: [goal(), within(5), within(3)],
     goals: [['SCORE', 'SCORE'], ['SCORE WITHIN 5 SECONDS', 'IN 5 S'], ['SCORE WITHIN 3 SECONDS', 'IN 3 S']],
@@ -119,8 +123,8 @@ export const MOMENTS = [
   make({
     id: 'one-on-one', name: 'ONE ON ONE', chapter: 0, light: 'DAY',
     brief: ['ONE DEFENDER LEFT, AND HIS SOCKS ARE ROUND HIS', 'ANKLES. TAKE HIM ON AND SCORE.'],
-    home: 15, away: 14, level: 0, secs: 12, hint: 'dribble', mods: [[1, 1, 'spd', 0.85], [1, 1, 'tak', 0.35]],
-    players: [[0, 3, R(175, 0), 1, 0], [0, 4, R(150, 72), 1, 0], [1, 1, R(112, -4), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
+    home: 15, away: 14, level: 0, secs: 12, hint: 'dribble', mods: [[1, 1, 'spd', 0.75], [1, 1, 'tak', 0.25]],
+    players: [[0, 3, R(175, 12), 1, 0], [0, 4, R(150, -72), 1, 0], [1, 1, R(112, -18), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
     rules: [goal(), within(10), rule('noPass')],
     goals: [['SCORE', 'SCORE'], ['SCORE WITHIN 10 SECONDS', 'IN 10 S'], ['DO IT ALL YOURSELF: NO PASSES', 'NO PASS']],
@@ -128,8 +132,8 @@ export const MOMENTS = [
   make({
     id: 'give-and-go', name: 'GIVE AND GO', chapter: 0, light: 'DAY',
     brief: ['TWO OF THEM ARE COMING. PASS, RUN, GET IT BACK:', 'THE OLDEST TRICK IN THE PARK.'],
-    home: 15, away: 14, level: 1, secs: 12, hint: 'onetwo',
-    players: [[0, 3, R(175, 22), 1, 0], [0, 4, R(130, -34), -1, 0], [1, 1, R(128, 22), -1, 0], [1, 2, R(92, -16), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
+    home: 15, away: 14, level: 0, secs: 12, hint: 'onetwo',
+    players: [[0, 3, R(175, 22), 1, 0], [0, 4, R(130, -34), -1, 0], [1, 1, R(128, 22), -1, 0], [1, 2, R(212, -14), 1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
     rules: [rule('oneTwo'), goal(), rule('goalOneTwo')],
     goals: [['PLAY A ONE-TWO', 'ONE-TWO'], ['SCORE', 'SCORE'], ['SCORE STRAIGHT FROM THE ONE-TWO', 'FROM IT']],
@@ -137,7 +141,7 @@ export const MOMENTS = [
   make({
     id: 'win-it-back', name: 'WIN IT BACK', chapter: 0, light: 'DAY',
     brief: ['THEIR DEFENDER IS SHOWING OFF ON THE BALL.', 'TAKE IT OFF HIM, THEN MAKE HIM SORRY.'],
-    home: 15, away: 14, level: 1, secs: 14, lose: 2, hint: 'tackle',
+    home: 15, away: 14, level: 0, secs: 14, lose: 2, hint: 'tackle', mods: [[1, 1, 'spd', 0.8]],
     players: [[0, 3, R(170, 6), 1, 0], [1, 1, R(118, 10), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [1, 1],
     rules: [goal(), within(12), within(8)],
@@ -147,8 +151,8 @@ export const MOMENTS = [
   make({
     id: 'over-the-top', name: 'OVER THE TOP', chapter: 1, light: 'DUSK',
     brief: ['A SCOUT SAW IT ALL. NOW KIPPS PLAYS FOR A CLUB, AND', 'THEIR KEEPER RUNS OUT AT EVERYTHING. CHIP HIM.'],
-    home: 12, away: 13, level: 2, secs: 8, rush: true, hint: 'chip',
-    players: [[0, 3, R(118, 6), 1, 0], [1, 0, R(30, 2), -1, 0], [1, 1, R(168, 24), 1, 0]],
+    home: 12, away: 13, level: 1, secs: 10, rush: true, hint: 'chip',
+    players: [[0, 3, R(125, 6), 1, 0], [1, 0, R(48, 2), -1, 0], [1, 1, R(172, 24), 1, 0]],
     ball: [0, 3],
     rules: [goal(), rule('chip'), within(4)],
     goals: [['SCORE', 'SCORE'], ['SCORE WITH A CHIP', 'A CHIP'], ['CHIP HIM WITHIN 4 SECONDS', 'IN 4 S']],
@@ -156,7 +160,7 @@ export const MOMENTS = [
   make({
     id: 'round-the-block', name: 'ROUND THE BLOCK', chapter: 1, light: 'DUSK',
     brief: ['A DEFENDER THE SIZE OF A FRIDGE IS IN THE WAY.', 'HE WILL NOT MOVE, SO BEND IT ROUND HIM.'],
-    home: 12, away: 13, level: 2, secs: 9, hint: 'curl',
+    home: 12, away: 13, level: 1, secs: 10, hint: 'curl', mods: [[1, 1, 'spd', 0.04], [1, 1, 'tak', 0]],
     players: [[0, 3, R(92, 48), 0.8, -0.6], [1, 1, R(64, 30), -0.8, 0.6], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
     rules: [goal(), rule('charged'), rule('far')],
@@ -165,8 +169,8 @@ export const MOMENTS = [
   make({
     id: 'thread-it', name: 'THREAD IT', chapter: 1, light: 'DUSK',
     brief: ['YOUR MATE IS OFF ON A RUN, WAVING HIS ARMS', 'LIKE A WINDMILL. SLIDE IT INTO HIS PATH.'],
-    home: 12, away: 11, level: 2, secs: 12, hint: 'through',
-    players: [[0, 3, R(200, 40), 1, 0], [0, 4, R(176, -44), 1, 0], [1, 1, R(130, -10), -1, 0], [1, 2, R(160, 46), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
+    home: 12, away: 11, level: 1, secs: 12, hint: 'through',
+    players: [[0, 3, R(210, 26), 1, 0], [0, 4, R(158, -8), 1, 0], [1, 1, R(128, -46), -1, 0], [1, 2, R(124, 28), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
     rules: [rule('through'), rule('assist'), rule('firstTime')],
     goals: [['A THROUGH-BALL TO YOUR MATE', 'THROUGH'], ['HE SCORES FROM IT', 'ASSIST'], ['HE HITS IT FIRST TIME', '1ST TIME']],
@@ -174,7 +178,7 @@ export const MOMENTS = [
   make({
     id: 'two-on-one', name: 'TWO ON ONE', chapter: 1, light: 'DUSK',
     brief: ['A COUNTER! TWO OF YOU, ONE OF THEM, AND HE LOOKS', 'WORRIED. MAKE HIM PICK THE WRONG ONE.'],
-    home: 12, away: 11, level: 2, secs: 10, hint: 'pass',
+    home: 12, away: 11, level: 1, secs: 10, hint: 'pass', mods: [[1, 1, 'tak', 0.6]],
     players: [[0, 3, R(195, 28), 1, 0], [0, 4, R(185, -42), 1, 0], [1, 1, R(118, -4), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
     rules: [goal(), rule('passed'), within(6)],
@@ -184,8 +188,8 @@ export const MOMENTS = [
   make({
     id: 'from-distance', name: 'FROM DISTANCE', chapter: 2,
     brief: ['THE CUP SEMI-FINAL. NOBODY IS CLOSING KIPPS DOWN.', 'THEY WILL BE IN A SECOND. HIT IT FROM THERE!'],
-    home: 10, away: 8, level: 3, secs: 9, hint: 'power',
-    players: [[0, 3, R(150, 72), 1, 0], [1, 1, R(60, 8), -1, 0], [1, 2, R(205, 50), 1, 0], [1, 0, [GK_X, CY], -1, 0]],
+    home: 10, away: 8, level: 0, secs: 10, hint: 'power',
+    players: [[0, 3, R(195, 60), 1, 0], [1, 1, R(84, -46), -1, 0], [1, 2, R(236, 46), 1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
     rules: [goal(), rule('dist', 120), rule('firstShot')],
     goals: [['SCORE', 'SCORE'], ['SCORE FROM 120 OR MORE OUT', 'FROM 120'], ['WITH YOUR FIRST SHOT', '1ST SHOT']],
@@ -193,17 +197,17 @@ export const MOMENTS = [
   make({
     id: 'hold-out', name: 'HOLD OUT', chapter: 2, kind: 'defend', lose: 0,
     brief: ['1-0 UP WITH 12 SECONDS LEFT, AND THEY ARE ALL', 'COMING. KEEP THEM OUT. NO HEROICS. WELL, MAYBE ONE.'],
-    home: 10, away: 8, level: 3, secs: 12, score: [1, 0], scoreText: '1-0 UP', hint: 'defend',
+    home: 10, away: 8, level: 3, secs: 12, score: [1, 0], scoreText: '1-0 UP', hint: 'defend', mods: [[0, 1, 'tak', 0.3]],
     players: [[1, 3, L(150, 12), -1, 0], [1, 4, L(128, -52), -1, 0], [1, 2, L(176, 62), -1, 0],
       [0, 0, [GK_X0, CY], 1, 0], [0, 3, L(98, 18), 1, 0], [0, 1, L(80, -30), 1, 0]],
     ball: [1, 3],
     rules: [rule('survive'), rule('noOnTarget'), rule('won')],
-    goals: [['DO NOT LET THEM SCORE', 'NO GOAL'], ['NO SHOT ON TARGET', 'NO SHOTS'], ['WIN THE BALL BACK', 'WIN IT']],
+    goals: [['DO NOT LET THEM SCORE', 'NO GOAL'], ['NO SHOT ON TARGET', 'NO SHOTS'], ['WIN THE BALL BACK YOURSELF', 'WIN IT']],
   }),
   make({
     id: 'last-kick', name: 'LAST KICK', chapter: 2,
     brief: ['THE FINAL. 0-1 DOWN IN THE LAST MINUTE. THE FANS', 'ARE BITING THEIR NAILS. AND THEIR SCARVES.'],
-    home: 10, away: 8, level: 3, secs: 12, score: [0, 1], scoreText: '0-1 DOWN', hint: 'pass',
+    home: 10, away: 8, level: 2, secs: 12, score: [0, 1], scoreText: '0-1 DOWN', hint: 'pass',
     players: [[0, 3, R(165, 0), 1, 0], [0, 4, R(140, -52), 1, 0], [0, 2, R(205, 50), 1, 0],
       [1, 1, R(108, -22), -1, 0], [1, 2, R(100, 32), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
@@ -213,7 +217,7 @@ export const MOMENTS = [
   make({
     id: 'the-final', name: 'THE FINAL', chapter: 2, kind: 'pen',
     brief: ['1-1, THE LAST KICK OF THE FINAL: A PENALTY. WHO TAKES', 'IT? KIPPS, OF COURSE. SCORE AND THE CUP IS YOURS.'],
-    home: 10, away: 8, level: 3, secs: 8, score: [1, 1], scoreText: '1-1', hint: 'pen',
+    home: 10, away: 8, level: 2, secs: 10, score: [1, 1], scoreText: '1-1', hint: 'pen',
     players: [], ball: null,
     rules: [goal(), rule('corner'), rule('power', 0.8)],
     goals: [['SCORE THE PENALTY', 'SCORE'], ['INTO A CORNER', 'CORNER'], ['A CORNER, AT 80% POWER OR MORE', '80% POWER']],
@@ -298,7 +302,7 @@ export function newEnd() {
   const e = {
     goal: false, against: false, t: 0.5, passes: 0, passOk: 0, oneTwo: false, fromOneTwo: false,
     chip: false, charged: false, far: false, through: false, assist: false, firstTime: false,
-    dist: 0.5, shots: 0, survived: false, onTarget: 0, won: false, mateAssist: false,
+    dist: 0.5, shots: 0, survived: false, onTarget: 0, won: false, wonMe: false, mateAssist: false,
     corner: false, power: 0.5,
   };
   clearEnd(e);
@@ -308,7 +312,7 @@ export function newEnd() {
 function clearEnd(e) {
   e.goal = false; e.against = false; e.t = 0; e.passes = 0; e.passOk = 0; e.oneTwo = false; e.fromOneTwo = false;
   e.chip = false; e.charged = false; e.far = false; e.through = false; e.assist = false; e.firstTime = false;
-  e.dist = 0; e.shots = 0; e.survived = false; e.onTarget = 0; e.won = false; e.mateAssist = false;
+  e.dist = 0; e.shots = 0; e.survived = false; e.onTarget = 0; e.won = false; e.wonMe = false; e.mateAssist = false;
   e.corner = false; e.power = 0;
 }
 
@@ -322,12 +326,14 @@ export function createMoment() {
     thrPass: false,         // the pass in flight is the hero's through-ball
     ggFrom: null, ogt: false,   // the one-two's passer once it came back, and he has kept it since
     owner: null, gotAt: 0.5,    // the ball's owner last tick, and when he got it
+    sel: null,              // the player the human controlled last tick (who won the ball)
     shotSpin: false, shotDist: 0.5, shotHeld: 0.5, shotCharge: 0.5,
     lastCharge: 0.5,        // the human's player's charge at the end of the last tick (a shot's power)
     struck: false,          // the penalty: the kick is (or was) in flight
+    loose: 0.5,             // seconds since our last shot with the ball still nobody's (-1: none pending)
   };
   s.t = 0; s.left = 0; s.freeze = 0; s.pt = 0; s.theirs = 0; s.gotAt = 0;
-  s.shotDist = 0; s.shotHeld = 0; s.shotCharge = 0; s.lastCharge = 0;
+  s.shotDist = 0; s.shotHeld = 0; s.shotCharge = 0; s.lastCharge = 0; s.loose = -1;
   return s;
 }
 
@@ -341,8 +347,8 @@ export function beginMoment(s, m, scene) {
   buildHints();
   s.scene = scene; s.t = 0; s.left = scene.secs; s.freeze = FREEZE; s.pt = 0; s.over = false; s.why = END.NONE;
   s.stars = 0; s.met.fill(0); clearEnd(s.e);
-  s.theirs = 0; s.had = false; s.thrPass = false; s.ggFrom = null; s.ogt = false; s.owner = null; s.gotAt = 0;
-  s.shotSpin = false; s.shotDist = 0; s.shotHeld = 0; s.shotCharge = 0; s.lastCharge = 0; s.struck = false;
+  s.theirs = 0; s.had = false; s.thrPass = false; s.ggFrom = null; s.ogt = false; s.owner = null; s.gotAt = 0; s.sel = null;
+  s.shotSpin = false; s.shotDist = 0; s.shotHeld = 0; s.shotCharge = 0; s.lastCharge = 0; s.struck = false; s.loose = -1;
   m.score[0] = scene.score[0]; m.score[1] = scene.score[1];
   const t0 = m.teams[0];
   t0.selected = 3;
@@ -353,7 +359,11 @@ export function beginMoment(s, m, scene) {
     startPenalty(m);
   } else {
     allOff(m);
-    for (const p of scene.players) place(m.teams[p[0]].players[p[1]], p[2][0], p[2][1], p[3], p[4]);
+    for (const p of scene.players) {
+      const q = m.teams[p[0]].players[p[1]];
+      place(q, p[2][0], p[2][1], p[3], p[4]);
+      if (p[5]) { q.state = PS.STUN; q.stateT = 0; q.stateDur = p[5]; }     // (the engine's own stun)
+    }
     const b = scene.ball;
     giveTo(m, m.teams[b[0]].players[b[1]]);
     t0.selected = 3;
@@ -432,7 +442,7 @@ export function tickMoment(s, m) {
     s.owner = o;
     s.gotAt = s.t;
     if (o !== null && o.team === t0) {
-      if (!s.had || sc.kind === 'defend') e.won = true;
+      if (!s.had || sc.kind === 'defend') { e.won = true; e.wonMe = o === s.sel && !o.keeper; }
       s.had = true;
     }
     if (o !== null && o !== s.ggFrom) s.ogt = false;
@@ -450,8 +460,11 @@ export function tickMoment(s, m) {
     s.shotDist = Math.sqrt(dx * dx + dy * dy);
     s.shotHeld = s.t - s.gotAt;
     s.shotCharge = s.lastCharge;
+    s.loose = 0;
   }
+  if (s.loose >= 0) { if (o === null) s.loose += DT; else s.loose = -1; }
   s.lastCharge = t0.players[t0.selected].charge;
+  s.sel = t0.players[t0.selected];
   // the penalty's kick
   if (sc.pen && m.pk.flight) s.struck = true;
 
@@ -477,6 +490,7 @@ export function tickMoment(s, m) {
     s.theirs += DT;
     if (s.theirs >= LOSE_TIME - 1e-9) { finish(s, m, END.LOST); return; }
   } else if (o !== null) s.theirs = 0;
+  if (s.loose >= LOOSE_TIME - 1e-9) { finish(s, m, END.MISSED); return; }
   if (s.left <= 1e-6) finish(s, m, END.TIME);
 }
 
@@ -499,7 +513,7 @@ export function ruleMet(r, e) {
     case 'firstShot': return e.goal && e.shots === 1;
     case 'survive': return !e.against && e.survived;
     case 'noOnTarget': return !e.against && e.onTarget === 0;
-    case 'won': return e.won;
+    case 'won': return e.wonMe;
     case 'mateOrChip': return e.goal && (e.mateAssist || e.chip);
     case 'corner': return e.goal && e.corner;
     case 'power': return e.goal && e.power >= r.n - 1e-6;

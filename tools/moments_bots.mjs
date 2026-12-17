@@ -31,7 +31,7 @@ export function setup(scene, seed, slot) {
 export function play(scene, seed, bot, maxT) {
   const slot = makeInputSlot();
   const { m, s } = setup(scene, seed, slot);
-  const st = { k: 0, a: 0, b: 0, phase: 0, f: 0, fa: 0, fy: 0 };      // the bot's own memory
+  const st = { k: 0, a: 0, b: 0, phase: 0, f: 0, fa: 0, fy: 0, late: 0 };      // the bot's own memory
   let ticks = 0;
   const lim = (maxT || 30) / DT;
   while (!s.over && ticks++ < lim) {
@@ -74,62 +74,93 @@ function clear(m, p) {
   for (let i = 1; i < 5; i++) { const d = t1.players[i]; if (!d.off && d.x > p.x - 4 && Math.abs(d.y - p.y) < 30) return false; }
   return true;
 }
+// A defender within r px of p.
+function pressed(m, p, r) {
+  const t1 = m.teams[1];
+  for (let i = 1; i < 5; i++) { const d = t1.players[i]; if (!d.off && Math.hypot(d.x - p.x, d.y - p.y) < r) return true; }
+  return false;
+}
+// One of theirs near the line from p to q (within 12 px of it, between them).
+function blocked(m, p, q) {
+  const t1 = m.teams[1], dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1;
+  for (let i = 1; i < 5; i++) {
+    const d = t1.players[i];
+    if (d.off) continue;
+    const ax = d.x - p.x, ay = d.y - p.y, along = (ax * dx + ay * dy) / l, lat = Math.abs(-ax * dy + ay * dx) / l;
+    if (along > 0 && along < l && lat < 12) return true;
+  }
+  return false;
+}
+// The carrier lays it off to a free mate (none of theirs within 30 px of him) when a defender is
+// on him; true when he passed.
+function layOff(sl, m, st, p) {
+  if (st.f !== 0 || !has(m, p) || !pressed(m, p, 26)) return false;
+  const t0 = m.teams[0];
+  for (let i = 1; i < 5; i++) {
+    const q = t0.players[i];
+    if (q === p || q.off || q.keeper || pressed(m, q, 30) || q.x < p.x - 40 || blocked(m, p, q)) continue;
+    steer(sl, p, q.x + 10, q.y); sl.passPressed = true;
+    return true;
+  }
+  return false;
+}
 function finish(sl, m, st, p, near, n, off) {
   const k = m.teams[1].players[0];
   if (st.f === 0) {
     const tx = X1 - near + 4, ty = CY + (p.y > CY ? 8 : -8);
     dodge(sl, m, p, tx, ty);
-    if (p.x >= X1 - near || p.x >= X1 - 85 && clear(m, p)) { st.f = 1; st.fa = st.k; st.fy = k.y > CY ? -1 : 1; }
+    if (Math.abs(p.y - CY) < 40 && (p.x >= X1 - near || p.x >= X1 - 85 && clear(m, p))) { st.f = 1; st.fa = st.k; st.fy = k.y > CY ? -1 : 1; }
     return false;
   }
   sl.mx = 1; sl.my = st.fy + off / 40;
-  if (st.k - st.fa < n) sl.shoot = true;
+  // let go early when a defender is on him (a hurried shot beats no shot)
+  if (st.k - st.fa < n && st.fy !== 0) sl.shoot = true;
+  if (st.k - st.fa > 6 && pressed(m, p, 12)) st.fy = 0;
   return true;
 }
 
 // ---- the plans --------------------------------------------------------------------------------------
-// late: ticks to wait first; aimOff: px off the planned aim (clumsy); hold: shot charge scale
-function plans(late, aimOff, hold) {
-  const W = (st) => st.k >= late;
-  return [
+// late: seconds to wait first (per scene: a number, or an array of 12); aimOff: px off the planned
+// aim (clumsy); hold: shot charge scale
+function plans(lateS, aimOff, hold) {
+  const lt = (i) => Math.round((typeof lateS === 'number' ? lateS : lateS[i]) / DT);
+  const W = (st) => st.k >= st.late;
+  const fns = [
     // 1 FIRST TOUCH: shoot at once, low and hard, at the far side of the goal
     (sl, m, s, st) => {
       const p = me(m);
+      if (!W(st)) return;
       steer(sl, p, X1, CY + 14 + aimOff);
-      if (W(st) && has(m, p) && st.phase === 0) { st.phase = 1; st.a = st.k; }
+      if (has(m, p) && st.phase === 0) { st.phase = 1; st.a = st.k; }
       if (st.phase === 1) charge(sl, st, 6 * hold);
     },
     // 2 ONE ON ONE: take the defender on (a swerve when he comes close), shoot past the keeper
     (sl, m, s, st) => {
       const p = me(m);
       if (!has(m, p) && st.f === 0 || !W(st)) return;
-      finish(sl, m, st, p, 52, 8 * hold, aimOff);
+      finish(sl, m, st, p, 70, 14 * hold, aimOff);
     },
-    // 3 GIVE AND GO: tap SKILL at once (the one-two), run on, take it back and shoot
+    // 3 GIVE AND GO: tap SKILL at once (the one-two), run on, take it back, carry it in and shoot
     (sl, m, s, st) => {
       const p = me(m), h = hero(m);
       if (st.phase === 0) { steer(sl, h, X1 - 60, CY + 30); if (W(st)) { sl.skillPressed = true; st.phase = 1; } return; }
       if (st.phase === 1) {
         steer(sl, p, X1 - 70, CY + 16); sl.sprint = true;
-        if (has(m, h)) { st.phase = 2; st.a = st.k; }
+        if (has(m, h)) st.phase = 2;
         return;
       }
-      steer(sl, p, X1, CY - 14 + aimOff);
-      if (has(m, p)) charge(sl, st, 8 * hold);
+      if (has(m, p) || st.f === 1) finish(sl, m, st, p, 55, 40 * hold, aimOff);
     },
     // 4 WIN IT BACK: chase him down, slide in, then go and score
     (sl, m, s, st) => {
       const p = me(m), b = m.ball;
       if (!W(st)) return;
-      if (b.owner === null || b.owner.team !== m.teams[0]) {
+      if (st.f === 0 && (b.owner === null || b.owner.team !== m.teams[0])) {
         steer(sl, p, b.x, b.y); sl.sprint = true;
-        if (Math.hypot(p.x - b.x, p.y - b.y) < 12 && st.k % 6 === 0) sl.sprintPressed = true;
-        st.phase = 0;
+        if (b.owner !== null && Math.hypot(p.x - b.x, p.y - b.y) < 12 && st.k % 6 === 0) sl.sprintPressed = true;
         return;
       }
-      if (st.phase === 0) { st.phase = 1; st.a = st.k; }
-      steer(sl, p, X1, CY + 10 + aimOff);
-      if (p.x > X1 - 75) { if (st.phase === 1) { st.phase = 2; st.a = st.k; } charge(sl, st, 9 * hold); } else sl.sprint = true;
+      if (has(m, p) || st.f === 1) finish(sl, m, st, p, 55, 40 * hold, aimOff);
     },
     // 5 OVER THE TOP: the chip at once over the keeper who is coming
     (sl, m, s, st) => {
@@ -138,7 +169,7 @@ function plans(late, aimOff, hold) {
       if (!W(st) || !has(m, p) && st.phase === 0) return;
       if (st.phase === 0) { st.phase = 1; st.a = st.k; }
       sl.skill = st.k - st.a < 20;
-      charge(sl, st, 14 * hold);
+      charge(sl, st, 40 * hold);
     },
     // 6 ROUND THE BLOCK: aim at the far post, hold the shot past a third (it curls)
     (sl, m, s, st) => {
@@ -146,66 +177,64 @@ function plans(late, aimOff, hold) {
       if (!has(m, p) && st.phase === 0) return;
       sl.mx = 0.6; sl.my = -0.8 + aimOff / 40;
       if (W(st) && st.phase === 0) { st.phase = 1; st.a = st.k; }
-      if (st.phase === 1) charge(sl, st, 34 * hold);
+      if (st.phase === 1) charge(sl, st, 40 * hold);
     },
     // 7 THREAD IT: SKILL + PASS ahead of the runner, then he strikes it first time
     (sl, m, s, st) => {
       const p = me(m), h = hero(m), q = m.teams[0].players[4];
       if (st.phase === 0) {
-        steer(sl, h, q.x + 60, q.y + 4);
-        if (W(st)) { sl.skill = true; if (st.k - late === 3) { sl.passPressed = true; st.phase = 1; } }
+        steer(sl, h, X1 - 80, CY - 5);
+        if (W(st)) { sl.skill = true; if (st.k - st.late === 3) { sl.passPressed = true; st.phase = 1; } }
         return;
       }
-      steer(sl, p, X1, CY + 14 + aimOff);
+      steer(sl, p, X1, CY + (m.teams[1].players[0].y > CY ? -14 : 14) + aimOff);
       if (st.phase === 1 && has(m, q)) { st.phase = 2; st.a = st.k; }
       if (st.phase === 2) { if (st.k - st.a < 5 * hold) sl.shoot = true; }
       else if (st.phase === 1 && m.ball.owner === null && Math.hypot(m.ball.x - q.x, m.ball.y - q.y) < 14) sl.shoot = true;
     },
-    // 8 TWO ON ONE: square it to the mate, then he runs in and scores
+    // 8 TWO ON ONE: square it to the mate; whoever has it runs in, lays it off when the defender
+    // comes, and scores
     (sl, m, s, st) => {
       const p = me(m), h = hero(m), q = m.teams[0].players[4];
       if (st.phase === 0) { steer(sl, h, q.x + 30, q.y); if (W(st) && st.k > 2) { sl.passPressed = true; st.phase = 1; } return; }
-      if (!has(m, p)) { sl.mx = 1; return; }
-      steer(sl, p, X1, CY + 12 + aimOff);
-      if (p.x > X1 - 80) { if (st.phase === 1) { st.phase = 2; st.a = st.k; } charge(sl, st, 8 * hold); } else sl.sprint = true;
+      if (!has(m, p) && st.f === 0) { sl.mx = 1; return; }
+      if (layOff(sl, m, st, p)) return;
+      finish(sl, m, st, p, 55, 40 * hold, aimOff);
     },
-    // 9 FROM DISTANCE: two steps infield, then a hard shot at the far top corner
+    // 9 FROM DISTANCE: a few steps in, then from 180 out a shot held 25 ticks at the top corner
     (sl, m, s, st) => {
       const p = me(m);
       if (!has(m, p) && st.phase < 2) return;
-      if (st.phase === 0) { steer(sl, p, X1 - 135, CY + 30); if (st.k > 14 + late) { st.phase = 1; st.a = st.k; } return; }
-      sl.mx = 1; sl.my = -1 + aimOff / 40;
-      if (st.phase === 1) { if (st.k - st.a < 26 * hold) sl.shoot = true; else st.phase = 2; }
+      if (st.phase === 0) { steer(sl, p, X1 - 140, CY + 20); sl.sprint = true; if (p.x >= X1 - 180 && st.k > st.late) { st.phase = 1; st.a = st.k; } return; }
+      sl.mx = 0.9; sl.my = -0.4 + aimOff / 40;
+      if (st.phase === 1) { if (st.k - st.a < 25 * hold) sl.shoot = true; else st.phase = 2; }
     },
-    // 10 HOLD OUT: take the player nearest the ball, go at the ball, tackle
+    // 10 HOLD OUT: control whoever is nearest the ball, get goal-side of it and stand in (a
+    // standing challenge keeps the ball; a slide only to stop a shot from close)
     (sl, m, s, st) => {
-      const p = me(m), b = m.ball;
-      steer(sl, p, b.x - 4, b.y); sl.sprint = true;
+      const p = me(m), b = m.ball, x0 = FIELD.x0;
+      steer(sl, p, b.x - 5, b.y + (CY - b.y) * 0.1); sl.sprint = true;
       const d = Math.hypot(p.x - b.x, p.y - b.y);
-      if (d < 13 && st.k % 5 === 0) sl.sprintPressed = true;
-      // switch to whoever is nearer the ball
-      if (st.k % 30 === 15) {
+      if (d < 12 && b.x < x0 + 70 && st.k % 5 === 0 && st.k >= st.late) sl.sprintPressed = true;
+      if (st.k % 20 === 10) {
         let best = p, bd = d;
-        for (let i = 1; i < 5; i++) { const q = m.teams[0].players[i]; if (q.off) continue; const dd = Math.hypot(q.x - b.x, q.y - b.y); if (dd < bd - 20) { best = q; bd = dd; } }
+        for (let i = 1; i < 5; i++) { const q = m.teams[0].players[i]; if (q.off) continue; const dd = Math.hypot(q.x - b.x, q.y - b.y); if (dd < bd - 15) { best = q; bd = dd; } }
         if (best !== p) sl.passPressed = true;
       }
     },
-    // 11 LAST KICK: to the mate, and back to the hero, who shoots
+    // 11 LAST KICK: to the mate up front, and back into the hero's run; he shoots
     (sl, m, s, st) => {
       const p = me(m), h = hero(m), q = m.teams[0].players[4];
       if (st.phase === 0) { steer(sl, h, q.x, q.y); if (W(st) && st.k > 2) { sl.passPressed = true; st.phase = 1; } return; }
-      if (st.phase === 1) {
-        if (has(m, q)) { st.phase = 2; st.a = st.k; }
-        return;
-      }
+      if (st.phase === 1) { if (has(m, q)) { st.phase = 2; st.a = st.k; } return; }
       if (st.phase === 2) {
-        steer(sl, q, X1 - 20, CY);
-        if (st.k - st.a > 10) { steer(sl, q, h.x + 20, h.y); sl.passPressed = true; st.phase = 3; }
+        if (!has(m, q)) return;
+        steer(sl, q, X1 - 40, CY - 30);
+        if (st.k - st.a > 12) { steer(sl, q, h.x + 25, h.y); sl.passPressed = true; st.phase = 3; }
         return;
       }
-      if (!has(m, h)) { steer(sl, h, X1 - 30, CY); return; }
-      if (st.phase === 3) { st.phase = 4; st.a = st.k; }
-      steer(sl, h, X1, CY - 14 + aimOff);
+      if (st.phase === 3) { steer(sl, p, X1 - 50, CY); if (has(m, h)) { st.phase = 4; st.a = st.k; } return; }
+      sl.mx = 1; sl.my = m.teams[1].players[0].y > CY ? -0.6 : 0.6;
       charge(sl, st, 8 * hold);
     },
     // 12 THE FINAL: aim at the top corner, hold the shot to 85%, let go
@@ -214,13 +243,16 @@ function plans(late, aimOff, hold) {
       if (pk.phase !== 1) return;       // AIM
       if (st.phase === 0) { st.phase = 1; st.a = st.k; }
       sl.my = st.k - st.a < 25 ? -1 + aimOff / 30 : 0;
-      if (st.k - st.a >= 25 + late && st.k - st.a < 25 + late + 40 * hold) sl.shoot = true;
+      if (st.k - st.a >= 25 + st.late && st.k - st.a < 25 + st.late + 40 * hold) sl.shoot = true;
     },
   ];
+  // each plan reads its wait from the bot's memory (st.late, set on its first tick)
+  return fns.map((f, i) => (sl, m, s, st) => { if (st.k === 0) st.late = lt(i); f(sl, m, s, st); });
 }
 
-const GOOD = plans(0, 0, 1);
-const CLUMSY = plans(150, 14, 0.5);
+const GOOD = plans([0, 1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 1);
+// a beginner: stands still for 1.5 s first, aims 14 px off, holds shots half as long
+const CLUMSY = plans(1.5, 14, 0.5);
 
 // shoots at once: holds the stick at the goal and taps SHOOT (a penalty: straight away)
 function rushBot(sl, m, s, st) {
