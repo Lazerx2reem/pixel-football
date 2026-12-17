@@ -122,7 +122,13 @@ keeper's AI free.
   smother is the existing standing challenge (his hands only inside AREA_R, an outfielder's
   challenge outside it). Any other state (a defender back in the corridor, a pass, the carrier
   turned away) puts him back on his usual spot. State: p.ai.rush (0 / 1 breakaway / 2 RUSH
-  KEEPER) and p.ai.rushT, new fields in makePlayer, reset by resetPlayer.
+  KEEPER) and p.ai.rushT, new fields in makePlayer, reset by resetPlayer. Not in a training drill
+  (the shooting gallery is a fixed exercise; there the keeper plays as before).
+- **Code shape:** the new plays are small functions beside keeperThink (lobThink, rushHeld,
+  breakawayThink, rushHeldNow for thinkTeam). Written inline first, they grew keeperThink and
+  thinkTeam past V8's inlining budget: exp stopped being inlined into the roll model and its
+  result was boxed every tick (test:training-ui's drill check went from about 15-35 to 160-290
+  B/frame). Split out, the drill check is back to 16-36 B/frame.
 - **The lob (keeperThink, first block for a loose ball).** A chip (`ball.chip`) going toward our
   goal and above reachZ (or rising): if the keeper is more than KEEPER.lobOff (28 px: beyond his
   usual lineMax of 26) off his line at the strike he is latched to it (p.ai.lobShot = shotId,

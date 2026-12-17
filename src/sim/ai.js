@@ -408,6 +408,91 @@ function breakaway(team, o, keep) {
   return true;
 }
 
+// The keeper's new plays (docs/specs/keeper-rush-chips.md), out of keeperThink so it stays small
+// (V8's inlining budget: a bigger keeperThink / thinkTeam stopped exp being inlined into the roll
+// model, and its return was boxed every tick). Each returns true when it has set his command.
+
+// A lob: a chip on its way toward our goal and still above his reach (the ball is loose). He goes
+// back toward where it crosses the line to get under it. Within KEEPER.lobOff of his line at the
+// strike: once he has seen it (team.perc), at full pace. Further out (latched per strike in
+// a.lobShot): caught off his line, he stands for lobRead x (1.6 - keeperRead) s from the strike
+// (and until he has seen it), then backpedals, slower than he runs (backMul).
+function lobThink(m, team, p, dt) {
+  const b = m.ball, pc = team.perc, a = p.ai, c = p.cmd, side = team.side, gx = ownGoalX(team), gy = FIELD.cy;
+  if (!b.chip || b.vx * side >= 0 || (b.z <= KEEPER.reachZ && b.vz <= 0)) return false;
+  if (a.lobShot !== b.shotId && (p.x - gx) * side > KEEPER.lobOff) { a.lobShot = b.shotId; a.lobT = 0; }
+  const far = a.lobShot === b.shotId;
+  if (!far && team.percDelay > 0) return false;
+  a.rush = 0; a.rushT = 0;
+  if (far) {
+    a.lobT += dt;
+    if (a.lobT < KEEPER.lobRead * (1.6 - team.skill.keeperRead) || team.percDelay > 0) return true;   // (cmd cleared: he stops)
+  }
+  S[TX] = gx + side * KEEPER.lobLine;
+  S[TY] = pc.vx * side < 0 ? Math.min(Math.max(pc.y + pc.vy * (gx - pc.x) / pc.vx, gy - GOAL.half + 3), gy + GOAL.half - 3) : p.y;
+  moveTo(p, !far, 2);
+  if (far) { c.mx *= KEEPER.backMul; c.my *= KEEPER.backMul; }
+  return true;
+}
+
+// RUSH KEEPER (_rushK, set by thinkTeam): his human holds SKILL while the other side has the ball
+// or is nearer a loose one - straight at the ball (a loose one: where he meets it), at sprint
+// pace, for as long as it is held. A high loose ball is left to the reads above.
+function rushHeld(m, team, p) {
+  const b = m.ball, pc = team.perc, a = p.ai, sk = team.skill;
+  const loose = b.owner === null;
+  if (loose && pc.z >= KEEPER.reachZ + 10) return false;
+  a.rush = 2; a.rushT = 0;
+  if (loose) {
+    S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd * p.sta * S[WSPD]; interceptTime(p);
+    S[TX] = S[IX]; S[TY] = S[IY];
+  } else { S[TX] = pc.x; S[TY] = pc.y; }
+  moveTo(p, true, 1.5);
+  return true;
+}
+
+// A breakaway (an opposing carrier through on goal with no one of ours in the way; not in a
+// drill). After KEEPER.rushDelay x (1 - keeperSkill) s he comes out along the carrier-to-goal
+// line, further the nearer the carrier is; once the ball is within smotherDc of the goal, or
+// smotherR of him, he goes straight at it (the smother: his hands in the area). He drops back to
+// his usual spot once it is over.
+function breakawayThink(m, team, p, dt) {
+  const b = m.ball, pc = team.perc, a = p.ai, o = b.owner;
+  if (o === null || o.team === team || o.holding || m.drill !== null || !breakaway(team, o, a.rush === 1)) {
+    a.rush = 0; a.rushT = 0;
+    return false;
+  }
+  a.rushT += dt;
+  if (a.rushT < KEEPER.rushDelay * (1 - team.skill.keeperSkill)) return false;
+  a.rush = 1;
+  const gx = ownGoalX(team), gy = FIELD.cy;
+  const dxg = pc.x - gx, dyg = pc.y - gy, dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
+  const kx = pc.x - p.x, ky = pc.y - p.y;
+  if (dg < KEEPER.smotherDc || Math.sqrt(kx * kx + ky * ky) < KEEPER.smotherR) { S[TX] = pc.x; S[TY] = pc.y; moveTo(p, true, 1.5); return true; }
+  const ro = Math.max(Math.min(KEEPER.lineMax + KEEPER.rushOut * (KEEPER.rushFar - dg), KEEPER.rushOutMax, dg - KEEPER.rushGap), KEEPER.lineMin);
+  S[TX] = gx + (dxg / dg) * ro; S[TY] = gy + (dyg / dg) * ro;
+  moveTo(p, true, 3);
+  return true;
+}
+
+// RUSH KEEPER this tick (docs/specs/keeper-rush-chips.md 3) -> _rushK: a human of this side (P1
+// or co-op's P2) holds SKILL while the other side has the ball, or a loose ball is nearer one of
+// theirs than any outfielder of ours. Not in a drill. (Live play only: set pieces and shoot-outs
+// never think.)
+function rushHeldNow(m, team, opp, weHave, theyHave) {
+  _rushK = false;
+  if (m.drill !== null || weHave || !(team.ctrl && team.ctrl.skill === true || team.h2.ctrl !== null && team.h2.ctrl.skill === true)) return;
+  if (theyHave) { _rushK = true; return; }
+  const b = m.ball;
+  let du = 1e9, dt2 = 1e9;
+  for (let i = 1; i < 5; i++) {
+    const q = team.players[i], o = opp.players[i];
+    if (!q.off) { const d = (q.x - b.x) * (q.x - b.x) + (q.y - b.y) * (q.y - b.y); if (d < du) du = d; }
+    if (!o.off) { const d = (o.x - b.x) * (o.x - b.x) + (o.y - b.y) * (o.y - b.y); if (d < dt2) dt2 = d; }
+  }
+  _rushK = dt2 < du;
+}
+
 function keeperThink(m, team, opp, p, dt) {
   const b = m.ball, pc = team.perc, sk = team.skill, a = p.ai, c = p.cmd, rng = m.rng;
   const side = team.side, gx = ownGoalX(team), gy = FIELD.cy;
@@ -437,27 +522,7 @@ function keeperThink(m, team, opp, p, dt) {
   const dxg = pc.x - gx, dyg = pc.y - gy;
   const dg = Math.sqrt(dxg * dxg + dyg * dyg) || 1;
 
-  // A lob (docs/specs/keeper-rush-chips.md 2): a chip on its way toward our goal and still above
-  // his reach. He goes back toward where it crosses the line to get under it. Within KEEPER.lobOff
-  // of his line at the strike: once he has seen it (team.perc), at full pace. Further out (latched
-  // per strike in a.lobShot): caught off his line, he stands for lobRead x (1.6 - keeperRead) s
-  // from the strike (and until he has seen it), then backpedals, slower than he runs (backMul).
-  if (loose && b.chip && b.vx * side < 0 && (b.z > KEEPER.reachZ || b.vz > 0)) {
-    if (a.lobShot !== b.shotId && (p.x - gx) * side > KEEPER.lobOff) { a.lobShot = b.shotId; a.lobT = 0; }
-    const far = a.lobShot === b.shotId;
-    if (far || team.percDelay <= 0) {
-      a.rush = 0; a.rushT = 0;
-      if (far) {
-        a.lobT += dt;
-        if (a.lobT < KEEPER.lobRead * (1.6 - sk.keeperRead) || team.percDelay > 0) return;   // (cmd cleared: he stops)
-      }
-      S[TX] = gx + side * KEEPER.lobLine;
-      S[TY] = pc.vx * side < 0 ? Math.min(Math.max(pc.y + pc.vy * (gx - pc.x) / pc.vx, gy - GOAL.half + 3), gy + GOAL.half - 3) : p.y;
-      moveTo(p, !far, 2);
-      if (far) { c.mx *= KEEPER.backMul; c.my *= KEEPER.backMul; }
-      return;
-    }
-  }
+  if (loose && lobThink(m, team, p, dt)) return;
 
   // Incoming shot? Read where it crosses our depth and get across (or dive).
   if (loose && -pc.vx * side > 90) {
@@ -476,18 +541,7 @@ function keeperThink(m, team, opp, p, dt) {
     }
   }
 
-  // RUSH KEEPER (docs/specs/keeper-rush-chips.md 3; _rushK, set by thinkTeam): his human holds
-  // SKILL while the other side has the ball or is nearer a loose one - straight at the ball (a
-  // loose one: where he meets it), at sprint pace, for as long as it is held.
-  if (_rushK && (!loose || pc.z < KEEPER.reachZ + 10)) {
-    a.rush = 2; a.rushT = 0;
-    if (loose) {
-      S[MAXSP] = PLAYER.sprint * 0.95 * sk.speed * p.spd * p.sta * S[WSPD]; interceptTime(p);
-      S[TX] = S[IX]; S[TY] = S[IY];
-    } else { S[TX] = pc.x; S[TY] = pc.y; }
-    moveTo(p, true, 1.5);
-    return;
-  }
+  if (_rushK && rushHeld(m, team, p)) return;
   if (a.rush === 2) a.rush = 0;
 
   // Claim a loose ball near goal if we get there first.
@@ -505,23 +559,7 @@ function keeperThink(m, team, opp, p, dt) {
     }
   }
 
-  // A breakaway (docs/specs/keeper-rush-chips.md 1): an opposing carrier through on goal with no
-  // one of ours in the way. After KEEPER.rushDelay x (1 - keeperSkill) s he comes out along the
-  // carrier-to-goal line, further the nearer the carrier is; once the ball is within smotherDc
-  // of the goal, or smotherR of him, he goes straight at it (the smother: his hands in the area).
-  // He drops back to his usual spot once it is over.
-  if (!loose && b.owner.team !== team && !b.owner.holding && breakaway(team, b.owner, a.rush === 1)) {
-    a.rushT += dt;
-    if (a.rushT >= KEEPER.rushDelay * (1 - sk.keeperSkill)) {
-      a.rush = 1;
-      const kx = pc.x - p.x, ky = pc.y - p.y;
-      if (dg < KEEPER.smotherDc || Math.sqrt(kx * kx + ky * ky) < KEEPER.smotherR) { S[TX] = pc.x; S[TY] = pc.y; moveTo(p, true, 1.5); return; }
-      const ro = Math.max(Math.min(KEEPER.lineMax + KEEPER.rushOut * (KEEPER.rushFar - dg), KEEPER.rushOutMax, dg - KEEPER.rushGap), KEEPER.lineMin);
-      S[TX] = gx + (dxg / dg) * ro; S[TY] = gy + (dyg / dg) * ro;
-      moveTo(p, true, 3);
-      return;
-    }
-  } else { a.rush = 0; a.rushT = 0; }
+  if (breakawayThink(m, team, p, dt)) return;
 
   // Otherwise sit on the ball-to-goal line, narrowing the angle as it gets close.
   const out = Math.min(Math.max(dg < 60 ? dg * 0.45 : dg * 0.2, KEEPER.lineMin), KEEPER.lineMax);
@@ -896,22 +934,7 @@ export function thinkTeam(m, team, dt) {
   const bxN = Math.min(Math.max((pc.x - gx) * side / FIELD.w, 0), 1);
   const byN = Math.min(Math.max((pc.y - FIELD.y0) / FIELD.h, 0), 1);
   team.marked = null;
-  // RUSH KEEPER (docs/specs/keeper-rush-chips.md 3): a human of this side (P1 or co-op's P2) holds
-  // SKILL while the other side has the ball, or a loose ball is nearer one of theirs than any
-  // outfielder of ours. Not in a drill. (Live play only: set pieces and shoot-outs never think.)
-  _rushK = false;
-  if (m.drill === null && !weHave && (team.ctrl && team.ctrl.skill === true || team.h2.ctrl !== null && team.h2.ctrl.skill === true)) {
-    if (theyHave) _rushK = true;
-    else {
-      let du = 1e9, dt2 = 1e9;
-      for (let i = 1; i < 5; i++) {
-        const q = team.players[i], o = opp.players[i];
-        if (!q.off) { const d = (q.x - b.x) * (q.x - b.x) + (q.y - b.y) * (q.y - b.y); if (d < du) du = d; }
-        if (!o.off) { const d = (o.x - b.x) * (o.x - b.x) + (o.y - b.y) * (o.y - b.y); if (d < dt2) dt2 = d; }
-      }
-      _rushK = dt2 < du;
-    }
-  }
+  rushHeldNow(m, team, opp, weHave, theyHave);   // RUSH KEEPER (docs/specs/keeper-rush-chips.md 3)
 
   // Who goes to the ball: best intercept time, with hysteresis. (mate: the best of the players
   // no human plays, for the human side's loose-ball rule below)
