@@ -456,7 +456,11 @@ try {
   }
 
   // ---- two pages: host and guest ----------------------------------------------------------------
-  browser = await chromium.launch();
+  // The GPU (Metal), as the other browser suites: the default launch draws both pages in
+  // software (SwiftShader), which took about 8 CPU cores for the length of this suite.
+  browser = await chromium.launch({
+    args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--disable-background-timer-throttling'],
+  });
   const H = await newPage(browser);
   const G = await newPage(browser, { hasTouch: true });
   const hp = H.page, gp = G.page;

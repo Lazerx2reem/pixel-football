@@ -63,7 +63,10 @@ try {
   console.log(`node ${process.version}: dmath ${node.dmath}, matches ${node.matches.hash} (${node.matches.cases.length} matches), Math.* ${node.math}  (${Date.now() - t0} ms)`);
   check('dmath gives its recorded bits in Node', node.dmath === DMATH_GOLDEN, `${node.dmath} vs ${DMATH_GOLDEN}`);
 
-  browser = await chromium.launch();
+  // The GPU (Metal), as the other browser suites, instead of drawing in software on the CPU.
+  browser = await chromium.launch({
+    args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--disable-background-timer-throttling'],
+  });
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

@@ -233,6 +233,11 @@ How the lanes work:
     - stop so they can play it before the next phase starts.
   - Write a detailed spec for a phase, then build it, using an agent if large; **agents run on Opus only, never Sonnet**.
   - Verify the agent's work yourself: run the suites and look at screenshots.
+- **Keep the test load down (the user's rule, 17 Dec 2026).** A full run of every suite kept the Mac at 8+ busy cores for a long time.
+  - **After a change, a merge or an agent's step:** run only the suites for what it touched (the table under "Test suites and ports" says what each covers). Add the Node-only checks that guard the engine whenever sim code changed: `npm run test:engine`, `node tools/sim_fingerprint.mjs` and the `sim_matches` diff. They are cheap.
+  - **The full verification** (every suite, below) runs **once, just before a push**, not after every step or merge.
+  - **The `calibrate*` and `measure:*` scripts** simulate hundreds of matches on every core. Run them only when balance is being tuned or a spec asks for their numbers.
+  - **One browser suite at a time**, never two at once. Every browser suite launches Chromium with the GPU flags (`--use-angle=metal`), as `npm test` does: without them Chromium draws in software on the CPU.
 - **The engine must give identical results unless a feature is switched on.** Every engine change is opt-in: a new createMatch option, a new input-slot field, or a per-match multiplier that is exactly 1 by default.
   - `node tools/sim_fingerprint.mjs` currently has **62 cases** (34 original + 6 auto-switch + 4 weather + 5 feel + 5 co-op + 3 cage + 5 fouls). All must stay identical.
   - Add new cases only after confirming the existing ones are unchanged, then `--write`.
@@ -295,7 +300,7 @@ How the lanes work:
 
 - **Ports in use:** 8137, 8139, 8145, 8147, 8148, 8149, 8151, 8153, 8155, 8157, 8158, 8159, 8161, 8163 and 8165.
 - **Never use:** `npm run serve` (8080, the user's play server), `npm run server` (8090, LAN) or port 3000 (the user's website).
-- **Full verification:** run every suite one at a time, plus `node tools/sim_fingerprint.mjs` and the `sim_matches` diff. A script for this lives in the session scratchpad (`verify.sh`); the scratchpad may be cleared.
+- **Full verification** (only before a push; see "Keep the test load down" under Working rules): run every suite one at a time, plus `node tools/sim_fingerprint.mjs` and the `sim_matches` diff. A script for this lives in the session scratchpad (`verify.sh`); the scratchpad may be cleared.
 
 ## Current menu layout (for reference)
 - **Title rows (7, spacing 8 px):** 1 PLAYER, 2 PLAYERS (then VERSUS / TOGETHER VS CPU), DIFFICULTY (5 levels, remembered), CAREER, TOURNAMENT, TEAMS, EXTRAS.
