@@ -11,6 +11,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layoutIssues, frameRecord } from './frame_check.mjs';
+import { ROW, TITLE_N, TITLE_ROWS, toTitleRow, setTitleRow, toExtrasRow, extrasRow } from './menu_rows.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] || resolve(ROOT, '.playtest'));
@@ -37,13 +38,12 @@ async function press(key, n = 1, ms = 60) {
     await sleep(ms);
   }
 }
-// Title row `row` (0 1 PLAYER, 1 2 PLAYERS; seven rows) -> team pick -> pick -> match-up -> kick-off,
+// Title row `row` (ROW.ONE 1 PLAYER, ROW.TWO 2 PLAYERS) -> team pick -> pick -> match-up -> kick-off,
 // with the clubs the pickers start on. Returns the team screens seen on the way. 2 PLAYERS opens
 // the VERSUS / TOGETHER VS CPU choice first: `mode` is its row (0 VERSUS, 1 TOGETHER; the cursor
 // is kept for the session, so it is moved there explicitly).
 async function kickOffVia(row, mode = 0) {
-  const menu = await page.evaluate(() => __pf.app.menu);
-  await press('ArrowDown', (row - menu + 7) % 7);
+  await toTitleRow(page, press, row);
   const seen = [];
   await press('Enter'); seen.push(await page.evaluate(() => __pf.app.screen === 3 && __pf.teams.screen));
   if (seen[0] === 'mode') {
@@ -119,7 +119,7 @@ try {
   // Two views: the title / match view (320x180) and the menu view (400x225, career / teams /
   // extras, the SUMMER CUP), each with its own integer scale and letterbox. Both are checked at every size.
   const toExtras = async () => {
-    await page.evaluate(() => { __pf.app.menu = 6; });
+    await setTitleRow(page, ROW.EXTRAS);
     await press('Enter');
     await page.waitForFunction(() => __pf.app.screen === 4, null, { timeout: 5000 }).catch(() => {});
   };
@@ -245,7 +245,7 @@ try {
     await toExtras();
     const pal = await palCheck();
     await toTitle();
-    await page.evaluate(() => { __pf.app.menu = 0; });
+    await setTitleRow(page, ROW.ONE);
     await press('Enter');                                   // 1 PLAYER -> team pick
     const pick = await page.evaluate(() => __pf.app.screen === 3);
     await press('Escape');                                  // ESC - TITLE
@@ -303,16 +303,45 @@ try {
 
   // ---- title -> match ---------------------------------------------------------
   {
+    // the rows of src/titlemenu.js, in order: UP from the first wraps to the last, DOWN from
+    // the last to the first
     const rows = [];
-    await press('ArrowUp'); rows.push(await page.evaluate(() => __pf.app.menu));        // wraps to EXTRAS
+    await setTitleRow(page, 0);
+    await press('ArrowUp'); rows.push(await page.evaluate(() => __pf.app.menu));        // wraps to the last
     await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
-    await press('ArrowDown', 4); rows.push(await page.evaluate(() => __pf.app.menu));
+    await press('ArrowDown', TITLE_N - 2); rows.push(await page.evaluate(() => __pf.app.menu));
     await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
     await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
-    await press('ArrowDown'); rows.push(await page.evaluate(() => __pf.app.menu));
-    check('menu: seven rows (1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TOURNAMENT, TEAMS, EXTRAS), wrapping', rows.join() === '6,0,4,5,6,0', `rows ${rows.join()}`);
+    const want = [TITLE_N - 1, 0, TITLE_N - 2, TITLE_N - 1, 0].join();
+    const shown = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s));
+    const labels = TITLE_ROWS.map((t) => t.label);
+    const inOrder = labels.every((l, i) => shown.indexOf(l) >= 0 && (i === 0 || shown.indexOf(l) > shown.indexOf(labels[i - 1])));
+    check(`menu: ${TITLE_N} rows (${labels.join(', ')}), wrapping; no TEAMS row, no 5-A-SIDE line`,
+      rows.join() === want && inOrder && !shown.includes('TEAMS') && !shown.some((t) => /5-A-SIDE/.test(t)), `rows ${rows.join()} (want ${want}); shown ${shown.join('|')}`);
   }
-  await press('ArrowDown', 2);
+  {
+    // The panel laid out from the number of rows: 6, 7 and 8 (the later rows drawn through the
+    // test hook __pf.titleRows): every row and both help lines inside the panel, under FIVES
+    // (y 76) and above the SOUND corner (171), no text over text.
+    const res = [];
+    for (const extra of [[], [{ id: 'now', label: 'PLAY NOW: 5V5' }], [{ id: 'now', label: 'PLAY NOW: 5V5' }, { id: 'moments', label: 'MOMENTS' }]]) {
+      const r = await page.evaluate((list) => {
+        __pf.titleRows(list);
+        const L = __pf.layout();
+        __pf.titleRows(null);
+        return L;
+      }, extra.length ? extra.concat(TITLE_ROWS) : null);
+      const t = r.items.filter((i) => i.k === 't'), body = t.filter((i) => i.y > 76 && i.y < 171);
+      const n = extra.length + TITLE_N, top = Math.min(...body.map((i) => i.y)), bot = Math.max(...body.map((i) => i.y + i.h));
+      const iss = layoutIssues(r.items, r.w, r.h).filter((x) => !/outside the frame/.test(x));
+      const rowsDrawn = body.filter((i) => i.s !== '>' && i.s !== '<').length;
+      res.push({ n, top, bot, rowsDrawn, iss });
+    }
+    check('title: the panel fits 6, 7 and 8 rows (rows and help between FIVES and SOUND, no overlap)',
+      res.every((x) => x.top >= 78 && x.bot <= 169 && x.rowsDrawn >= x.n + 2 && x.iss.length === 0),
+      res.map((x) => `${x.n} rows: y ${x.top}..${x.bot}, ${x.rowsDrawn} texts${x.iss.length ? ', ' + x.iss.join('; ') : ''}`).join(' | '));
+  }
+  await toTitleRow(page, press, ROW.DIFF);
   {
     // 5 levels ROOKIE..EXPERT (default NORMAL), wrapping like the other rows
     const ds = [await page.evaluate(() => __pf.app.diff)];
@@ -321,11 +350,11 @@ try {
     check('menu: 5 difficulty levels, default NORMAL, wrapping', ds.join() === '2,3,4,0,4,3,2,1,0', `levels ${ds.join()}`);
   }
   while (await page.evaluate(() => __pf.app.diff) !== 1) await press('ArrowRight');   // EASY
-  check('menu: difficulty selectable', await page.evaluate(() => __pf.app.menu === 2 && __pf.app.diff === 1));
-  await press('ArrowUp', 2);
+  check('menu: difficulty selectable', await page.evaluate((d) => __pf.app.menu === d && __pf.app.diff === 1, ROW.DIFF));
+  await toTitleRow(page, press, ROW.ONE);
   {
     await viewLogOn();
-    const seen = await kickOffVia(0);
+    const seen = await kickOffVia(ROW.ONE);
     await sleep(300);
     views.push(await viewLogOff());
     const [v1, v2] = views;
@@ -890,7 +919,7 @@ try {
 
   // ---- goal celebration screenshot (forced position, real physics) -----------
   {
-    await kickOffVia(0); await sleep(2000);
+    await kickOffVia(ROW.ONE); await sleep(2000);
     const scored = await page.evaluate(() => {
       const { ST } = __pf, m = __pf.match, b = m.ball;
       let g = 0; while (m.state !== ST.PLAY && g++ < 600) __pf.step(1);
@@ -1112,7 +1141,7 @@ try {
   // ---- 2 players --------------------------------------------------------------
   {
     await sleep(200);
-    const seen = await kickOffVia(1, 0); await sleep(1800);
+    const seen = await kickOffVia(ROW.TWO, 0); await sleep(1800);
     const ok = seen === 'mode,pick,pick,vs' &&await page.evaluate(() => __pf.match.mode === '2p' && !!__pf.match.teams[0].ctrl && !!__pf.match.teams[1].ctrl && __pf.input.twoPlayer);
     const feel2 = await page.evaluate(() => __pf.match.feel);
     const x0 = await page.evaluate(() => { const t = __pf.match.teams[1]; return t.players[t.selected].x; });
@@ -1147,8 +1176,7 @@ try {
   {
     await sleep(200);
     const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
-    const menu = await page.evaluate(() => __pf.app.menu);
-    await press('ArrowDown', (1 - menu + 7) % 7);
+    await toTitleRow(page, press, ROW.TWO);
     await press('Enter');
     // The choice screen; the cursor is still on VERSUS from the match above (kept this session).
     const c0 = await page.evaluate(() => ({ screen: __pf.app.screen === 3 && __pf.teams.screen, mode: __pf.teams.ui.mode }));
@@ -1395,11 +1423,12 @@ try {
     check('co-op result -> title', await page.evaluate(() => __pf.app.screen === 0));
   }
 
-  // ---- SKILL keys in text entry (phase 2.2): TEAMS -> squad -> RENAME TEAM -------------------------
+  // ---- SKILL keys in text entry (phase 2.2): EXTRAS -> TEAMS -> squad -> RENAME TEAM ---------------
   {
     await sleep(200);
-    const menu = await page.evaluate(() => __pf.app.menu);
-    await press('ArrowDown', (5 - menu + 7) % 7);
+    await toTitleRow(page, press, ROW.EXTRAS);
+    await press('Enter');          // EXTRAS
+    await toExtrasRow(page, press, 'teams');
     await press('Enter');          // TEAMS: the club picker
     await press('Enter');          // the squad
     const sel = await page.evaluate(() => __pf.teams.ui.sel);
@@ -1411,10 +1440,13 @@ try {
     await press('KeyL'); await press('Semicolon'); await press('KeyL');
     const n1 = await page.evaluate(() => ({ text: __pf.teams.ui.name && __pf.teams.ui.name.text, down: __pf.input.down[28] + __pf.input.down[29], s: __pf.input.slots[0].skill }));
     await press('Escape'); await press('Escape'); await press('Escape');
-    const back = await page.evaluate(() => __pf.app.screen);
-    check('name entry: L types L, ; is swallowed, neither reaches the game',
-      row === 'rename' && n0.screen === 'name' && n0.mode === true && n1.text === 'LL' && n1.down === 0 && !n1.s && back === 0,
-      `row ${row}, ${JSON.stringify(n0)} -> ${JSON.stringify(n1)}; back to screen ${back}`);
+    // ESC out of TEAMS goes back to EXTRAS, TEAMS selected; ESC again to the title
+    const back = await page.evaluate(() => ({ screen: __pf.app.screen, row: __pf.extras.ui.rows[__pf.extras.ui.sel].id }));
+    await press('Escape');
+    const title = await page.evaluate(() => __pf.app.screen);
+    check('name entry: L types L, ; is swallowed, neither reaches the game; ESC from TEAMS -> EXTRAS (TEAMS selected)',
+      row === 'rename' && n0.screen === 'name' && n0.mode === true && n1.text === 'LL' && n1.down === 0 && !n1.s && back.screen === 4 && back.row === 'teams' && title === 0,
+      `row ${row}, ${JSON.stringify(n0)} -> ${JSON.stringify(n1)}; back to ${JSON.stringify(back)}, then screen ${title}`);
   }
 
   // ---- penalty shoot-outs (phase 2.1) -----------------------------------------------------------
@@ -1610,13 +1642,13 @@ try {
     await page.evaluate(() => { __pf.settings.drawPens = false; __pf.title(); });
     await sleep(300);
     await toExtras();
-    await press('ArrowDown', 3);        // RECORDS (TRAINING, CHALLENGES, ONLINE come first)
+    await toExtrasRow(page, press, 'records');
     await press('Enter');
     await sleep(300);
     await page.screenshot({ path: resolve(OUT, '15-records.png') });
     const recText = await texts();
     await press('Escape');
-    await press('ArrowDown', 2);
+    await toExtrasRow(page, press, 'settings');
     await press('Enter');
     await press('ArrowDown', 3);
     await sleep(300);
@@ -2074,7 +2106,8 @@ try {
     await sleep(300);
     await toExtras();
     // (a key can land a frame late on this machine: move until the row is reached)
-    for (let i = 0; i < 8 && await page.evaluate(() => __pf.extras.ui.sel) !== 5; i++) await press('ArrowDown');
+    const setRow = await extrasRow(page, 'settings');
+    for (let i = 0; i < 9 && await page.evaluate(() => __pf.extras.ui.sel) !== setRow; i++) await press('ArrowDown');
     await press('Enter');
     for (let i = 0; i < 8 && await page.evaluate(() => __pf.extras.ui.setSel) !== 4; i++) await press('ArrowDown');
     await sleep(300);

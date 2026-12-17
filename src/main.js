@@ -11,7 +11,7 @@ import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, makeInputSlot, matchOver, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
-import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi,
+import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, setTitleRows, hitClear, setTouchUi,
   SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint, drawPossession, drawKeeper } from './ui.js';
 import { createPossession, trackPossession, createKeeperWatch, trackKeeper } from './possession.js';
 import { Touch, TOUCH } from './touch.js';
@@ -40,9 +40,9 @@ import { createOnlineUi } from './online/ui.js';
 import { drawHostPaused, drawGuestMenu, drawWaiting, drawNetDebug } from './online/screens.js';
 import { createSession, createEventDedupe, eventWho, clockRateTo, CMD_SKIP } from './online/rollback.js';
 import { createHostSnap, createGuestInput, SNAP_HZ, DELAY, DELAY_CLOUD, X_FLAGS, X_RPROG, X_EVN, X_EV, EV_F, F_PAUSED, F_REPLAY, F_SLOW } from './online/snap.js';
+import { TITLE_ROWS, TITLE_N } from './titlemenu.js';
 
 const SCREEN = { TITLE: 0, MATCH: 1, CAREER: 2, TEAMS: 3, EXTRAS: 4, TOURNAMENT: 5, TRAINING: 6, ONLINE: 7, CHALLENGE: 8 };
-const MENU_ROWS = 7;            // 1 PLAYER, 2 PLAYERS, DIFFICULTY, CAREER, TOURNAMENT, TEAMS, EXTRAS
 const RESULT_DELAY = 1.6;       // seconds of celebration before the result panel
 const RESULT_OK = RESULT_DELAY + OK_GUARD;   // ... and before it takes OK (ENTER shoots in 1P)
 const TOAST_TIME = 2;           // seconds each ACHIEVEMENT! toast stays up
@@ -214,7 +214,7 @@ async function boot() {
     match: null,
     mode: 'demo',         // 'demo' | '1p' | '2p' | 'coop' (two humans v the CPU) | 'career'
     paused: false,
-    menu: 0,
+    menu: 0,              // the title's cursor: an index into TITLE_ROWS (src/titlemenu.js)
     diff: settings.difficulty,   // club matches: 0 ROOKIE .. 4 EXPERT (Teams.LEVELS)
     time: 0.5,            // real seconds, for UI blinks (0.5: born fractional, zeroed below)
     seed: (Date.now() & 0x7fffffff) || 1,
@@ -1491,6 +1491,7 @@ async function boot() {
       else if (res === 'training') { trainingUi.open(); app.screen = SCREEN.TRAINING; }
       else if (res === 'challenges') { challengeUi.open(); app.screen = SCREEN.CHALLENGE; }
       else if (res === 'online') { onlineUi.open(app.diff, settings.weather); app.screen = SCREEN.ONLINE; }
+      else if (res === 'teams') { teamsUi.open('teams', app.diff, settings.weather); app.screen = SCREEN.TEAMS; }
       return;
     }
     if (app.screen === SCREEN.ONLINE) {
@@ -1526,6 +1527,7 @@ async function boot() {
     if (app.screen === SCREEN.TEAMS) {
       const res = teamsUi.update();
       if (res === 'title') toTitle();
+      else if (res === 'extras') { extrasUi.open('teams'); app.screen = SCREEN.EXTRAS; }
       else if (res !== null && typeof res === 'object' && res.match) startTeamsMatch(res.match);
       input.textMode = app.screen === SCREEN.TEAMS && teamsUi.screen === 'name';
       return;
@@ -1533,29 +1535,31 @@ async function boot() {
     input.textMode = false;
 
     if (app.screen === SCREEN.TITLE) {
-      if (input.take(UI.UP)) { app.menu = (app.menu + MENU_ROWS - 1) % MENU_ROWS; sfx.blip(false); }
-      if (input.take(UI.DOWN)) { app.menu = (app.menu + 1) % MENU_ROWS; sfx.blip(false); }
+      // the rows are src/titlemenu.js TITLE_ROWS; each branch below is one row's id
+      if (input.take(UI.UP)) { app.menu = (app.menu + TITLE_N - 1) % TITLE_N; sfx.blip(false); }
+      if (input.take(UI.DOWN)) { app.menu = (app.menu + 1) % TITLE_N; sfx.blip(false); }
+      const id = TITLE_ROWS[app.menu].id;
       const l = input.take(UI.LEFT), r = input.take(UI.RIGHT);
       const nd = Teams.LEVELS.length;
-      if (app.menu === 2 && (l || r)) { app.diff = (app.diff + (r ? 1 : nd - 1)) % nd; sfx.blip(false); saveDiff(); }
+      if (id === 'diff' && (l || r)) { app.diff = (app.diff + (r ? 1 : nd - 1)) % nd; sfx.blip(false); saveDiff(); }
       if (input.take(UI.OK)) {
         sfx.blip(true);
-        if (app.menu === 2) { app.diff = (app.diff + 1) % nd; saveDiff(); }
-        else if (app.menu === 3) {
+        if (id === 'diff') { app.diff = (app.diff + 1) % nd; saveDiff(); }
+        else if (id === 'career') {
           careerUi.open();
           app.screen = SCREEN.CAREER;
           input.textMode = careerUi.screen === 'wiz-name';
-        } else if (app.menu === 4) {
+        } else if (id === 'cup') {
           cupUi.open(app.diff);
           app.screen = SCREEN.TOURNAMENT;
           input.textMode = false;
-        } else if (app.menu === 6) {
+        } else if (id === 'extras') {
           extrasUi.open();
           app.screen = SCREEN.EXTRAS;
           input.textMode = false;
-        } else {
-          // 1 PLAYER, 2 PLAYERS and TEAMS open the team screens (the match is chosen there)
-          teamsUi.open(app.menu === 0 ? '1p' : app.menu === 1 ? '2p' : 'teams', app.diff, settings.weather);
+        } else if (id === 'one' || id === 'two') {
+          // 1 PLAYER and 2 PLAYERS open the team screens (the match is chosen there)
+          teamsUi.open(id === 'one' ? '1p' : '2p', app.diff, settings.weather);
           app.screen = SCREEN.TEAMS;
           input.textMode = false;
         }
@@ -1981,6 +1985,7 @@ async function boot() {
     if (window.__pfWeatherOff === true) app.noWeather = true;
     window.__pf = {
       app, renderer, scene, input, sfx, frameMs, workMs, ST,
+      titleRows: setTitleRows,        // draw other title rows ([{ id, label }]; null: the real ones)
       poss,                           // the 50-50 tag's tracker (src/possession.js)
       keeperW,                        // the keeper's release watch (src/possession.js)
       touch, TOUCH, touchMode,

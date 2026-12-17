@@ -27,15 +27,18 @@ function star(r, x, y, t) {
 }
 
 // ---- menu -----------------------------------------------------------------------------------
-// Seven rows, 18 px apart (32..140), above the rule at 160 and the help line at 170. A row
-// that is not there yet (soon: true; none now) is dimmer.
-const MENU_Y0 = 32, MENU_PITCH = 18;
+// The rows from y 32, 18 px apart (eight: 32..158), then the rule 2 px under the last row's
+// slot (178) and the help line 10 px under it (188), above the footer rule (206). More rows
+// than fit at 18 px close up (MENU_SPAN / n) so the help line stays in place. A row that is
+// not there yet (soon: true; none now) is dimmer.
+const MENU_Y0 = 32, MENU_PITCH = 18, MENU_SPAN = 150;
 function drawMenu(r, u) {
   frame(r, 'EXTRAS', '');
-  const rows = u.rows;
-  for (let i = 0; i < rows.length; i++) crow(r, rows[i].label, CX, MENU_Y0 + i * MENU_PITCH, u.sel === i, rows[i].soon ? C.SLATE : C.PALE, 180);
+  const rows = u.rows, n = rows.length;
+  const pitch = Math.min(MENU_PITCH, Math.floor(MENU_SPAN / n));
+  for (let i = 0; i < n; i++) crow(r, rows[i].label, CX, MENU_Y0 + i * pitch, u.sel === i, rows[i].soon ? C.SLATE : C.PALE, 180);
   const sel = rows[u.sel];
-  const ry = MENU_Y0 + rows.length * MENU_PITCH + 2;
+  const ry = MENU_Y0 + n * pitch + 2;
   hline(r, 80, ry, SW - 160, C.NAVY);
   if (sel) labelC(r, sel.help, CX, ry + 10, sel.soon ? C.STEEL : C.PALE, 1);
   footer(r, u, 'ENTER - OPEN   UP/DOWN - CHOOSE', 'ESC - TITLE');

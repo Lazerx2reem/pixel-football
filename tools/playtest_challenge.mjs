@@ -21,6 +21,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
+import { ROW, toExtrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -198,11 +199,10 @@ async function main(browser) {
 
   // ---- EXTRAS -> CHALLENGES: the list, today's daily ------------------------------------------------
   {
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await R.frames(2);
     await R.press('Enter');                       // EXTRAS
-    const ex = await page.evaluate(() => __pf.extras.ui.sel);
-    await R.press('ArrowDown', (1 - ex + 7) % 7);
+    await toExtrasRow(page, R.press, 'challenges');
     const help = await page.evaluate(() => __pf.extras.ui.rows[__pf.extras.ui.sel].help);
     await R.press('Enter');                       // CHALLENGES
     const today = L.utcDate(Date.now());

@@ -8,6 +8,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, MATCH_VIEW } from './frame_check.mjs';
+import { ROW, setTitleRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -172,7 +173,7 @@ try {
     // a menu screen offline: the 400x225 menu view, palette-exact, nothing overlapping
     let menu = null;
     if (booted) {
-      await page.evaluate(() => { __pf.app.menu = 6; });
+      await setTitleRow(page, ROW.EXTRAS);
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => __pf.app.screen === 4, null, { timeout: 5000 }).catch(() => {});
       menu = await frameRecord(page, 'offline-extras');
