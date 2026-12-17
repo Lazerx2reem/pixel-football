@@ -62,7 +62,7 @@ export const CTL_RESET = NA, CTL_BACK = NA + 1;
 export const EXTRAS_ROWS = [
   { id: 'training', label: 'TRAINING', help: 'THE TUTORIAL AND FOUR DRILLS TO BEAT YOUR BEST' },
   { id: 'challenges', label: 'CHALLENGES', help: 'TWELVE MATCH SCENARIOS AND A DAILY ONE, FOR STARS' },
-  { id: 'online', label: 'ONLINE', help: 'PLAY A FRIEND ON THE SAME WI-FI' },
+  { id: 'online', label: 'ONLINE', help: 'PLAY A FRIEND ANYWHERE, WITH A FOUR-LETTER CODE' },
   { id: 'teams', label: 'TEAMS', help: 'EDIT THE CLUBS: NAMES, LINE-UPS AND TACTICS' },
   { id: 'records', label: 'RECORDS', help: 'RESULTS, BEST WINS AND TOP SCORERS' },
   { id: 'achievements', label: 'ACHIEVEMENTS', help: 'WHAT YOU HAVE UNLOCKED, AND WHAT IS LEFT' },

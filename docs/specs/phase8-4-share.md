@@ -16,3 +16,13 @@ Why: the daily challenge is the same for everyone on a day, and nobody can tell 
 
 ## Checks
 Node checks for the lines and every outcome of `share` with fakes; test:challenge-ui grows checks for the row, copy, failure, cancel, tap, and `onActivate` cleared when play starts; test:pwa; test:extras for the help text. Look at the social image.
+
+## Decisions taken
+- **The lines:** `challengeLine` gives `FLOODLIGHT FIVES CHALLENGE LATE SHOW - 3/3 STARS`, `momentLine` `FLOODLIGHT FIVES MOMENTS THE FINAL - 1/3 STARS`. Stars are clamped to 0..3; a bad date or an empty name is left out rather than shown wrong.
+- **`share(line, nav)`:** an optional second argument stands in for `navigator` (the Node fakes). `share(line)` is the interface everyone else uses.
+- **A touch device** is `navigator.maxTouchPoints > 0`. A desktop browser that has `navigator.share` still gets the clipboard: a paste into a chat is what a desktop player expects. If `canShare({ text })` says no, or the sheet is refused for any reason other than the user closing it (AbortError), the clipboard is tried, then `'failed'`.
+- **The message after a share** stands in the SHARE row for 4 s: COPIED - PASTE IT TO A FRIEND (green), COULD NOT SHARE (salmon), and **SHARED** (green) after the share sheet finishes, which the spec did not name. A closed sheet says nothing.
+- **The rows:** with 1 star or more the bottom of the panel is RETRY / SHARE / ESC - BACK, 11 px apart. The selected row reads `ENTER - RETRY` or `ENTER - SHARE` between yellow `>` `<`; the other row is just RETRY or SHARE. UP and DOWN both swap the two. With 0 stars the panel is exactly as before.
+- **Taps:** a tap on SHARE shares from the touchend, whatever is selected. Any other tap makes RETRY the selection and then works as before: RETRY retries, BACK goes back, and a tap off the prompts still retries. If a tap on SHARE ever reaches the queue (before the panel takes OK), it is a DOWN, so it can never retry.
+- **The hook** is set by `challengeUi.updateMatch` only while the panel takes OK (OK_GUARD after it shows) and has a star. It is cleared on the frame the panel goes. main.js keeps a hook off EXTRAS only when `challengeUi.sharing(m)` is true.
+- **The social image** is a 320x180 frame drawn with the game's renderer: the attract match dimmed, the emblem, FLOODLIGHT FIVES at 3x and two lines on a panel. It is scaled 4x and cropped to 1200x630. The tool waits for a moment with no player under the words. If none comes in 200 s of play, it moves the players under the words aside (positions only, in that throwaway page). That happened on the run that made the committed picture. The tool uses the game's own art (atlas.png), not `?procedural`, so the picture looks like the game.
