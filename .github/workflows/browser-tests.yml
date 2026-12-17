@@ -1,0 +1,41 @@
+# The browser suites on GitHub's machines instead of a laptop. Runs only when the branch `test` is
+# pushed (once before a release). It publishes nothing: the live game is built from main.
+name: Browser tests
+on:
+  push:
+    branches: [test]
+permissions:
+  contents: read
+concurrency:
+  group: browser-tests
+  cancel-in-progress: true
+jobs:
+  suite:
+    name: ${{ matrix.suite }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        suite: [playtest, playtest_career, playtest_challenge, playtest_controls, playtest_extras,
+          playtest_music, playtest_pwa, playtest_saves, playtest_teams, playtest_touch,
+          playtest_tournament, playtest_training, online_test, xengine_test]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node tools/ci_suite.mjs tools/${{ matrix.suite }}.mjs
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ${{ matrix.suite }}-${{ matrix.os }}
+          path: .playtest/
+          include-hidden-files: true
+          retention-days: 5
+          if-no-files-found: ignore
