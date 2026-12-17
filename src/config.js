@@ -94,6 +94,34 @@ export const KEEPER = {
   lineMin: 7,            // how far off the line the keeper stands...
   lineMax: 26,           // ...when the ball is far away
   rushDist: 52,          // comes for the ball when a carrier gets this close
+  // Coming out at a breakaway (ai.js keeperThink; docs/specs/keeper-rush-chips.md 1): an opposing
+  // carrier within rushFar px of our goal, in front of it (|dy| <= GOAL.half + rushCone x his
+  // distance from the line), heading at it (his run, or his facing when slower than rushSlow
+  // px/s, within rushCos of the way to goal; rushCosKeep once out) and no outfielder of ours goal
+  // side of him in the corridor to the goal (rushLane px either side of his line at the carrier,
+  // rushLaneGoal at the goal line).
+  rushFar: 160,
+  rushCone: 0.6,
+  rushCos: 0.55,
+  rushCosKeep: 0.3,
+  rushSlow: 20,
+  rushLane: 10,
+  rushLaneGoal: 38,
+  rushDelay: 0.5,        // he leaves his line rushDelay x (1 - keeperSkill) s after it starts
+  rushOut: 0.3,          // ...to lineMax + rushOut x (rushFar - the carrier's distance) px out
+  rushOutMax: 50,        // ...at most, and at least rushGap px short of the carrier...
+  rushGap: 24,
+  smotherR: 12,          // ...then, within smotherR px of the ball or once it is within smotherDc
+  smotherDc: 60,         // ...px of the goal, straight at it (the smother)
+  rushShoot: 0.25,       // a CPU carrier's shot score gains this while the keeper is out at him
+  // Lobs (a chip in flight, ball.chip; docs/specs/keeper-rush-chips.md 2): he goes back to lobLine
+  // px off his line where it crosses. Within lobOff px of the line at the strike: as soon as he
+  // has seen it, at full pace. Further out: lobRead x (1.6 - keeperRead) s after the strike, then
+  // backpedalling at backMul x his speed (backwards is slower).
+  lobOff: 28,
+  lobLine: 3,
+  lobRead: 0.45,
+  backMul: 0.5,
 };
 
 // ---- Ball -------------------------------------------------------------------
@@ -138,11 +166,15 @@ export const KICK = {
   // Skill moves (humans only: SKILL + SHOOT / SKILL + PASS / SKILL tapped; match.js doShoot,
   // doPass, the one-two). Tuned with the chip / through-ball / one-two checks in
   // tools/engine_test.mjs (check n).
-  chipMin: 75,           // chip: horizontal speed by charge (a driven shot is shotMin..shotMax)
-  chipMax: 150,
-  chipLand: 1.15,        // ...landing this fraction of the way to the aim point (just past the line)
-  chipVzMin: 60,         // ...vz from the flight time to that point, clamped to this range
-  chipVzMax: 190,
+  // The chip (docs/specs/keeper-rush-chips.md 4): the charge sets the flight time to the aim point,
+  // chipTMax (no charge) .. chipTMin (full), + chipTPer s per px beyond 100; the horizontal speed
+  // covers the distance in that time (air drag included) and vz is solved so the ball is
+  // chipLineZ px up when it gets there (at goal: under the bar, over a keeper well off his line;
+  // a chip not at goal lands on its aim point).
+  chipTMin: 0.72,
+  chipTMax: 1.12,
+  chipTPer: 0.0012,
+  chipLineZ: 13,
   chipErrMul: 1.25,      // ...aim error = a normal shot's x this
   throughLead: 1.5,      // through-ball: lead on the receiver's run (passLead 0.75)...
   throughAhead: 26,      // ...plus this far further toward the opponents' goal

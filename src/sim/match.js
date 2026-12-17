@@ -8,7 +8,7 @@ import {
   TEAMAI,
 } from '../config.js';
 import { Rng } from './rng.js';
-import { sin as dsin, cos as dcos, log as dlog, sinCosAt } from './dmath.js';   // never Math.sin etc. (7.3)
+import { sin as dsin, cos as dcos, sinCosAt } from './dmath.js';   // never Math.sin etc. (7.3)
 import { ST, PS, EV, ACT, FRAME, PSTAT, PSTAT_N, ownGoalX, oppGoalX, inOwnArea, emit } from './defs.js';
 import { thinkTeam } from './ai.js';
 import { makePens, startPens, stepPens, startPenalty, stepPenalty, penFlight, flightKeeper } from './pens.js';
@@ -88,6 +88,11 @@ function makePlayer(team, idx) {
       // keepers (ai.js keeperPlan): seconds since passTo, his planned receiver while he has the
       // ball (the HUD's arrow), was picked
       planT: D,
+      // keepers (ai.js keeperThink; docs/specs/keeper-rush-chips.md): rush = 0 on his line, 1 out
+      // at a breakaway, 2 charging because his human holds SKILL (RUSH KEEPER); rushT = how long
+      // the breakaway has been on; lobShot = the shotId of the chip he is reading as a lob over
+      // him (-1 none), lobT = time since he saw it
+      rush: 0, rushT: D, lobShot: -1, lobT: D,
     },
   };
   const c = p.cmd, a = p.ai;
@@ -98,7 +103,7 @@ function makePlayer(team, idx) {
   c.mx = c.my = c.diveDir = c.aimX = c.aimY = c.err = 0;
   a.decT = a.aimY = a.wantCharge = a.err = a.dribX = a.dribY = a.supX = a.supY = a.supT = 0;
   a.slideCd = a.holdT = a.ix = a.iy = a.it = a.readOff = 0;
-  a.jkT = a.comT = a.comOn = a.planT = 0;
+  a.jkT = a.comT = a.comOn = a.planT = a.rushT = a.lobT = 0;
   return p;
 }
 
@@ -888,6 +893,7 @@ export function resetPlayer(p, x, y) {
   p.kickCd = 0; p.stealCd = 0; p.kickAnim = 0; p.charge = 0; p.charging = false; p.holding = false;
   p.ai.act = ACT.NONE; p.ai.decT = 0; p.ai.supT = 0; p.ai.holdT = 0; p.ai.slideCd = 0;
   p.ai.passTo = null; p.ai.planT = 0;      // (a keeper's plan, ai.js keeperPlan)
+  p.ai.rush = 0; p.ai.rushT = 0; p.ai.lobShot = -1; p.ai.lobT = 0;   // (a keeper's rush / lob read)
   p.ai.supX = x; p.ai.supY = y; p.ai.dribX = p.team.side; p.ai.dribY = 0;
   clearCmd(p.cmd);
 }
@@ -1157,14 +1163,17 @@ export function doShoot(m, p, charge) {   // (used by pens.js)
   const d = Math.sqrt(dx * dx + dy * dy) || 1;
   dx /= d; dy /= d;
   if (c.chip) {
-    // Chip (SKILL + SHOOT, humans only): slow and high, no curl, dropping just past the aim
-    // point - over a keeper off his line and under the bar. vz comes from the flight time
-    // to the landing point (air drag included), clamped.
-    const speed = (KICK.chipMin + (KICK.chipMax - KICK.chipMin) * charge) * p.pow;
-    const land = Math.max(KICK.chipLand * d - 5, 10);          // from the ball's spot, 5 px out
-    const q = Math.min(land * BALL.airDrag / speed, 0.9);
-    const T = -dlog(1 - q) / BALL.airDrag;
-    const vz = Math.min(Math.max(BALL.gravity * T * 0.5, KICK.chipVzMin), KICK.chipVzMax);
+    // Chip (SKILL + SHOOT, humans only; docs/specs/keeper-rush-chips.md 4): slow and high, no
+    // curl. The charge sets the flight time to the aim point (KICK.chipTMax .. chipTMin, longer
+    // for a longer chip); the horizontal speed covers the distance in that time with air drag
+    // (x(T) = v (1 - e^-kT) / k, the bracket as a series: kT is about 0.1), and vz puts the
+    // ball KICK.chipLineZ px up at the goal line - under the bar, over a keeper well off his
+    // line - or on the ground at the aim point when it is not at goal.
+    const T = Math.max(KICK.chipTMax - (KICK.chipTMax - KICK.chipTMin) * charge + KICK.chipTPer * (d - 100), 0.4);
+    const kT = BALL.airDrag * T;
+    const f = kT * (1 - kT * (0.5 - kT * (1 / 6 - kT * (1 / 24 - kT / 120))));   // 1 - e^-kT
+    const speed = Math.max(d - 5, 5) * BALL.airDrag / f;        // (kick puts the ball 5 px out)
+    const vz = (onGoal ? KICK.chipLineZ : 0) / T + BALL.gravity * T * 0.5;
     KSC[0] = err; sinCosAt(KSC, 0, 0);     // sin and cos of the error, allocation-free (dmath.js)
     const sn = KSC[0], cs = KSC[1];
     kick(m, p, dx * cs - dy * sn, dx * sn + dy * cs, speed, vz, 0);

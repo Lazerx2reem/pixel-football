@@ -4,8 +4,8 @@
 // free kicks and penalties (t: the opt-in `fouls`), fatigue and in-match tactics (u: the opt-in
 // `stamina` and `tactics`), goal celebrations (v: the opt-in `celebrate`) and substitutions (w:
 // the opt-in `bench`), the team AI (x: loose balls, support runs, holding the back), the keeper's
-// distribution (y) and deterministic math (z: no engine-approximated Math in anything that feeds a
-// match; src/sim/dmath.js against Math.*).
+// distribution (y), deterministic math (z: no engine-approximated Math in anything that feeds a
+// match; src/sim/dmath.js against Math.*) and the keeper's rush and lob read, RUSH KEEPER (aa).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -16,9 +16,10 @@ import { fileURLToPath } from 'node:url';
 import { createMatch, stepMatch, makeInputSlot, matchOver, updateBall, updatePlayer, setOff, drillLive, resetBall, resetPlayer, takeBall, stageFoul, setTactic, tire,
   queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from '../src/sim/match.js';
 import { rollPrediction } from '../src/sim/ai.js';
+import { createStateCodec } from '../src/online/state.js';
 import { conditions, pickWeather, WEATHER, TIMES, WX } from '../src/weather.js';
 import { startPens, skipPens, PK, PK_HIST } from '../src/sim/pens.js';
-import { ST, PS, EV, ACT, PSTAT, PSTAT_N, FRAME, oppGoalX, inOwnArea } from '../src/sim/defs.js';
+import { ST, PS, EV, ACT, PSTAT, PSTAT_N, FRAME, oppGoalX, ownGoalX, inOwnArea } from '../src/sim/defs.js';
 import { AI, FIELD, DT, PLAYER, TEAM_INFO, PEN, KEEPER, GOAL, KICK, FEEL, WALL_PAD, BOARD_H, BALL, FOUL, AREA_R, STAMINA, TACTIC, PROFILE_KEYS, SUBS, MATCH, CELEBRATE } from '../src/config.js';
 import { readFileSync } from 'node:fs';
 import { tacticProfiles, MAP, teamSetup, tacticOf } from '../src/career/model.js';
@@ -1025,15 +1026,15 @@ function drivePro(m, team, pro, slot, st) {
     need(c.peak > KEEPER.reachZ && c.vh < n.vh * 0.6 && c.zLine >= 0 && c.zLine < GOAL.height && c.res === 'goal' && c.chip,
       `chip from 90 px at charge ${rule(90).toFixed(2)}: peak ${c.peak.toFixed(1)} px (> reachZ ${KEEPER.reachZ}), horizontal ${c.vh.toFixed(0)} px/s v a driven shot's ${n.vh.toFixed(0)} at the same charge, crosses the line at ${c.zLine.toFixed(1)} px (< bar ${GOAL.height}), ${c.res}`);
     need(c.shots === 1 && c.shotStat === 1 && c.shotBy, `the chip counts as a shot: shots ${c.shots}, SHOTS stat ${c.shotStat}, shotBy ${c.shotBy}`);
-    // a chip not aimed at goal (stick straight down, midfield): lands chipLand x 100 px out
+    // a chip not aimed at goal (stick straight down, midfield): lands on its aim point, 100 px out
     let worst = 0, lands = [];
     for (const ch of [0, 0.5, 1]) {
       const l = strike({ seed: 7102, d: 240, dy: -60, charge: ch, chip: true, keeperOff: true, sx: 0, sy: 1 });
-      const want = KICK.chipLand * 100;
+      const want = 100;
       lands.push(l.land === null ? 'none' : l.land.toFixed(1));
       worst = Math.max(worst, l.land === null ? 1e9 : Math.abs(l.land - want));
     }
-    need(worst < 10, `chip along the stick (not at goal) lands ${lands.join(' / ')} px out at charge 0 / 0.5 / 1 (target ${KICK.chipLand * 100}, worst off by ${worst.toFixed(1)})`);
+    need(worst < 10, `chip along the stick (not at goal) lands ${lands.join(' / ')} px out at charge 0 / 0.5 / 1 (target 100, worst off by ${worst.toFixed(1)})`);
   }
   // -- over the advanced keeper (held still 15-25 px off his line), 70-110 px out, seeded
   {
@@ -1047,16 +1048,21 @@ function drivePro(m, team, pro, slot, st) {
       }
     }
     need(over / n >= 0.8 && goal / n >= 0.75, `over the advanced keeper (held 15-25 px off his line, 70-110 px out, ${n} seeded chips): above reachZ at the keeper ${over}/${n}, under the bar at the line ${under}/${n}, goals ${goal}/${n}`);
-    // the same with the keeper free to react (information: he back-pedals and chases)
-    let fg = 0, fn = 0, dg = 0;
+    // the same with the keeper free to react once it is struck: one who has come out (35-50 px,
+    // docs/specs/keeper-rush-chips.md 2) reads it late and backpedals; one near his line (15-25
+    // px) gets back under it at once
+    let fg = 0, fn = 0, dg = 0, ng = 0, nn = 0;
     for (let d = 70, s = 0; d <= 110; d += 10) {
-      for (const koff of [15, 20, 25]) {
+      for (const koff of [35, 42, 50]) {
         const a = strike({ seed: 7300 + s * 7919, d, koff, charge: rule(d), chip: true, hold: null });
         const b2 = strike({ seed: 7300 + s * 7919, d, koff, charge: rule(d), chip: false, hold: null });
+        const c = strike({ seed: 7300 + s * 7919, d, koff: koff - 20, charge: rule(d), chip: true, hold: null });
         s++; fn++; if (a.res === 'goal') fg++; if (b2.res === 'goal') dg++;
+        nn++; if (c.res === 'goal') ng++;
       }
     }
-    need(fg > dg, `with the AI keeper free (15-25 px out): chips score ${fg}/${fn}, driven shots at the same charge ${dg}/${fn}`);
+    need(fg > dg && fg >= 0.6 * fn && ng * 3 <= nn, `with the AI keeper free after the strike: come out 35-50 px, chips score ${fg}/${fn}, driven shots at the same charge ${dg}/${fn}; ` +
+      `near his line (15-30 px) chips score ${ng}/${nn}`);
   }
   // -- against a keeper on his line (kept 7 px off it, free to move along it): far easier to save
   {
@@ -2841,9 +2847,9 @@ function drivePro(m, team, pro, slot, st) {
     }
     const src = readFileSync(resolve(ROOT, 'src/sim/ai.js'), 'utf8');
     const copies = (src.match(/p\.spd \* p\.sta \* S\[WSPD\]/g) || []).length, bare = (src.match(/p\.spd \* S\[WSPD\]/g) || []).length;
-    need(Math.abs(vT / vF - TIRED) < 1e-9 && checked >= 150 && inside === checked && freshOut > checked * 0.3 && copies === 3 && bare === 0,
+    need(Math.abs(vT / vF - TIRED) < 1e-9 && checked >= 150 && inside === checked && freshOut > checked * 0.3 && copies === 4 && bare === 0,
       `tired players (p.sta ${TIRED}): real sprint speed x${(vT / vF).toFixed(3)}; the AI's assumed speed brackets it in ${inside}/${checked} chaser intercepts ` +
-      `(a fresh player's speed falls outside ${freshOut}); ai.js has p.sta in all ${copies} speed products (keeper rush, receive run, chaser), none without`);
+      `(a fresh player's speed falls outside ${freshOut}); ai.js has p.sta in all ${copies} speed products (keeper claim, RUSH KEEPER, receive run, chaser), none without`);
   }
 
   // -- 5 the starting profiles equal today's, field for field: club matches (1P, co-op, 2P, every
@@ -3872,6 +3878,167 @@ function drivePro(m, team, pro, slot, st) {
   const tC = performance.now();
   R.push(`exp ${((tB - tA) / T * 1e6).toFixed(1)} ns a call (Math.exp ${((tC - tB) / T * 1e6).toFixed(1)})${acc > 0 ? '' : '.'}`);
   report('z', ok, `deterministic math: ${R.join('; ')}`);
+}
+
+// ---- (aa) the keeper comes out, reads lobs late, RUSH KEEPER (docs/specs/keeper-rush-chips.md) ------
+// Scripted scenes (the pattern of (n)): everyone not in the scene parked on the far touchline.
+{
+  const R = [];
+  let ok = true;
+  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
+  const CY = FIELD.cy;
+  const start = (seed, o) => {
+    const m = createMatch({ difficulty: 'normal', seed, ...o });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    return m;
+  };
+  const park = (m, keep) => {
+    for (const p of m.players) {
+      if (keep.includes(p)) continue;
+      p.x = p.px = FIELD.x0 + 30 + p.idx * 12 + p.team.idx * 6; p.y = p.py = FIELD.y1 - 8; p.vx = 0; p.vy = 0;
+    }
+  };
+  const place = (p, x, y, fx) => { p.x = p.px = x; p.y = p.py = y; p.vx = p.vy = 0; p.fx = fx; p.fy = 0; };
+  const own = (m, p) => { const b = m.ball; b.owner = p; b.x = b.px = p.x + p.fx * 6; b.y = b.py = p.y; b.z = 0; b.vx = b.vy = b.vz = 0; b.lastTouch = p; };
+  // A breakaway: team 0's player 3 (a human's, 1P) sprints at FIELD.x1 from 200 px out. cover: a
+  // defender of theirs kept 40 px goal side of him, 6 px off his line. -> the keeper's rush flag
+  // and his distance off his line when the carrier is 100 px out (or the scene ends).
+  function run(seed, dy, cover) {
+    const pad = makeInputSlot();
+    const m = start(seed, { mode: '1p', ctrl0: pad });
+    const t = m.teams[0], o = m.teams[1], p = t.players[3], k = o.players[0], d = o.players[1], GX = FIELD.x1;
+    t.selected = 3;
+    place(p, GX - 200, CY + dy, 1); place(k, GX - 26, CY, -1); own(m, p);
+    let rushed = false, off = 0;
+    for (let i = 0; i < 300 && m.ball.owner === p; i++) {
+      const dx = GX - p.x, dyy = CY - p.y, dl = Math.hypot(dx, dyy);
+      if (dl <= 100) { off = GX - k.x; break; }
+      park(m, cover ? [p, k, d] : [p, k]);
+      if (cover) place(d, p.x + dx / dl * 40 - dyy / dl * 6, p.y + dyy / dl * 40 + dx / dl * 6, -1);
+      pad.mx = dx / dl; pad.my = dyy / dl; pad.sprint = true;
+      stepMatch(m);
+      if (k.ai.rush === 1) rushed = true;
+      off = GX - k.x;
+    }
+    return { rushed, off };
+  }
+  {
+    const a = [], c = [];
+    for (let i = 0; i < 6; i++) { a.push(run(9100 + i * 7919, (i - 2.5) * 8, false)); c.push(run(9100 + i * 7919, (i - 2.5) * 8, true)); }
+    need(a.every((r) => r.rushed && r.off >= 30), `breakaway (6 seeds, in from 200 px): the keeper rushes in ${a.filter((r) => r.rushed).length}/6, ` +
+      `off his line with the carrier 100 px out ${a.map((r) => r.off.toFixed(0)).join(' / ')} px (>= 30)`);
+    need(c.every((r) => !r.rushed && r.off <= KEEPER.lineMax + 1), `a defender in the way: rushes in ${c.filter((r) => r.rushed).length}/6, ` +
+      `off his line ${c.map((r) => r.off.toFixed(0)).join(' / ')} px (<= lineMax ${KEEPER.lineMax})`);
+    // a carrier out wide by the corner flag, running at the byline: no rush
+    const pad = makeInputSlot();
+    const m = start(9200, { mode: '1p', ctrl0: pad });
+    const t = m.teams[0], p = t.players[3], k = m.teams[1].players[0], GX = FIELD.x1;
+    t.selected = 3; place(p, GX - 90, FIELD.y0 + 12, 1); place(k, GX - 20, CY, -1); own(m, p);
+    let wide = false;
+    for (let i = 0; i < 70 && m.ball.owner === p; i++) { park(m, [p, k]); pad.mx = 1; pad.my = 0.1; stepMatch(m); if (k.ai.rush !== 0) wide = true; }
+    need(!wide, `a carrier out wide running at the byline: no rush (${wide})`);
+  }
+  // The lob read: a chip from 100 px over a keeper held 40 px off his line until the strike: he
+  // stands for lobRead x (1.6 - keeperRead) s, then backpedals no faster than backMul x his pace,
+  // and it drops in; the same keeper 12 px off his line goes back at once and catches it.
+  function lob(seed, koff) {
+    const pad = makeInputSlot();
+    const m = start(seed, { mode: '1p', ctrl0: pad });
+    const t = m.teams[0], o = m.teams[1], p = t.players[3], k = o.players[0], b = m.ball, GX = FIELD.x1;
+    t.selected = 3;
+    const ticks = Math.round(0.6 * KICK.chargeTime / DT);
+    for (let i = 0; i <= ticks; i++) {
+      park(m, [p, k]); place(p, GX - 100, CY, 1); place(k, GX - koff, CY, -1);
+      if (i === 0) own(m, p);
+      pad.mx = 1; pad.my = 0; pad.shoot = pad.skill = i < ticks; pad.shootPressed = pad.skillPressed = i === 0;
+      stepMatch(m);
+    }
+    pad.shoot = pad.skill = false;
+    const x0 = k.x, sk = o.skill;
+    let still = 0, vmax = 0, res = 'none', moved = false;
+    for (let i = 0; i < 200; i++) {
+      park(m, [p, k]);
+      const s0 = m.score[0];
+      stepMatch(m);
+      if (!moved && Math.abs(k.x - x0) < 0.5) still = (i + 1) * DT; else moved = true;
+      if (b.owner === null && (b.z > KEEPER.reachZ || b.vz > 0)) vmax = Math.max(vmax, Math.hypot(k.vx, k.vy));   // (while it is above him)
+      if (m.score[0] > s0) { res = 'goal'; break; }
+      if (b.owner === k) { res = 'saved'; break; }
+      if (m.state !== ST.PLAY || b.owner !== null) { res = 'other'; break; }
+    }
+    return { still, vmax, res, read: KEEPER.lobRead * (1.6 - sk.keeperRead), slow: KEEPER.backMul * KEEPER.speed * sk.speed, lobShot: k.ai.lobShot };
+  }
+  {
+    const far = lob(9300, 40), near = lob(9300, 12);
+    need(far.still >= far.read - DT && far.vmax <= far.slow + 0.5 && far.res === 'goal',
+      `a lob over a keeper 40 px out: he stands ${far.still.toFixed(2)} s (read ${far.read.toFixed(2)} s), backpedals at most ${far.vmax.toFixed(1)} px/s (backMul pace ${far.slow.toFixed(1)}), ${far.res}`);
+    need(near.still < far.read && near.vmax > far.slow + 5 && near.res === 'saved',
+      `the same chip at a keeper 12 px out: he moves after ${near.still.toFixed(2)} s, at up to ${near.vmax.toFixed(1)} px/s, ${near.res}`);
+  }
+  // RUSH KEEPER: a human holds SKILL while the other side has the ball. `who`: 'p1' (2 PLAYERS,
+  // team 0 defends, its slot), 'p2' (2 PLAYERS, team 1 defends FIELD.x1, P2's slot), 'coop' (team
+  // 0 with co-op's second human, ctrl0b, holding it; the carrier a third human's, so he stands). The carrier stands 80 px out facing goal; a
+  // defender of the keeper's side is held in the corridor (so the breakaway rush stays out of it).
+  function rushK(who, holdT, releaseT, ours) {
+    const s0 = makeInputSlot(), s1 = makeInputSlot(), s2 = makeInputSlot();
+    const m = who === 'coop' ? start(9400, { mode: '2p', ctrl0: s0, ctrl0b: s2, ctrl1: s1 }) : start(9400, { mode: '2p', ctrl0: s0, ctrl1: s1 });
+    const dt = who === 'p2' ? m.teams[1] : m.teams[0], at = m.teams[1 - dt.idx];
+    const k = dt.players[0], c = ours ? dt.players[3] : at.players[3], d = dt.players[1];
+    const GX = ownGoalX(dt), sd = dt.side;
+    const slot = who === 'p1' ? s0 : who === 'p2' ? s1 : s2;
+    place(k, GX + sd * 14, CY, sd); place(c, GX + sd * 80, CY + 6, -sd); own(m, c);
+    let reach = null, r2 = 0, after = 0, back = 0;
+    for (let i = 0; i < 90; i++) {
+      park(m, [k, c, d]); place(c, GX + sd * 80, CY + 6, -sd);
+      place(d, GX + sd * 50, CY - 2, -sd);
+      slot.skill = i * DT < holdT; slot.skillPressed = i === 0;
+      stepMatch(m);
+      if (k.ai.rush === 2) r2++;
+      if (reach === null && Math.hypot(k.x - c.x, k.y - c.y) <= 10) reach = (i + 1) * DT;
+      if (i * DT >= releaseT && k.ai.rush !== 2) after++;
+      if (i * DT >= releaseT + 0.2 && (k.vx * sd) < 0) back++;
+      if (m.ball.owner !== c) break;
+    }
+    return { reach, r2, after, back };
+  }
+  {
+    const p1 = rushK('p1', 9, 99), p2 = rushK('p2', 9, 99), co = rushK('coop', 9, 99);
+    need(p1.reach !== null && p1.reach <= 1.05 && p2.reach !== null && p2.reach <= 1.05 && co.reach !== null && co.reach <= 1.05,
+      `RUSH KEEPER held: the keeper reaches a carrier 80 px out in ${[p1, p2, co].map((r) => (r.reach === null ? 'never' : r.reach.toFixed(2) + ' s')).join(' / ')} (P1, P2 in 2 PLAYERS, co-op's P2)`);
+    const off = rushK('p1', 0, 0), rel = rushK('p1', 0.3, 0.3), own2 = rushK('p1', 9, 99, true);
+    need(off.r2 === 0 && off.reach === null, `not held: no charge (${off.r2} ticks), he never reaches him`);
+    need(rel.r2 > 0 && rel.after > 0 && rel.back > 0, `held 0.3 s then released: charging ${rel.r2} ticks, then back to his own play (${rel.after} ticks, heading back ${rel.back})`);
+    need(own2.r2 === 0, `held while his own side has the ball: nothing (${own2.r2} ticks)`);
+  }
+  // the rush and lob state through the rollback codec: a match saved mid-rush, the fields
+  // scrambled, restored: the same fields, and it plays on identically to an untouched twin
+  {
+    const mk = () => { const a = makeInputSlot(), b = makeInputSlot(); return { m: start(9500, { mode: '2p', ctrl0: a, ctrl1: b }), a }; };
+    const A = mk(), B = mk();
+    const prep = (X) => {
+      const m = X.m, k = m.teams[0].players[0], c = m.teams[1].players[3];
+      place(k, FIELD.x0 + 14, CY, 1); place(c, FIELD.x0 + 80, CY, -1); own(m, c);
+      for (let i = 0; i < 20; i++) { X.a.skill = true; stepMatch(m); }
+    };
+    prep(A); prep(B);
+    const kA = A.m.teams[0].players[0], kB = B.m.teams[0].players[0];
+    kA.ai.lobShot = 7; kA.ai.lobT = 0.25; kB.ai.lobShot = 7; kB.ai.lobT = 0.25;
+    const codec = createStateCodec(A.m), F = new Float64Array(codec.size);
+    codec.save(A.m, F, 0);
+    const before = [kA.ai.rush, kA.ai.rushT, kA.ai.lobShot, kA.ai.lobT].join();
+    kA.ai.rush = 0; kA.ai.rushT = 0.75; kA.ai.lobShot = -1; kA.ai.lobT = 0.5;
+    codec.restore(A.m, F, 0);
+    const after = [kA.ai.rush, kA.ai.rushT, kA.ai.lobShot, kA.ai.lobT].join();
+    let same = true;
+    for (let i = 0; i < 240; i++) {
+      A.a.skill = B.a.skill = i < 60; stepMatch(A.m); stepMatch(B.m);
+      if (hashState(1, A.m) !== hashState(1, B.m)) { same = false; break; }
+    }
+    need(before === after && kA.ai.rush === kB.ai.rush && same && before.startsWith('2,'),
+      `rollback codec: rush ${before} saved, scrambled and restored as ${after}; plays on identically to its twin for 240 ticks (${same})`);
+  }
+  report('aa', ok, `keeper rush, lob read, RUSH KEEPER: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
