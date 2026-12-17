@@ -258,6 +258,12 @@ async function runSuite(browser, run, cs) {
     R.check('EXTRAS -> TEAMS opens the club picker (TEAMS mode, ESC - BACK); ESC back to EXTRAS on TEAMS',
       tmIn.app === 3 && tmIn.screen === 'pick' && tmIn.kind === 'teams' && tmIn.foot && tmOut.app === 4 && tmOut.screen === 'menu' && tmOut.sel === tmRow && tmRow === await extrasRow(page, 'online') + 1,
       `in ${JSON.stringify(tmIn)}; out ${tmOut.app}/${tmOut.screen}/${tmOut.sel} (TEAMS is row ${tmRow})`);
+    // ONLINE's help line (8.4): online play works from anywhere now (the cloud relay), not only on one Wi-Fi
+    await toExtrasRow(page, R.press, 'online');
+    const onHelp = await page.evaluate(() => __pf.extras.ui.rows[__pf.extras.ui.sel].help);
+    const onText = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    R.check('EXTRAS: ONLINE\'s help line says it works anywhere (PLAY A FRIEND ANYWHERE, WITH A FOUR-LETTER CODE), not SAME WI-FI',
+      onHelp === 'PLAY A FRIEND ANYWHERE, WITH A FOUR-LETTER CODE' && onText.includes(onHelp) && !/WI-FI/.test(onText), onHelp);
     // CHALLENGES (Phase 6.8): a real row now (PALE like the others, no longer the placeholder's
     // SLATE); ENTER opens the CHALLENGES list (app screen 8; tools/playtest_challenge.mjs), ESC back
     // to EXTRAS on CHALLENGES. SAVES (Phase 6.2) opens its own screen (tools/playtest_saves.mjs),
