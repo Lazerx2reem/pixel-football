@@ -18,13 +18,13 @@ jobs:
       fail-fast: false
       matrix:
         # The machines draw 15-30 frames a second. Each suite runs on the system that copes better
-        # with it (first run, 17 Dec 2026): the main suite, touch and online on a Mac, the rest on Linux.
+        # with it (first run, 17 Dec 2026): the main suite, touch, controls and online on a Mac, the rest on Linux.
         include:
           - { suite: playtest, os: macos-latest }
           - { suite: playtest_touch, os: macos-latest }
           - { suite: playtest_career, os: ubuntu-latest }
           - { suite: playtest_challenge, os: ubuntu-latest }
-          - { suite: playtest_controls, os: ubuntu-latest }
+          - { suite: playtest_controls, os: macos-latest }
           - { suite: playtest_extras, os: ubuntu-latest }
           - { suite: playtest_music, os: ubuntu-latest }
           - { suite: playtest_pwa, os: ubuntu-latest }
