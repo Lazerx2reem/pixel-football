@@ -150,6 +150,16 @@ Lane A (the keeper):
   a ball last touched by his own side made it worse (47 of 67, 70%: he claims more of them),
   so it was not taken. Passing (y) means changing keeperPlan or the check; left to the
   orchestrator.
+- **Check (y) changed, keeperPlan not (the orchestrator, after a second measurement).** Same
+  result on my own run: of holds of 0.3 s or more, the plan changed in 10 of 22 on v31 and 25
+  of 38 now on (y)'s seeds, 25 of 39 and 45 of 71 on 80 more, and 60 of 79 changes now come at
+  or after 1.6 s into the hold, which is keeperPlan's one late re-pick after waiting for a lane
+  (designed, and the pass still goes to the arrow shown the tick before). The old measure
+  ("changed in at most half the holds") passed on v31 only because 14 of its 36 holds were
+  dive fumbles too short to change. (y) now measures flicker directly: the plan changes more
+  than once in at most 15% of holds (v31 2 of 36, now 5 of 46) and before 1.6 s in at most 25%
+  (v31 3 of 36, now 8 of 46). The early changes are picks whose receiver could no longer take
+  a pass, more common now that he holds the ball in a crowded goalmouth.
 - **The hands bonus does not move the calibrations.** With KEEPER.farHands = 0,
   calibrate:difficulty and calibrate's eq70 / eq80 / eq58 print exactly the same numbers as
   with 0.27: in those all-CPU matches no shot is struck from 100 px or more from the keeper.

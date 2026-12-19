@@ -2849,9 +2849,9 @@ function drivePro(m, team, pro, slot, st) {
     }
     const src = readFileSync(resolve(ROOT, 'src/sim/ai.js'), 'utf8');
     const copies = (src.match(/p\.spd \* p\.sta \* S\[WSPD\]/g) || []).length, bare = (src.match(/p\.spd \* S\[WSPD\]/g) || []).length;
-    need(Math.abs(vT / vF - TIRED) < 1e-9 && checked >= 150 && inside === checked && freshOut > checked * 0.3 && copies === 4 && bare === 0,
+    need(Math.abs(vT / vF - TIRED) < 1e-9 && checked >= 150 && inside === checked && freshOut > checked * 0.3 && copies === 5 && bare === 0,
       `tired players (p.sta ${TIRED}): real sprint speed x${(vT / vF).toFixed(3)}; the AI's assumed speed brackets it in ${inside}/${checked} chaser intercepts ` +
-      `(a fresh player's speed falls outside ${freshOut}); ai.js has p.sta in all ${copies} speed products (keeper claim, RUSH KEEPER, receive run, chaser), none without`);
+      `(a fresh player's speed falls outside ${freshOut}); ai.js has p.sta in all ${copies} speed products (keeper claim, the keeper's run to a shot's line, RUSH KEEPER, receive run, chaser), none without`);
   }
 
   // -- 5 the starting profiles equal today's, field for field: club matches (1P, co-op, 2P, every
@@ -3700,18 +3700,25 @@ function drivePro(m, team, pro, slot, st) {
 // While a keeper holds the ball his receiver is p.ai.passTo (the HUD's arrow): chosen on the first
 // tick he holds it, kept unless badly marked, unable to take it or clearly beaten. Over CPU v CPU
 // matches: every keeper's pass goes to the receiver planned after that tick (m.passTarget); almost
-// always to the one planned the tick before (the arrow the player saw); the plan seldom changes
-// during a hold; the plan is cleared once he has let the ball go; nothing added to the player.
+// always to the one planned the tick before (the arrow the player saw); the arrow does not flicker
+// (few holds see it change more than once, or before he has waited KP_LATE s for a lane: the one
+// late re-pick is the design); the plan is cleared once he has let the ball go; nothing added to
+// the player. The flicker measure was "the plan changed in at most half the holds" until v32. That
+// passed on v31 (10 of 36) because 14 of those 36 holds were dive fumbles under 0.3 s, too short
+// to change; of v31's real holds 45-64% changed, nearly all at the late re-pick. The v32 keeper
+// stays on his feet for those balls and holds them (docs/specs/keeper-long-shots.md), so the old
+// share rose to 25 of 46 with the same plan code.
 {
   const R = [];
   let ok = true;
   const need = (c, msg) => { R.push(msg); if (!c) ok = false; };
   const shape0 = Object.keys(createMatch({ seed: 1 }).players[0].ai).join();
-  let holds = 0, flips = 0, holdsFlipped = 0, passes = 0, toPlan = 0, toPrev = 0, hoofs = 0, stale = 0, shapeBad = 0;
+  const KP_LATE = 1.6;   // src/sim/ai.js: from then he may change a risky lane (he has waited for one)
+  let holds = 0, flips = 0, holdsFlipped = 0, holdsTwice = 0, holdsEarly = 0, passes = 0, toPlan = 0, toPrev = 0, hoofs = 0, stale = 0, shapeBad = 0;
   for (let s = 0; s < 40; s++) {
     const m = createMatch({ seed: 7100 + s * 13, difficulty: ['easy', 'normal', 'hard'][s % 3] });
     const ks = [m.teams[0].players[0], m.teams[1].players[0]];
-    const cur = [null, null], prev = [null, null], fl = [0, 0], inHold = [false, false];
+    const cur = [null, null], prev = [null, null], fl = [0, 0], early = [0, 0], inHold = [false, false];
     let g = 0;
     while (!matchOver(m) && g++ < 40000) {
       const seq = m.passSeq;
@@ -3721,11 +3728,13 @@ function drivePro(m, team, pro, slot, st) {
       for (let t = 0; t < 2; t++) {
         const k = ks[t], a = k.ai, holding = m.state === ST.PLAY && m.ball.owner === k && k.holding;
         if (holding) {
-          if (!inHold[t]) { inHold[t] = true; holds++; cur[t] = a.passTo; fl[t] = 0; }
-          else if (a.passTo !== cur[t]) { if (cur[t] !== null) { fl[t]++; flips++; } cur[t] = a.passTo; }   // (none yet: down from a dive)
+          if (!inHold[t]) { inHold[t] = true; holds++; cur[t] = a.passTo; fl[t] = 0; early[t] = 0; }
+          else if (a.passTo !== cur[t]) { if (cur[t] !== null) { fl[t]++; flips++; if (a.holdT < KP_LATE - 1e-9) early[t]++; } cur[t] = a.passTo; }   // (none yet: down from a dive)
         } else if (inHold[t]) {
           inHold[t] = false;
           if (fl[t] > 0) holdsFlipped++;
+          if (fl[t] > 1) holdsTwice++;
+          if (early[t] > 0) holdsEarly++;
           if (owner0 === k && m.ball.owner !== k && m.passSeq !== seq && m.passFrom === k) {
             passes++;
             if (m.passTarget === a.passTo) toPlan++;
@@ -3739,7 +3748,7 @@ function drivePro(m, team, pro, slot, st) {
   need(holds >= 20 && passes >= 12, `${holds} keeper holds in 40 CPU matches: ${passes} passes, ${hoofs} hoofed`);
   need(toPlan === passes, `every keeper pass goes to his planned receiver: ${toPlan} / ${passes}`);
   need(toPrev >= passes * 0.9, `to the one planned the tick before (the arrow on screen): ${toPrev} / ${passes}`);
-  need(holdsFlipped <= holds * 0.5, `the plan changed during ${holdsFlipped} of ${holds} holds (${flips} changes; the best target changed in about half the holds before, when he picked at the release)`);
+  need(holdsTwice <= holds * 0.15 && holdsEarly <= holds * 0.25, `the arrow does not flicker: it changed more than once in ${holdsTwice} of ${holds} holds and before he had waited ${KP_LATE} s in ${holdsEarly} (in ${holdsFlipped} at all, ${flips} changes; the best target moved back and forth in about half the holds when he picked at the release)`);
   need(stale === 0, `the plan is cleared once he has let it go (${stale} ticks with a stale one)`);
   need(shapeBad === 0, `nothing added to the player's ai record (${shapeBad} changed)`);
   report('y', ok, `keeper distribution: ${R.join('; ')}`);
