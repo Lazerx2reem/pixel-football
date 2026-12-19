@@ -96,3 +96,47 @@ Also:
 
 ## Decisions taken
 (the builders add theirs here)
+
+Lane A (the keeper):
+- **One function for the incoming shot.** keeperThink's "incoming shot" branch is now `shotThink`
+  (ai.js), with `shotCross` beside it. Same gate as before (the perceived ball coming at our goal
+  faster than 90 px/s, reaching his depth within 1.3 s, crossing the line within GOAL.half + 12
+  of the centre), same read error (a.readOff, one draw a shot, keeperRead), same rng order.
+- **The read (3).** `shotCross` steps the perceived ball the way updateBall moves it (curl and its
+  decay, gravity and bounces, air drag and wind, the roll on the ground; 1/30 s steps, at most
+  39) to his depth and to the goal line. The perc has no spin field, so the curl is the ball's
+  spin read only on ticks when team.percDelay is 0, i.e. when the perc is the ball itself; before
+  he has seen the shot he reads no curl. Nothing new is saved. He re-reads every tick, so he
+  keeps correcting on his feet until he dives.
+- **Feet first (1).** His reach on foot by the time the ball gets to his depth: from his pace
+  toward the target now, accelerating at PLAYER.accel to his sprint (the same speed product as
+  the keeper claim, p.sta included), plus KEEPER.catchR less KEEPER.feetSpare (2 px). If that
+  covers the gap he runs and stays up.
+- **Dive late, as far as needed (2).** Otherwise he runs at it and dives once it is
+  KEEPER.diveLead (0.28 s) from him. c.diveDir = direction x fraction, the fraction the gap over
+  the distance the full dive covers by the time the ball arrives, capped at 1 and so that the dive
+  never ends more than diveCatchR - 1 px past his target. updatePlayer is unchanged
+  (`p.sdy = c.diveDir`), so the dive keeps diveTime and diveRecover and only its speed and length
+  shrink; pens.js still passes +1 / -1 and its dives are exactly as before.
+- **More time, better hands (4).** keeperTouch adds KEEPER.farHands (0.27) x the shooter's
+  distance from the keeper, from farFrom (100) to farTo (170) px, clamped 0..1, when the shot is
+  a real attempt (m.shotBy) by the other side and nobody has touched it since. It uses the
+  shooter's position at the touch (no strike position is saved), so a striker who keeps running
+  after the shot gives the keeper less: the moving-striker block of measure:shots reads 23-26% at
+  191 px against 19-21% standing at 210 px. A penalty (36 px) and nearly every CPU shot (inside
+  100 px of the keeper) gain nothing. No new rng draw.
+- **170 px at full charge cannot meet "never rises with distance".** Struck from 170 px at charge
+  1.0 the ball reaches the line at the height of the bar: with the keeper out of the way, 2 of
+  480 such shots go in, 226 hit the crossbar and most of the rest hit a post or go over. The
+  "on-target" shots in that cell are the ones he touches on their way to the bar or over it, so
+  it reads 1% today and after. With 210 / 250 px at 15-25% as the spec asks, the 1.0 column of
+  that target is MISSED by construction; the 0.4 and 0.7 columns hold. Not changed in the game.
+- **Side effect: no more dives at his own side's back-passes.** The old rule dived at anything
+  rolling at goal more than 9 px from him within 0.42 s, his own team's passes included (119
+  dives in 40 CPU matches); now he walks to them (9). He holds more back-passes cleanly, often
+  with attackers close, which is why engine check (y) sees his pass plan change in more holds.
+- **Balance, not retuned (as this spec says).** calibrate:difficulty: the EASY -> NORMAL gap is
+  0.492 against its band 0.607..1.012 (v31 0.665); every other band passes. calibrate: 70 v 70
+  goals a match 2.34 (band 2.4-4.0; v31 2.51) and draws 31.8% (band 15-30%; v31 29.0%) fail;
+  every other band passes. The 73 fingerprint cases all changed (baseline and sim_reference.txt
+  rewritten); sim_matches' demo goals 1.23 -> 1.65 a match.
