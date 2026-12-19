@@ -57,9 +57,11 @@ import { createRemoteInput, createGuestSnaps, K_SNAP, K_INPUT } from './snap.js'
 import { K_RB, K_STATE } from './rollback.js';
 
 export const ROLE = { NONE: 0, HOST: 1, GUEST: 2 };
-// The online protocol: bump it whenever a message or the snapshot layout changes (Phase 5's
-// build was 1; 6.9 added the check, co-op, shoot-outs and fouls; 7.2 rollback, its messages).
-export const PROTOCOL = 3;
+// The online protocol: bump it whenever a message or the snapshot layout changes, or the match
+// itself plays differently (both computers run it under rollback) (Phase 5's build was 1; 6.9
+// added the check, co-op, shoot-outs and fouls; 7.2 rollback, its messages; v32 keepers that save
+// long shots, docs/specs/keeper-long-shots.md).
+export const PROTOCOL = 4;
 
 // The cloud relay's WebSocket URL, ending in /ws (wss://<worker>.workers.dev/ws), filled in
 // after the relay is deployed (README: relay/). Empty: no cloud relay.
