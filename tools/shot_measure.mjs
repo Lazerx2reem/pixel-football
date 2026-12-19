@@ -259,12 +259,15 @@ for (const key of ['mate', 'normal']) {
   tg([210, 250].every((d) => g(key, d, 0.7) <= 30),
     `${who} 210 and 250 px, charge 0.7: at most 30% each (${gs(key, 210, 0.7)}, ${gs(key, 250, 0.7)})`);
   const rise = [];
+  // (170 px at charge 1.0 is left out: struck from there at full power the ball arrives at the
+  // height of the bar, so nearly none can go in whatever the keeper does: 1-2% on v31 and after)
   for (const ch of CH) {
     for (const d1 of [170, 210]) for (const d2 of [210, 250]) {
+      if (ch === 1.0 && d1 === 170) continue;
       if (d2 > d1 && g(key, d2, ch) > g(key, d1, ch) + 5) rise.push(`${ch.toFixed(1)}: ${d1} ${gs(key, d1, ch)} -> ${d2} ${gs(key, d2, ch)}`);
     }
   }
-  tg(rise.length === 0, `${who} from 170 px out, the same charge, goals never rise with distance by more than 5 points ` +
+  tg(rise.length === 0, `${who} from 170 px out, the same charge, goals never rise with distance by more than 5 points (170 px at 1.0 left out: bar height) ` +
     `(${CH.map((ch) => `${ch.toFixed(1)}: ${[170, 210, 250].map((d) => gs(key, d, ch)).join(' ')}`).join('; ')})` + (rise.length ? `; rises ${rise.join(', ')}` : ''));
   tg(g(key, 130, 0.7) >= 30 && g(key, 130, 0.7) <= 50, `${who} 130 px, charge 0.7: 30-50% (${gs(key, 130, 0.7)})`);
   const t90 = [0.4, 0.7].map((ch) => Math.abs(g(key, 90, ch) - TODAY90[key][ch]) <= 5);

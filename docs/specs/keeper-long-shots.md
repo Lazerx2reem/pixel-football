@@ -61,7 +61,7 @@ Goals as a share of on-target corner shots, for the `mate` keeper and the 1 PLAY
 |---|---|---|
 | 210 and 250 px, charge 1.0 | 15-25% | 86-89% |
 | 210 and 250 px, charge 0.7 | at most 30% | 61-77% |
-| from 170 px out, the same charge: goals never rise with distance (5 points of noise allowed) | holds | broken |
+| from 170 px out, the same charge: goals never rise with distance (5 points of noise allowed; 170 px at charge 1.0 left out, see Decisions taken) | holds | broken |
 | 130 px, charge 0.7 (the edge of the area stays a threat) | 30-50% | 44% |
 | 90 px, charge 0.4 and 0.7 | within 5 points of today | 93%, 100% |
 | on-target long shots (210, 250 px) where he is in PS.RECOVER when the ball passes him | under 10% | about 90% |
@@ -140,3 +140,12 @@ Lane A (the keeper):
   goals a match 2.34 (band 2.4-4.0; v31 2.51) and draws 31.8% (band 15-30%; v31 29.0%) fail;
   every other band passes. The 73 fingerprint cases all changed (baseline and sim_reference.txt
   rewritten); sim_matches' demo goals 1.23 -> 1.65 a match.
+
+The orchestrator:
+- **The "never rises with distance" target leaves out 170 px at charge 1.0.** Lane A showed that
+  cell cannot score whatever the keeper does (the ball arrives at the height of the bar), so
+  comparing it with 210 / 250 px says nothing about the keeper. `tools/shot_measure.mjs` skips it.
+- **The "Today" table above came from a noisier sample** (240 shots a cell, four of them sharing a
+  match seed). With `npm run measure:shots` (1440 independent shots a cell) v31 reads, for the
+  mate keeper at charge 1.0: 74% from 210 px and 88% from 250 px; at 0.7: 77% and 60%; and 73%
+  from 170 px at charge 0.4, with the keeper on the ground in 97%.
