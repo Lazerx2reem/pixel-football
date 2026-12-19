@@ -17,7 +17,7 @@ import { sin as dsin, cos as dcos, exp as dexp, logAt } from './dmath.js';   // 
 // heap whenever it is stored to a module-level `let`, passed as an argument to a call it
 // did not inline, or returned from one - which would put garbage in the tick loop. So the
 // helpers that run every tick take their fractional inputs, and leave their results, here.
-const S = new Float64Array(30);
+const S = new Float64Array(33);
 const IX = 0, IY = 1;            // predicted ball position / intercept point
 const SEGT = 2;                  // param of closest point from segDist()
 const HX = 3, HY = 4;            // home position
@@ -36,6 +36,7 @@ const OUT = 23;                  // out: segDist() / nearestOpp() distance
 // the opt-in `stamina`) included, so the AI's predictions use a tired player's real pace.
 const GA = 24, GK = 25, WSPD = 26;
 const QSC = 27, QRISK = 28, QOPP = 29;   // out: passScore() - one receiver's score, lane risk, nearest opponent
+const XT = 30, XY = 31, XG = 32;         // out: shotCross() - time to the keeper's depth, y there, y at the goal line
 let _pass = null;
 // Support roles for this tick (supportRoles; docs/specs/prio-2-team-ai.md 2): the anchor kept
 // back, the runner arriving for the strike, the link offering the short pass (null: none).
@@ -497,6 +498,82 @@ function breakawayThink(m, team, p) {
   return true;
 }
 
+// Where an incoming shot crosses the keeper's depth (p.x) and our goal line: team.perc stepped
+// the way match.js updateBall moves the ball (the curl and its decay, gravity and bounces, air
+// drag and the wind, the roll on the ground), SH s a step, for at most SN steps. The curl is the
+// ball's spin once he has seen the shot (team.percDelay 0: the perc is the ball this tick; the
+// perc keeps no spin of its own), none before. -> S[XT] the time it reaches his depth (-1: it is
+// already past him, 1e9: not within SN steps), S[XY] its y there, S[XG] its y at the goal line
+// (where it is after SN steps if it gets no further). No fractional argument (see lobThink).
+const SH = 1 / 30, SN = 39;
+function shotCross(m, team, p) {
+  const pc = team.perc, side = team.side, kx = p.x, gx = ownGoalX(team);
+  const ga = S[GA], gk = S[GK], wx = m.windX * SH, wy = m.windY * SH;
+  const spinK = 1 - BALL.spinDecay * SH, airK = 1 - BALL.airDrag * SH, grav = BALL.gravity * SH;
+  let x = pc.x, y = pc.y, z = pc.z, vx = pc.vx, vy = pc.vy, vz = pc.vz;
+  let w = (team.percDelay === 0 ? m.ball.spin : 0) * BALL.curve * SH;
+  let xt = (x - kx) * side > 0 ? 1e9 : -1, xy = y, xg = y, t = 0;
+  for (let i = 0; i < SN; i++) {
+    const ox = x, oy = y, cx = -vy * w, cy = vx * w;
+    vx += cx; vy += cy; w *= spinK;
+    if (z > 0 || vz !== 0) {
+      vz -= grav; z += vz * SH;
+      if (z <= 0) {
+        z = 0;
+        if (vz < -45) { vz = -vz * BALL.bounce; vx *= BALL.bounceGrip; vy *= BALL.bounceGrip; } else vz = 0;
+      }
+    }
+    if (z <= 0) {
+      const sp = Math.sqrt(vx * vx + vy * vy), ns = Math.max(0, sp - (ga + gk * sp) * SH);
+      const k = sp > 1e-6 ? ns / sp : 0;
+      vx *= k; vy *= k;
+    } else { vx = vx * airK + wx; vy = vy * airK + wy; }
+    x += vx * SH; y += vy * SH; t += SH;
+    xg = y;
+    if (xt === 1e9 && (x - kx) * side <= 0) {
+      const f = (ox - kx) / (ox - x);
+      xt = t - SH + f * SH; xy = oy + (y - oy) * f;
+    }
+    if ((x - gx) * side <= 0) { xg = oy + (y - oy) * (ox - gx) / (ox - x); break; }
+  }
+  S[XT] = xt; S[XY] = xy; S[XG] = xg;
+}
+
+// An incoming shot (docs/specs/keeper-long-shots.md): where it crosses his depth, read with his
+// error (a.readOff, drawn once a shot: keeperRead). FEET FIRST: when he can get there on his
+// feet before it does (from his pace toward it now, accelerating to his sprint, plus his catch
+// radius less KEEPER.feetSpare) he runs there and stays up. Otherwise he runs at it and DIVES
+// LATE: once it is KEEPER.diveLead s from him, a dive only as long as the gap (c.diveDir a
+// fraction: match.js scales the dive's speed by it), timed to reach its line as it gets there,
+// and never ending more than the diving catch radius past that line. Re-read every tick, so he
+// keeps correcting until he dives. True when he has set his command. No fractional argument.
+function shotThink(m, team, p) {
+  const pc = team.perc, side = team.side, gy = FIELD.cy;
+  if (-pc.vx * side <= 90) return false;
+  shotCross(m, team, p);
+  const tt = S[XT];
+  if (!(tt > 0 && tt < 1.3 && Math.abs(S[XG] - gy) < GOAL.half + 12)) return false;
+  const a = p.ai, c = p.cmd, sk = team.skill, rng = m.rng;
+  if (a.readShot !== team.seenShot) {
+    a.readShot = team.seenShot;
+    a.readOff = rng.next() < sk.keeperRead ? 0 : rng.sym(20);
+  }
+  const ty = Math.min(Math.max(S[XY] + a.readOff, gy - GOAL.half - 4), gy + GOAL.half + 4);
+  const dy = ty - p.y, gap = Math.abs(dy), dir = dy > 0 ? 1 : -1;
+  // on his feet: v0 his pace toward it now, up to vmax at PLAYER.accel
+  const vmax = PLAYER.sprint * 0.95 * sk.speed * p.spd * p.sta * S[WSPD], acc = PLAYER.accel;
+  const v0 = Math.min(Math.max(p.vy * dir, -vmax), vmax);
+  const t1 = Math.min(tt, (vmax - v0) / acc);
+  const feet = v0 * t1 + 0.5 * acc * t1 * t1 + vmax * (tt - t1) + KEEPER.catchR - KEEPER.feetSpare;
+  // a dive: speed v1 x (1 - 0.5 s / diveTime) for diveTime s: dt0 px by the time it arrives, all px in all
+  const T = KEEPER.diveTime, v1 = KEEPER.diveSpeed * sk.keeperDive, tm = Math.min(tt, T);
+  const dt0 = v1 * (tm - tm * tm / (4 * T)), all = v1 * 0.75 * T;
+  const frac = Math.min(1, gap / Math.max(dt0, 1), (gap + KEEPER.diveCatchR - 1) / all);
+  if (gap > feet && tt <= KEEPER.diveLead) { c.divePressed = true; c.diveDir = dir * frac; }
+  S[TX] = p.x; S[TY] = ty; moveTo(p, true, 1.5);
+  return true;
+}
+
 function keeperThink(m, team, opp, p, dt) {
   const b = m.ball, pc = team.perc, sk = team.skill, a = p.ai, c = p.cmd, rng = m.rng;
   const side = team.side, gx = ownGoalX(team), gy = FIELD.cy;
@@ -528,22 +605,8 @@ function keeperThink(m, team, opp, p, dt) {
 
   if (loose && lobThink(m, team, p)) return;
 
-  // Incoming shot? Read where it crosses our depth and get across (or dive).
-  if (loose && -pc.vx * side > 90) {
-    const tt = (p.x - pc.x) / pc.vx;
-    const yg = pc.y + pc.vy * (gx - pc.x) / pc.vx;
-    if (tt > 0 && tt < 1.3 && Math.abs(yg - gy) < GOAL.half + 12) {
-      if (a.readShot !== team.seenShot) {
-        a.readShot = team.seenShot;
-        a.readOff = rng.next() < sk.keeperRead ? 0 : rng.sym(20);
-      }
-      const ty = Math.min(Math.max(pc.y + pc.vy * tt + a.readOff, gy - GOAL.half - 4), gy + GOAL.half + 4);
-      const dy = ty - p.y;
-      if (Math.abs(dy) > 9 && tt < 0.42) { c.divePressed = true; c.diveDir = dy > 0 ? 1 : -1; }
-      S[TX] = p.x; S[TY] = ty; moveTo(p, true, 1.5);
-      return;
-    }
-  }
+  // Incoming shot? Get across on his feet, or dive late (shotThink).
+  if (loose && shotThink(m, team, p)) return;
 
   if ((team.ctrl && team.ctrl.skill === true || team.h2.ctrl !== null && team.h2.ctrl.skill === true) &&
     rushHeld(m, team, opp, p)) return;

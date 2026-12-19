@@ -1674,7 +1674,15 @@ function keeperTouch(m, k) {
   }
   if (k.lastShotRolled === b.shotId) return;   // already beaten by this strike
   k.lastShotRolled = b.shotId;
-  let p = k.team.skill.keeperSkill - Math.max(0, speed - 170) / 520 + (k.state === PS.DIVE ? 0.04 : 0.1);
+  // More time, better hands (docs/specs/keeper-long-shots.md 4): a real attempt no one has touched
+  // since it was struck gains up to KEEPER.farHands, by the shooter's distance from him (where the
+  // shooter is now, a step or two from the strike) from farFrom to farTo px. A penalty (36 px)
+  // gains nothing.
+  const by = m.shotBy, far = by !== null && by.team !== k.team && b.lastTouch === by;
+  const fdx = far ? by.x - k.x : 0, fdy = far ? by.y - k.y : 0;
+  const fk = (Math.sqrt(fdx * fdx + fdy * fdy) - KEEPER.farFrom) / (KEEPER.farTo - KEEPER.farFrom);
+  let p = k.team.skill.keeperSkill - Math.max(0, speed - 170) / 520 + (k.state === PS.DIVE ? 0.04 : 0.1) +
+    KEEPER.farHands * Math.min(Math.max(fk, 0), 1);
   p = Math.min(Math.max(p, 0.1), 0.96);
   if (rng.next() < p) {
     m.saves[k.team.idx]++;
