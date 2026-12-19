@@ -100,6 +100,12 @@ that confirms does not also shoot when play goes on.
   goal, the keeper leaves his line to narrow the angle, further the closer the carrier gets,
   and goes for the ball when he is close. A better keeper times it better. That is when a
   chip works.
+- **Keepers and long shots** (every keeper, yours and the CPU's, online too): a keeper stays
+  on his feet when he can get across to a shot in time. He dives only when running is not
+  enough, late, and only as far as he needs to, so he is not left lying on the ground as the
+  ball goes past. He reads a curling shot to where it will really cross, and a shot from far
+  out gives him time, so he holds it more easily than one from close in. A hard shot from
+  close in can still beat him before he has time to react.
 - **Penalty shoot-outs** (a level career cup tie, or a drawn friendly with **SETTINGS →
   SHOOT-OUTS: ON**): five kicks each, alternating, then sudden death, all at one goal.
   Taking a kick: `↑` `↓` aim (the yellow mark on the goal line), hold **shoot** to charge
@@ -889,6 +895,7 @@ tools/
   stamina_measure.mjs  fatigue over a full match by role, a sprinter and a mixed player (npm run measure:stamina)
   subs_measure.mjs     the CPU's substitutions in club 1P matches with a scripted human (npm run measure:subs)
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
+  shot_measure.mjs     corner shots from 90 to 250 px against each keeper, and the long-shot targets (npm run measure:shots)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
   career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
@@ -965,6 +972,7 @@ npm run calibrate:pens           # shoot-out conversion and save rates, a few se
 npm run measure:fouls            # fouls and penalties per match (no bands), about a minute
 npm run measure:stamina          # fatigue over a full match by role (no bands), about 10 seconds
 npm run measure:subs             # the CPU's subs a match, their minute and the stamina of the man taken off (no bands), a few seconds
+npm run measure:shots            # corner shots from 90 to 250 px against each keeper: goals, where he is as the ball passes him, the spec's targets MET / MISSED
 npm run test:career-ui           # every career screen in headless Chromium, a few minutes
 npm run test:teams               # club teams logic
 npm run test:teams-ui            # the team screens and club matches in headless Chromium
