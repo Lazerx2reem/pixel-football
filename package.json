@@ -21,6 +21,7 @@
     "measure:stamina": "node tools/stamina_measure.mjs",
     "measure:subs": "node tools/subs_measure.mjs",
     "measure:chips": "node tools/chip_measure.mjs",
+    "measure:shots": "node tools/shot_measure.mjs",
     "measure:support": "node tools/support_measure.mjs",
     "test:records": "node tools/records_test.mjs",
     "test:replay": "node tools/replay_test.mjs",
