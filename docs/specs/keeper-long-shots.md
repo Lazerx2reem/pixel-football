@@ -135,6 +135,25 @@ Lane A (the keeper):
   rolling at goal more than 9 px from him within 0.42 s, his own team's passes included (119
   dives in 40 CPU matches); now he walks to them (9). He holds more back-passes cleanly, often
   with attackers close, which is why engine check (y) sees his pass plan change in more holds.
+- **Check (y), measured (round 2): not back-passes.** Over (y)'s 40 CPU matches and 120 more,
+  no keeper pickup was a pass aimed at him (m.passTarget the keeper: 0 of 220 holds). The
+  own-side pickups are ricochets: an opponent's shot blocked by one of ours (PLAYER
+  interceptMaxSpeed: x 0.42, about 100 px/s), with the shooter still close (nearest opponent
+  at the pickup 32 px on average, v31 28-32 px; kick to pickup 0.27-0.30 s, v31 0.24-0.28 s).
+  v31 dived at those (346 dives at own-side balls in the 120 matches) and often "held" the
+  ball mid-dive, a hold that updateBall drops within a few ticks (42 of v31's 111 holds lasted
+  under 0.3 s; none can change plan). Real holds change plan at the same rate in both builds:
+  v31 42 of 69 (61%), own-side 29 of 43 (67%); now 103 of 152 (68%), own-side 86 of 127
+  (68%). So (y)'s share rose because the keeper now holds about three times as many blocked
+  shots, under pressure, where keeperPlan's late re-pick (KP_LATE) fires in about two holds
+  of three, and because the unflippable dive fumbles left the count. Skipping shotThink for
+  a ball last touched by his own side made it worse (47 of 67, 70%: he claims more of them),
+  so it was not taken. Passing (y) means changing keeperPlan or the check; left to the
+  orchestrator.
+- **The hands bonus does not move the calibrations.** With KEEPER.farHands = 0,
+  calibrate:difficulty and calibrate's eq70 / eq80 / eq58 print exactly the same numbers as
+  with 0.27: in those all-CPU matches no shot is struck from 100 px or more from the keeper.
+  Their shift comes from changes 1-3.
 - **Balance, not retuned (as this spec says).** calibrate:difficulty: the EASY -> NORMAL gap is
   0.492 against its band 0.607..1.012 (v31 0.665); every other band passes. calibrate: 70 v 70
   goals a match 2.34 (band 2.4-4.0; v31 2.51) and draws 31.8% (band 15-30%; v31 29.0%) fail;
