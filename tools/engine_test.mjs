@@ -5,7 +5,9 @@
 // `stamina` and `tactics`), goal celebrations (v: the opt-in `celebrate`) and substitutions (w:
 // the opt-in `bench`), the team AI (x: loose balls, support runs, holding the back), the keeper's
 // distribution (y), deterministic math (z: no engine-approximated Math in anything that feeds a
-// match; src/sim/dmath.js against Math.*) and the keeper's rush and lob read, RUSH KEEPER (aa).
+// match; src/sim/dmath.js against Math.*), the keeper's rush and lob read, RUSH KEEPER (aa) and
+// keepers and long shots (ab: up and touching a long shot, on his feet when he can walk to it, a
+// dive no longer than it needs; the set pieces' dives and a point-blank shot as before).
 //   node tools/engine_test.mjs
 // Every check uses fixed seeds, so the run is deterministic. Prints one PASS/FAIL line per
 // check (with the numbers behind it) and exits non-zero if any check fails.
@@ -4039,6 +4041,199 @@ function drivePro(m, team, pro, slot, st) {
       `rollback codec: rush ${before} saved, scrambled and restored as ${after}; plays on identically to its twin for 240 ticks (${same})`);
   }
   report('aa', ok, `keeper rush, lob read, RUSH KEEPER: ${R.join('; ')}`);
+}
+
+// ---- (ab) keepers and long shots (docs/specs/keeper-long-shots.md) ----------------------------------
+// Written from the spec, not from v31 (where the long-shot parts fail). The scene of the spec's table:
+// team 0's player 3 (a human's) stands GX - d px out, CY + dy, and strikes with the stick right and
+// UP or DOWN held (a corner) after `charge` x KICK.chargeTime of SHOOT; the keeper starts where his
+// AI would stand and plays free; everyone else parked on the far touchline. Both the 2 PLAYERS /
+// online keeper (`mate`) and the 1 PLAYER NORMAL one, 16 seeds x 2 corners x dy 0 / 30 a scene.
+// On target = a goal, a hold or a parry. "As it passes him": the first tick the ball reaches his x.
+// The set pieces (a shoot-out kick, a penalty in a match) pass diveDir +1 / -1 and must dive as on
+// v31: every dive that runs its course (ends in PS.RECOVER) lasts DIVE_TICKS ticks and covers DIVE_PX.
+{
+  const R = [];
+  let ok = true;
+  const need = (cond, text) => { R.push(`${cond ? '' : 'NOT '}${text}`); if (!cond) ok = false; };
+  const CY = FIELD.cy, GX = FIELD.x1;
+  const DIVE_TICKS = 18, DIVE_PX = 30.319;            // a full dive on v31, keeperDive 0.92 (the NORMAL / mate keeper)
+  const pc = (a, n) => (n ? `${(100 * a / n).toFixed(0)}%` : '-');
+  const normalOff = (d) => Math.min(Math.max(d < 60 ? d * 0.45 : d * 0.2, KEEPER.lineMin), KEEPER.lineMax);
+  const place = (p, x, y, fx) => { p.x = p.px = x; p.y = p.py = y; p.vx = p.vy = 0; p.fx = fx; p.fy = 0; };
+  const park = (m, keep) => {
+    for (const p of m.players) {
+      if (keep.includes(p)) continue;
+      p.x = p.px = FIELD.x0 + 30 + p.idx * 12 + p.team.idx * 6; p.y = p.py = FIELD.y1 - 8; p.vx = 0; p.vy = 0;
+    }
+  };
+  // One strike. -> res ('goal' | 'held' | 'parry' | 'off' | 'other'), touched (held, parried, or
+  // beaten by keeperTouch's roll), onGround (PS.RECOVER as it passes him), dives (DIVE starts), and
+  // past: how far his first dive ended beyond the ball's line, in the dive's direction (null: no
+  // dive, or no line to measure: he had it first); misread: he misread the line (ai.readOff != 0).
+  function strike(seed, two, d, dy, charge, corner) {
+    const p0 = makeInputSlot(), p1 = makeInputSlot();
+    const m = createMatch(two ? { mode: '2p', difficulty: 'normal', seed, ctrl0: p0, ctrl1: p1 } : { mode: '1p', difficulty: 'normal', seed, ctrl0: p0 });
+    let g = 0;
+    while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+    const t = m.teams[0], p = t.players[3], k = m.teams[1].players[0], b = m.ball, keep = [p, k];
+    t.selected = 3;
+    const dist = Math.hypot(d, dy);
+    place(k, GX - normalOff(dist) * d / dist, CY + dy * normalOff(dist) / dist, -1);
+    const ticks = Math.max(1, Math.round(charge * KICK.chargeTime / DT));
+    for (let i = 0; i <= ticks; i++) {
+      park(m, keep); place(p, GX - d, CY + dy, 1);
+      if (i === 0) { b.owner = p; b.x = b.px = p.x + 6; b.y = b.py = p.y; b.z = 0; b.vx = b.vy = b.vz = 0; b.lastTouch = p; }
+      p0.mx = 1; p0.my = corner; p0.shoot = i < ticks; p0.shootPressed = i === 0;
+      stepMatch(m);
+    }
+    p0.shoot = false; p0.mx = p0.my = 0;
+    const s0 = m.score[0] + m.score[1], sid = b.shotId;
+    let res = 'other', lineY = null, onGround = false, dives = 0, dSign = 0, dEnd = null, inDive = false, t1 = 0, tLine = 0;
+    const watch = (was) => {
+      if (k.state === PS.DIVE && was !== PS.DIVE) { dives++; inDive = true; if (dives === 1) dSign = k.sdy > 0 ? 1 : -1; }
+      if (was === PS.DIVE && k.state !== PS.DIVE) { inDive = false; if (dives === 1 && dEnd === null) dEnd = { y: k.y, st: k.state }; }
+    };
+    for (let i = 0; i < 300; i++) {
+      park(m, keep);
+      const was = k.state;
+      stepMatch(m); t1 += DT;
+      watch(was);
+      if (lineY === null && b.x >= k.x) { lineY = b.y; tLine = t1; onGround = k.state === PS.RECOVER; }
+      if (m.score[0] + m.score[1] > s0) { res = 'goal'; break; }
+      if (b.owner === k) { res = 'held'; break; }
+      if (b.shotId !== sid && b.owner === null && b.lastTouch === k) { res = 'parry'; break; }
+      if (m.state !== ST.PLAY) { res = 'off'; break; }
+      if (b.owner !== null) break;
+    }
+    // a dive still going at the result: let it run out (the goal state still moves him)
+    for (let i = 0; i < 60 && inDive && dives === 1; i++) { park(m, keep); const was = k.state; stepMatch(m); watch(was); }
+    const touched = res === 'held' || res === 'parry' || k.lastShotRolled === sid;
+    const past = dEnd !== null && dEnd.st === PS.RECOVER && lineY !== null ? dSign * (dEnd.y - lineY) : null;
+    return { res, touched, onGround, dives, past, misread: !!k.ai.readOff, flight: lineY === null ? null : tLine };
+  }
+  // a scene over both keepers -> its counts (on target only)
+  function scene(d, charge) {
+    const s = { n: 0, on: 0, goal: 0, touch: 0, ground: 0, dived: 0, divesM: 0, pastN: 0, past: 0, pastMax: -Infinity, misread: 0, tMin: Infinity };
+    for (const two of [true, false]) {
+      for (let i = 0; i < 16; i++) for (const corner of [1, -1]) for (const dy of [0, 30]) {
+        const r = strike(9600 + i * 7919, two, d, dy, charge, corner);
+        s.n++;
+        if (r.res !== 'goal' && r.res !== 'held' && r.res !== 'parry') continue;
+        s.on++;
+        if (r.res === 'goal') s.goal++;
+        if (r.touched) s.touch++;
+        if (r.onGround) s.ground++;
+        if (r.dives > 0) s.dived++;
+        if (r.flight !== null) s.tMin = Math.min(s.tMin, r.flight);
+        if (r.past !== null) {
+          if (r.misread) { s.misread++; continue; }
+          s.pastN++; s.pastMax = Math.max(s.pastMax, r.past);
+          if (r.past > KEEPER.diveCatchR) s.past++;
+        }
+      }
+    }
+    return s;
+  }
+  const far = scene(250, 1), mid = scene(210, 1), soft = scene(250, 0.4), close = scene(90, 0.7);
+  // 1-2 long full-power shots: up as it passes him in >= 90% (spec: "in PS.RECOVER under 10%"), a
+  // touch in >= 70% (spec: goals 15-25% of the on-target ones, so a touch in 75%+; 5 points of room)
+  for (const [s, d] of [[far, 250], [mid, 210]]) {
+    need(s.on >= 40 && s.ground <= 0.1 * s.on && s.touch >= 0.7 * s.on,
+      `${d} px full power, ${s.on}/${s.n} on target: on the ground as it passes him ${s.ground} (${pc(s.ground, s.on)}, <= 10%), ` +
+      `a touch ${s.touch} (${pc(s.touch, s.on)}, >= 70%); goals ${s.goal} (${pc(s.goal, s.on)}), dived at ${s.dived}`);
+  }
+  // 3 a shot he can walk to (250 px, charge 0.4: over a second to reach him on v31): he stays up (<= 5%)
+  need(soft.on >= 40 && soft.dived <= 0.05 * soft.on,
+    `250 px at charge 0.4 (flight to him >= ${soft.tMin.toFixed(2)} s), ${soft.on}/${soft.n} on target: dives at ${soft.dived} (${pc(soft.dived, soft.on)}, <= 5%); goals ${soft.goal}`);
+  // 4 a dive ends no more than KEEPER.diveCatchR past the ball's line (shots he read right; <= 5% for noise)
+  {
+    const n = far.pastN + mid.pastN + soft.pastN, bad = far.past + mid.past + soft.past;
+    const mx = Math.max(far.pastMax, mid.pastMax, soft.pastMax), mis = far.misread + mid.misread + soft.misread;
+    need(bad <= 0.05 * n, `dives that ran their course in the three scenes, ending more than diveCatchR ${KEEPER.diveCatchR} px past the ball's line: ` +
+      `${bad} of ${n} (<= 5%; the most ${n ? mx.toFixed(1) : '-'} px; ${mis} at a misread shot left out)`);
+  }
+  // 5 point-blank (90 px, charge 0.7: there before he can react): still a goal (spec: within 5 points of v31's 100%)
+  need(close.on >= 40 && close.goal >= 0.9 * close.on,
+    `point-blank, 90 px at charge 0.7, ${close.on}/${close.n} on target: goals ${close.goal} (${pc(close.goal, close.on)}, >= 90%), touched ${close.touch}`);
+
+  // 6 the set pieces: every dive -> ticks in DIVE, distance; the full ones (into PS.RECOVER) as v31
+  const tracker = () => ({ on: false, y0: 0, n: 0, dir: 0, full: 0, bad: 0, cut: 0, dirs: new Set(), seen: '' });
+  const track = (T, k, yBefore) => {
+    if (k.state === PS.DIVE) { if (!T.on) { T.on = true; T.y0 = yBefore; T.n = 0; T.dir = k.sdy; T.dirs.add(k.sdy); } T.n++; return; }
+    if (!T.on) return;
+    T.on = false;
+    const dist = Math.abs(k.y - T.y0);
+    if (k.state !== PS.RECOVER) { T.cut++; return; }       // held mid-dive: cut short
+    T.full++;
+    if (T.n !== DIVE_TICKS || Math.abs(dist - DIVE_PX) > 0.001 || Math.sign(k.y - T.y0) !== Math.sign(T.dir)) T.bad++;
+    if (!T.seen || T.bad) T.seen = `${T.n} ticks ${dist.toFixed(3)} px`;
+  };
+  const show = (T) => `${T.full} full (${T.seen || 'none'}${T.bad ? `, ${T.bad} off` : ''}), ${T.cut} held mid-dive, diveDir ${[...T.dirs].join(' / ')}`;
+  const pens = [];
+  // a shoot-out, the human keeper (team 0): stick down + PASS in the CPU's run-up (as (m))
+  {
+    const T = tracker(), slot = makeInputSlot();
+    const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 14001, pens: true, ctrl0: slot });
+    startPens(m);
+    let g = 0;
+    while (!(m.pk.kt === 1 && m.pk.phase === PK.AIM && m.pk.t > 0.1) && g++ < 60 * 60) {
+      slot.my = 0; slot.shoot = false;
+      if (m.pk.kt === 0 && m.pk.phase === PK.AIM) slot.shoot = !m.pk.taker.charging;
+      stepMatch(m); slot.passPressed = false;
+    }
+    const k = m.pk.keeper, human = m.pk.humanK;
+    for (let i = 0; i < 80; i++) { slot.my = 1; slot.passPressed = i === 0; const y = k.y; stepMatch(m); track(T, k, y); }
+    slot.passPressed = false;
+    pens.push([`shoot-out, human keeper (${human})`, T]);
+  }
+  // a shoot-out, the CPU keeper: the human takes every kick up at charge 0.6
+  {
+    const T = tracker();
+    for (let i = 0; i < 6; i++) {
+      const slot = makeInputSlot();
+      const m = createMatch({ mode: '1p', difficulty: 'normal', seed: 13001 + i * 7919, pens: true, ctrl0: slot });
+      startPens(m);
+      let g = 0;
+      while (m.state === ST.PENS && g++ < 60 * 400) {
+        const pk = m.pk, k = pk.keeper, y = k.y, mine = pk.kt === 0 && !pk.humanK;
+        slot.my = 0; slot.shoot = false;
+        if (pk.kt === 0 && pk.phase === PK.AIM) { slot.my = -1; slot.shoot = !(pk.taker.charging && pk.taker.charge >= 0.6); }
+        stepMatch(m);
+        if (mine) track(T, k, y);
+      }
+    }
+    pens.push(['shoot-out, CPU keeper', T]);
+  }
+  // a penalty in a match (fouls): ti 1, the CPU takes and the human keeper dives down; ti 0, the
+  // human takes (up) and the CPU keeper dives to his plan
+  for (const ti of [1, 0]) {
+    const T = tracker();
+    for (let i = 0; i < 16; i++) {
+      const slot = makeInputSlot();
+      const m = createMatch({ mode: '1p', difficulty: 'normal', fouls: true, seed: 6001 + i * 389, ctrl0: slot });
+      let g = 0;
+      while (m.state !== ST.PLAY && g++ < 600) stepMatch(m);
+      stageFoul(m, true, ti);
+      g = 0;
+      while (m.state !== ST.PENALTY && g++ < 400) stepMatch(m);
+      if (m.state !== ST.PENALTY) continue;
+      const pk = m.pk, k = pk.keeper;
+      let aimT = 0, dived = false;
+      g = 0;
+      while ((m.state === ST.PENALTY || pk.flight || T.on) && g++ < 60 * 14) {
+        if (ti === 0) { if (pk.phase === PK.AIM) { aimT++; slot.my = -1; slot.shoot = aimT > 30 && aimT < 56; } else slot.shoot = false; }
+        else { slot.my = 1; slot.passPressed = pk.started && !dived; }
+        const y = k.y;
+        stepMatch(m); track(T, k, y);
+        if (k.state === PS.DIVE) dived = true;
+      }
+    }
+    pens.push([`a penalty in a match, ${ti === 1 ? 'human' : 'CPU'} keeper`, T]);
+  }
+  need(pens.every(([, T]) => T.full > 0 && T.bad === 0 && [...T.dirs].every((v) => v === 1 || v === -1)),
+    `set pieces dive full length as on v31 (${DIVE_TICKS} ticks, ${DIVE_PX} px): ${pens.map(([s, T]) => `${s}: ${show(T)}`).join('; ')}`);
+  report('ab', ok, `keepers and long shots: ${R.join('; ')}`);
 }
 
 console.log(`${failed ? 'FAILED' : 'ALL PASSED'}: ${failed} check(s) failed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);

@@ -46,7 +46,7 @@ function check(name, ok, detail) {
     `extras ${X.length}, X_EV ${X_EV}, SNAP_FLOATS ${SNAP_FLOATS}`);
   check('layout: a snapshot is 136 floats (544 bytes) with no events and 256 at most (1 KB)', X_EV === 136 && SNAP_FLOATS === 256, `${X_EV} / ${SNAP_FLOATS}`);
   check('pkFirst: the HUD\'s window of the latest five kicks', pkFirst(0, 0) === 0 && pkFirst(5, 4) === 0 && pkFirst(6, 5) === 1 && pkFirst(7, 8) === 3 && pkFirst(40, 40) === 35);
-  check('the protocol is 3 (Phase 5\'s build was 1, 6.9\'s 2; 7.2 rollback\'s messages)', PROTOCOL === 3);
+  check('the protocol is 4 (Phase 5\'s build was 1, 6.9\'s 2, 7.2 rollback\'s 3; v32\'s keepers change the match)', PROTOCOL === 4);
 }
 
 // ---- helpers -------------------------------------------------------------------------------------
