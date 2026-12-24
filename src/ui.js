@@ -101,6 +101,34 @@ let TOUCH = false;
 export function setTouchUi(on) { TOUCH = on === true; }
 export function touchUi() { return TOUCH; }
 
+// A controller is the device in use (main.js, each frame: the last press was a pad's and the touch
+// controls are not up): every key hint drawn through label / labelC / labelR / labelFit names its
+// buttons, ENTER -> A and ESC -> B ('ENTER - NEXT   ESC - BACK' reads 'A - NEXT   B - BACK'). Only
+// a hint is changed, the key followed by ' - ': never the words about the keyboard itself (PRESS
+// ENTER OR TAP TO SHARE, ENTER CONFIRMS IN MENUS), a hint for the player's own keys (TAP ENTER -
+// SHOOT, ENTER - SHOOT: a pad shoots with B, and those lines have a pad's own wording), nor
+// ENTER - SHARE (a pad's A cannot share). The changed strings are kept (PAD_WORDS), so a frame
+// with a pad allocates nothing new.
+let PAD = false;
+export function setPadUi(on) { PAD = on === true; }
+export function padUi() { return PAD; }
+const PAD_WORDS = new Map(), PAD_WORDS_MAX = 256;
+const PAD_RE = /\b(?:ENTER\/ESC|ENTER|ESC)(?= - (?!SHOOT|PASS|SPRINT|SKILL|MOVE|SWITCH|SKIP|SHARE))/g;
+function padWord(w, i, s) {
+  if (s.startsWith('TAP ', i - 4) || s.startsWith('HOLD ', i - 5)) return w;
+  return w === 'ENTER' ? 'A' : w === 'ESC' ? 'B' : 'A/B';
+}
+export function padWords(s) {
+  if (!PAD || !s || (s.indexOf('ENTER') < 0 && s.indexOf('ESC') < 0)) return s;
+  let t = PAD_WORDS.get(s);
+  if (t === undefined) {
+    t = s.replace(PAD_RE, padWord);
+    if (PAD_WORDS.size >= PAD_WORDS_MAX) PAD_WORDS.clear();
+    PAD_WORDS.set(s, t);
+  }
+  return t;
+}
+
 export function rect(r, x, y, w, h, tint, alpha) {
   r.add(WHITE[0], WHITE[1], 1, 1, x, y, w, h, tint, alpha);
 }
@@ -135,6 +163,7 @@ function textN(r, s, n, x, y, tint) {
 
 // Text with a 1px ink drop shadow, for legibility over the pitch.
 export function label(r, s, x, y, tint, scale) {
+  if (PAD) s = padWords(s);
   text(r, s, x + scale, y + scale, C.INK, scale);
   text(r, s, x, y, tint, scale);
   if (LOG !== null && s) logText(s, s.length, x, y, scale, false);
@@ -142,12 +171,14 @@ export function label(r, s, x, y, tint, scale) {
 
 export function labelC(r, s, cx, y, tint, scale) {
   if (!s) return;
+  if (PAD) s = padWords(s);
   label(r, s, Math.round(cx - s.length * 3 * scale), y, tint, scale);
 }
 
 // Right-aligned label ending at x (exclusive), scale 1. Returns the left edge.
 export function labelR(r, s, x, y, tint) {
   if (!s) return x;
+  if (PAD) s = padWords(s);
   x -= s.length * 6;
   label(r, s, x, y, tint, 1);
   return x;
@@ -157,6 +188,7 @@ export function labelR(r, s, x, y, tint) {
 // cut off), aligned 0 left (default), 1 centre, 2 right. Scale 1, with shadow.
 export function labelFit(r, s, x, y, w, tint, align) {
   if (!s || w < 6) return;
+  if (PAD) s = padWords(s);
   let n = Math.floor(w / 6);
   if (n > s.length) n = s.length;
   if (align === 1) x += (w - n * 6) >> 1;
@@ -1014,6 +1046,10 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
     // the touch controls are on (src/touch.js): the same help, for thumbs
     labelC(r, 'TAP A ROW TO CHOOSE, AGAIN TO GO', cx, rule + 2, C.PALE, 1);
     labelC(r, 'PLAY: LEFT STICK - RIGHT BUTTONS', cx, rule + 11, C.PALE, 1);
+  } else if (PAD) {
+    // a controller is in use: its buttons (README: the gamepad's attacking and defending sets)
+    labelC(r, 'STICK MOVE - A PASS - LB SWITCH', cx, rule + 2, C.PALE, 1);
+    labelC(r, 'B SHOOT - RT SPRINT - X CHIP/TACKLE', cx, rule + 11, C.PALE, 1);
   } else {
     // player 1's keys (src/keys.js: the bindings; the lines are built once per change)
     const help = titleHelp();
