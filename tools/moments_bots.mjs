@@ -4,9 +4,11 @@
 //   play(scene, seed, bot) -> { stars, why, t, e, ticks }   one scene in a real engine match: the
 //     input, stepMatch (not while the opening picture is frozen), then tickMoment, as the game does
 //   BOTS.good(i)    a scene's own plan, aiming for 3 stars
+//   BOTS.daily(sc)  a daily moment's plan by its kind, read off the scene (moved, mirrored)
 //   BOTS.idle(i)    touches nothing
 //   BOTS.rush(i)    shoots at once from where it starts (the one trick a scene must not reward)
 //   BOTS.clumsy(i)  the scene's plan done late and badly aimed (chapter 1: about 1 star)
+// (idle and rush need no index: they play a daily moment as they are)
 
 import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
 import { FIELD, DT } from '../src/config.js';
@@ -261,7 +263,108 @@ function rushBot(sl, m, s, st) {
   if (st.k < 4) sl.shoot = true;
 }
 
+// ---- the daily moment ---------------------------------------------------------------------------------
+// A plan for each of its kinds (L.DAILY_KINDS), reading the scene it is given: v is the hero's side
+// of the middle (1 below, -1 above), so a mirrored day is played mirrored. The shots are ones the
+// arrow keys can play: straight on, or a full diagonal for a corner.
+
+// Carry it in on side `sd` of the middle, `lane` px off it, to about `near` px from the line, then
+// a shot held n ticks, straight on: it goes in beside the keeper, who covers the middle.
+function score(sl, m, st, p, sd, n, near = 50, lane = 28) {
+  if (st.f === 0) {
+    const ty = CY + sd * lane;
+    dodge(sl, m, p, p.x > X1 - near - 12 ? X1 - near + 22 : X1 - near - 3, ty);
+    if (p.x >= X1 - near && (Math.abs(p.y - ty) < 7 || p.x >= X1 - near + 20 || pressed(m, p, 16))) { st.f = 1; st.fa = st.k; }
+    return;
+  }
+  sl.mx = 1;
+  if (st.k - st.fa < n && !(st.k - st.fa > 6 && pressed(m, p, 12))) sl.shoot = true;
+  else st.fa = -99;
+}
+const DAILY = {
+  // round the defender (dodge), in on goal, shoot
+  breakaway: (sl, m, s, st, v) => { const p = me(m); if (has(m, p) || st.f === 1) score(sl, m, st, p, v, 12); },
+  // SKILL at once, run on past the defender, take it back, in and shoot
+  onetwo: (sl, m, s, st, v) => {
+    const p = me(m), h = hero(m);
+    if (st.phase === 0) { steer(sl, h, X1 - 60, CY + v * 30); sl.skillPressed = true; st.phase = 1; return; }
+    if (st.phase === 1) { steer(sl, p, X1 - 70, CY + v * 16); sl.sprint = true; if (has(m, h)) st.phase = 2; return; }
+    if (has(m, p) || st.f === 1) score(sl, m, st, p, v, 10, 70, 24);
+  },
+  // chase him down and slide in, then go and score
+  winback: (sl, m, s, st, v) => {
+    const p = me(m), b = m.ball;
+    if (st.f === 0 && (b.owner === null || b.owner.team !== m.teams[0])) {
+      steer(sl, p, b.x, b.y); sl.sprint = true;
+      if (b.owner !== null && Math.hypot(p.x - b.x, p.y - b.y) < 12 && st.k % 6 === 0) sl.sprintPressed = true;
+      return;
+    }
+    if (has(m, p) || st.f === 1) score(sl, m, st, p, p.y > CY ? 1 : -1, 12);
+  },
+  // the chip at once, straight on
+  chip: (sl, m, s, st) => {
+    const p = me(m);
+    steer(sl, p, X1, CY);
+    if (!has(m, p) && st.phase === 0) return;
+    if (st.phase === 0) { st.phase = 1; st.a = st.k; }
+    sl.skill = st.k - st.a < 45;
+    charge(sl, st, 40);
+  },
+  // the diagonal for the far corner, held just past a third: it curls round him
+  curl: (sl, m, s, st, v) => {
+    const p = me(m);
+    if (!has(m, p) && st.phase === 0) return;
+    sl.mx = 1; sl.my = -v;
+    if (st.phase === 0) { st.phase = 1; st.a = st.k; }
+    charge(sl, st, 22);
+  },
+  // SKILL + PASS ahead of the runner, who strikes it first time
+  through: (sl, m, s, st, v) => {
+    const p = me(m), h = hero(m), q = m.teams[0].players[4];
+    if (st.phase === 0) {
+      steer(sl, h, X1 - 80, CY - v * 5); sl.skill = true;
+      if (st.k === 3) { sl.passPressed = true; st.phase = 1; }
+      return;
+    }
+    if (st.phase === 1 && has(m, q)) st.phase = 2;
+    if (st.phase === 2) score(sl, m, st, p, p.y > CY ? 1 : -1, 8, 60, 22);
+    else steer(sl, p, X1 - 60, CY - v * 15);
+  },
+  // square it to the mate; whoever has it runs in, lays it off when the defender comes, and scores
+  twoone: (sl, m, s, st, v) => {
+    const p = me(m), h = hero(m), q = m.teams[0].players[4];
+    if (st.phase === 0) { steer(sl, h, q.x + 30, q.y); if (st.k > 2) { sl.passPressed = true; st.phase = 1; } return; }
+    if (!has(m, p) && st.f === 0) { sl.mx = 1; return; }
+    if (layOff(sl, m, st, p)) return;
+    score(sl, m, st, p, p.y > CY ? 1 : -1, 10, 70, 28);
+  },
+  // from where he stands, nearly the whole bar straight on
+  distance: (sl, m, s, st) => {
+    const p = me(m);
+    if (!has(m, p) && st.phase === 0) return;
+    if (st.phase === 0) { st.phase = 1; st.a = st.k; }
+    sl.mx = 1;
+    charge(sl, st, 40);
+  },
+  // as HOLD OUT
+  holdout: (sl, m, s, st) => GOOD[8](sl, m, s, st),
+  // to the mate up front, who takes it in; whoever is closed down lays it off
+  late: (sl, m, s, st, v) => DAILY.twoone(sl, m, s, st, v),
+  // the corner on one side, the shot held to 85%
+  pen: (sl, m, s, st) => {
+    if (m.pk.phase !== 1) return;       // AIM
+    if (st.phase === 0) { st.phase = 1; st.a = st.k; }
+    sl.my = st.k - st.a < 25 ? -1 : 0;
+    if (st.k - st.a >= 25 && st.k - st.a < 65) sl.shoot = true;
+  },
+};
+function dailyBot(scene) {
+  const f = DAILY[L.dailyKind(scene.date)], v = scene.side || 1;
+  return (sl, m, s, st) => f(sl, m, s, st, v);
+}
+
 export const BOTS = {
+  daily: dailyBot,
   good: (i) => GOOD[i],
   clumsy: (i) => CLUMSY[i],
   idle: () => () => {},

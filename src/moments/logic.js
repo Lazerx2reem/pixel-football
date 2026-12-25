@@ -51,8 +51,14 @@
 //   judge(scene, e) -> 0..3;  ruleMet(rule, e) -> bool;  newEnd() -> a blank end record
 //   buildHints() the key hints from player 1's bindings again (beginMoment calls it; never per frame)
 //   hintFor(scene, pad) -> the brief's how-to line (pad: 0 keyboard, 1 pad, 2 touch)
+//   dailyMoment(date) -> the day's scene (id DAILY_ID, chapter -1, not in MOMENTS), or null for a
+//     bad date; made anew each call, the same for the same date. It plays like any other scene
+//   dailyKind(date) -> which of DAILY_KINDS it is ('' for a bad date)
+//   utcDate(ms), validDate(s) (the daily challenge's);  dayBefore(date) -> 'YYYY-MM-DD' ('' if bad)
 //
-// A scene's fields: id, name, chapter (0..2), brief [2 lines], home / away (club ids), level
+// A scene's fields: id, name, title (the name; the daily moment's own, 16 characters at most), date
+// ('' or the daily moment's 'YYYY-MM-DD'), chapter (0..2, -1 the daily moment's), brief [2 lines],
+// home / away (club ids), level
 // (0 ROOKIE .. 4 EXPERT), weather, time (of day), secs (seconds of play), kind ('score' | 'defend'
 // | 'pen'), score (at the start), scoreText (the HUD's, '' none), lose (1 the loss rule always, 2
 // once we have had the ball, 0 never), rush, players ([team, slot, [x, y], fx, fy, down?]: down,
@@ -70,8 +76,13 @@ import { drillLive } from '../sim/match.js';
 import { startPenalty } from '../sim/pens.js';
 import { place, allOff, giveTo } from '../training/logic.js';
 import { matchSpec, matchOpts, defaultEdits } from '../teams/teams.js';
+import { TEAM_CLUBS } from '../teams/data.js';
+import { TIMES } from '../weather.js';
+import { Rng } from '../sim/rng.js';
+import { utcDate, validDate, dailyName } from '../challenge/logic.js';
 import { keyLabel } from '../keys.js';
 
+export { utcDate, validDate };
 export const STAR_MAX = 3;
 export const CHAPTERS = ['THE PARK', 'THE CLUB', 'THE FINAL'];
 export const HERO_NAME = 'K. KIPPS';
@@ -101,7 +112,7 @@ const rule = (k, n) => ({ k, n: n || 0 });
 
 function make(d) {
   const sc = {
-    id: d.id, name: d.name, chapter: d.chapter, brief: d.brief,
+    id: d.id, name: d.name, title: d.title || d.name, date: d.date || '', chapter: d.chapter, brief: d.brief,
     home: d.home, away: d.away, level: d.level, weather: d.weather || 'CLEAR', time: d.light || 'NIGHT',
     secs: d.secs, kind: d.kind || 'score', score: d.score || [0, 0], scoreText: d.scoreText || '',
     lose: d.lose === undefined ? 1 : d.lose, rush: d.rush === true, pen: d.kind === 'pen',
@@ -228,6 +239,200 @@ export function momentIndex(id) {
 export function momentById(id) { const i = momentIndex(id); return i < 0 ? null : MOMENTS[i]; }
 
 export function unlocked(best, i) { return i === 0 || (i > 0 && i < MOMENTS.length && best[i - 1] > 0); }
+
+// ---- the daily moment -------------------------------------------------------------------------------
+// One scene a UTC day, the same for everyone, drawn from the date's own seeded Rng: a template
+// (DAILY: the shapes of the scenes above), the two clubs, the time of day, the whole set-up
+// mirrored top to bottom or not, and small moves, seconds, a level and star rules within ranges
+// that tools/moments_test.mjs plays through (a planned player wins a star every day). The CPU
+// club's own ratings would make some days much harder than others: a template that leans on beating
+// their keeper or outrunning a defender takes clubs of `max` stars or fewer, and a club of 4 or 5
+// stars takes a level off. The seeds are not the daily challenge's (src/challenge/logic.js), so the
+// two dailies of a day have nothing to do with each other.
+//
+// A template: kind (its id), title, max (their club's most stars), levels [lo, hi], lines (the
+// brief's second line, one of them), build(r, x, v): fills x (what make() takes); v is 1, or -1
+// for the mirrored set-up, and the hero always starts on v's side of the middle.
+export const DAILY_ID = 'daily';
+const keeper = () => [1, 0, [GK_X, CY], -1, 0];
+const inS = (n) => ['SCORE WITHIN ' + n + ' SECONDS', 'IN ' + n + ' S'];
+const DAILY = [
+  { // one defender, and a mate nobody has to use
+    kind: 'breakaway', title: 'BREAKAWAY', max: 5, levels: [0, 1],
+    lines: ['ONE DEFENDER LEFT, AND HE HAS SEEN BETTER DAYS.', 'ONE MAN BETWEEN YOU AND THE KEEPER. LEAVE HIM THERE.'],
+    build(r, x, v) {
+      x.secs = 12; x.hint = 'dribble'; x.mods = [[1, 1, 'spd', 0.7], [1, 1, 'tak', 0.2]];
+      x.players = [[0, 3, R(r.int(205, 228), v * r.int(8, 24)), 1, 0], [0, 4, R(196, v * -72), 1, 0], [1, 1, R(r.int(130, 150), v * r.int(-20, 0)), -1, 0], keeper()];
+      const n = r.int(9, 10), solo = r.int(0, 1);
+      x.rules = [goal(), within(n), rule(solo ? 'noPass' : 'firstShot')];
+      x.goals = [['SCORE', 'SCORE'], inS(n), solo ? ['DO IT ALL YOURSELF: NO PASSES', 'NO PASS'] : ['WITH YOUR FIRST SHOT', '1ST SHOT']];
+    },
+  },
+  { // pass, run, get it back
+    kind: 'onetwo', title: 'THERE AND BACK', max: 5, levels: [0, 2],
+    lines: ['LEND YOUR MATE THE BALL. HE IS GOOD FOR IT.', 'PASS, RUN, GET IT BACK. THEN THE EASY BIT: SCORE.'],
+    build(r, x, v) {
+      x.secs = 12; x.hint = 'onetwo';
+      const dx = r.int(168, 182), dy = r.int(16, 28);
+      x.players = [[0, 3, R(dx, v * dy), 1, 0], [0, 4, R(dx - r.int(40, 48), v * -r.int(28, 40)), -1, 0], [1, 1, R(dx - 47, v * dy), -1, 0], [1, 2, R(dx + 37, v * -14), 1, 0], keeper()];
+      const n = r.int(7, 8), quick = r.int(0, 1);
+      x.rules = [rule('oneTwo'), goal(), quick ? within(n) : rule('goalOneTwo')];
+      x.goals = [['PLAY A ONE-TWO', 'ONE-TWO'], ['SCORE', 'SCORE'], quick ? inS(n) : ['SCORE STRAIGHT FROM THE ONE-TWO', 'FROM IT']];
+    },
+  },
+  { // they have it: take it, then score
+    kind: 'winback', title: 'PICKPOCKET', max: 4, levels: [0, 1],
+    lines: ['THEIR DEFENDER IS ADMIRING THE BALL. RELIEVE HIM OF IT.', 'HE HAS THE BALL AND NO IDEA. TAKE IT AND SCORE.'],
+    build(r, x, v) {
+      x.secs = 14; x.lose = 2; x.hint = 'tackle'; x.mods = [[1, 1, 'spd', 0.8]];
+      const dx = r.int(160, 178), dy = r.int(6, 16);
+      x.players = [[0, 3, R(dx, v * dy), 1, 0], [1, 1, R(dx - r.int(44, 54), v * (dy + r.int(-4, 4))), -1, 0], keeper()];
+      const a = r.int(11, 12), b = r.int(7, 8);
+      x.rules = [goal(), within(a), within(b)];
+      x.goals = [['WIN THE BALL AND SCORE', 'SCORE'], inS(a), inS(b)];
+    },
+  },
+  { // the keeper runs out: chip him
+    kind: 'chip', title: 'RUSH HOUR', max: 5, levels: [0, 2],
+    lines: ['THEIR KEEPER HAS LEFT HIS LINE. HE MAY REGRET IT. CHIP.', 'THE KEEPER IS COMING OUT TO SAY HELLO. GO OVER HIM.'],
+    build(r, x, v) {
+      x.secs = 10; x.rush = true; x.hint = 'chip';
+      const dx = r.int(116, 134), dy = r.int(4, 26), n = r.int(3, 4);
+      x.players = [[0, 3, R(dx, v * dy), 1, 0], [1, 0, R(r.int(44, 52), v * r.int(0, 8)), -1, 0], [1, 1, R(dx + 47, v * (dy + 18)), 1, 0]];
+      x.rules = [goal(), rule('chip'), within(n)];
+      x.goals = [['SCORE', 'SCORE'], ['SCORE WITH A CHIP', 'A CHIP'], ['CHIP HIM WITHIN ' + n + ' SECONDS', 'IN ' + n + ' S']];
+    },
+  },
+  { // a man in the way who does not move
+    kind: 'curl', title: 'ROUND THE HOUSES', max: 3, levels: [0, 1],
+    lines: ['HE IS IN THE WAY AND HE LIKES IT THERE. BEND IT ROUND.', 'THAT DEFENDER HAS PUT DOWN ROOTS. CURL IT ROUND HIM.'],
+    build(r, x, v) {
+      x.secs = 10; x.hint = 'curl'; x.mods = [[1, 1, 'spd', 0.04], [1, 1, 'tak', 0]];
+      const dx = r.int(72, 82), dy = r.int(20, 30), far = r.int(0, 1);
+      x.players = [[0, 3, R(dx, v * dy), 0.8, v * -0.6], [1, 1, R(dx - r.int(24, 34), v * (dy - r.int(0, 6))), -0.8, v * 0.6], keeper()];
+      x.rules = [goal(), rule('charged'), rule(far ? 'far' : 'firstShot')];
+      x.goals = [['SCORE', 'SCORE'], ['SCORE WITH A CHARGED SHOT', 'CURL IT'], far ? ['CURL IT INTO THE FAR HALF', 'FAR SIDE'] : ['WITH YOUR FIRST SHOT', '1ST SHOT']];
+    },
+  },
+  { // a through-ball for a runner
+    kind: 'through', title: 'MIND THE GAP', max: 5, levels: [0, 2],
+    lines: ['A MATE IS RUNNING AND THERE IS A GAP. JOIN THE DOTS.', 'YOUR MATE HAS SET OFF WITHOUT THE BALL. SEND IT ON.'],
+    build(r, x, v) {
+      x.secs = 12; x.hint = 'through';
+      const dx = r.int(204, 216), n = r.int(5, 6), first = r.int(0, 1);
+      x.players = [[0, 3, R(dx, v * r.int(20, 32)), 1, 0], [0, 4, R(dx - 52, v * -r.int(4, 12)), 1, 0], [1, 1, R(128, v * -r.int(44, 52)), -1, 0], [1, 2, R(124, v * r.int(26, 34)), -1, 0], keeper()];
+      x.rules = [rule('through'), rule('assist'), first ? rule('firstTime') : within(n)];
+      x.goals = [['A THROUGH-BALL TO YOUR MATE', 'THROUGH'], ['HE SCORES FROM IT', 'ASSIST'], first ? ['HE HITS IT FIRST TIME', '1ST TIME'] : inS(n)];
+    },
+  },
+  { // a counter: two of you, one of them
+    kind: 'twoone', title: 'DOUBLE TROUBLE', max: 3, levels: [0, 1],
+    lines: ['TWO OF YOU, ONE OF THEM. HE HAS DONE THE SUMS TOO.', 'A COUNTER, TWO AGAINST ONE. SHARING IS ENCOURAGED.'],
+    build(r, x, v) {
+      x.secs = 10; x.hint = 'pass'; x.mods = [[1, 1, 'tak', 0.6]];
+      const dx = r.int(182, 200), n = r.int(6, 7);
+      x.players = [[0, 3, R(dx, v * r.int(24, 36)), 1, 0], [0, 4, R(dx - 10, v * -r.int(36, 46)), 1, 0], [1, 1, R(r.int(112, 122), v * -r.int(0, 8)), -1, 0], keeper()];
+      x.rules = [goal(), rule('passed'), within(n)];
+      x.goals = [['SCORE', 'SCORE'], ['SCORE AFTER A PASS', 'PASS IT'], inS(n)];
+    },
+  },
+  { // nobody near him: hit it
+    kind: 'distance', title: 'LONG SHOT', max: 3, levels: [0, 1],
+    lines: ['NOBODY IS CLOSING KIPPS DOWN. A MISTAKE. HAVE A GO.', 'IT IS A LONG WAY OUT. THE BALL DOES NOT KNOW THAT.'],
+    build(r, x, v) {
+      x.secs = 10; x.hint = 'power';
+      const n = r.int(10, 11) * 10;
+      x.players = [[0, 3, R(r.int(142, 158), v * r.int(10, 15)), 1, 0], [1, 1, R(84, v * -46), -1, 0], [1, 2, R(196, v * 46), 1, 0], keeper()];
+      x.rules = [goal(), rule('dist', n), rule('charged')];
+      x.goals = [['SCORE', 'SCORE'], ['SCORE FROM ' + n + ' OR MORE OUT', 'FROM ' + n], ['WITH A CHARGED SHOT', 'CHARGED']];
+    },
+  },
+  { // a goal up, and they are coming
+    kind: 'holdout', title: 'PARK THE BUS', max: 4, levels: [1, 2],
+    lines: ['A GOAL UP, SECONDS LEFT, AND THEY ALL WANT A WORD.', 'IN FRONT, JUST. KEEP THEM OUT AND SAY NOTHING.'],
+    build(r, x, v) {
+      const g = r.int(0, 2);
+      x.kind = 'defend'; x.lose = 0; x.secs = r.int(11, 13); x.hint = 'defend'; x.mods = [[0, 1, 'tak', 0.3]];
+      x.score = [g + 1, g]; x.scoreText = (g + 1) + '-' + g + ' UP';
+      x.players = [[1, 3, L(r.int(145, 158), v * r.int(8, 20)), -1, 0], [1, 4, L(128, v * -r.int(46, 58)), -1, 0], [1, 2, L(176, v * r.int(54, 68)), -1, 0],
+        [0, 0, [GK_X0, CY], 1, 0], [0, 3, L(r.int(94, 102), v * r.int(14, 24)), 1, 0], [0, 1, L(80, v * -r.int(24, 34)), 1, 0]];
+      x.ball = [1, 3];
+      x.rules = [rule('survive'), rule('noOnTarget'), rule('won')];
+      x.goals = [['DO NOT LET THEM SCORE', 'NO GOAL'], ['NO SHOT ON TARGET', 'NO SHOTS'], ['WIN THE BALL BACK YOURSELF', 'WIN IT']];
+    },
+  },
+  { // a goal down at the death, with mates
+    kind: 'late', title: 'STOPPAGE TIME', max: 3, levels: [0, 1],
+    lines: ['A GOAL DOWN AT THE DEATH. THE REFEREE IS EYEING HIS WATCH.', 'LAST ATTACK, A GOAL DOWN. SOME FANS HAVE LEFT ALREADY.'],
+    build(r, x, v) {
+      const g = r.int(0, 2), n = r.int(8, 9), h = r.int(0, 1);
+      x.secs = 12; x.hint = 'pass'; x.score = [g, g + 1]; x.scoreText = g + '-' + (g + 1) + ' DOWN';
+      x.players = [[0, 3, R(r.int(163, 175), v * r.int(4, 14)), 1, 0], [0, 4, R(140, v * -r.int(48, 58)), 1, 0], [0, 2, R(205, v * 50), 1, 0],
+        [1, 1, R(108, v * -r.int(14, 24)), -1, 0], [1, 2, R(100, v * r.int(28, 38)), -1, 0], keeper()];
+      x.rules = [goal(), rule('passed'), h ? rule('mateOrChip') : within(n)];
+      x.goals = [['SCORE TO MAKE IT ' + (g + 1) + '-' + (g + 1), 'SCORE'], ['SCORE AFTER A PASS', 'PASS IT'], h ? ['FROM A MATE\'S PASS, OR A CHIP', 'PASS/CHIP'] : inS(n)];
+    },
+  },
+  { // the penalty
+    kind: 'pen', title: 'SPOT KICK', max: 5, levels: [0, 2],
+    lines: ['A PENALTY. NOBODY ELSE WANTED IT, SO IT IS YOURS.', 'A PENALTY, AND THE REGULAR TAKER HAS A COUGH.'],
+    build(r, x) {
+      const g = r.int(0, 3), pw = r.int(7, 8);
+      x.kind = 'pen'; x.secs = 10; x.hint = 'pen'; x.score = [g, g]; x.scoreText = g + '-' + g;
+      x.players = []; x.ball = null;
+      x.rules = [goal(), rule('corner'), rule('power', pw / 10)];
+      x.goals = [['SCORE THE PENALTY', 'SCORE'], ['INTO A CORNER', 'CORNER'], ['A CORNER, AT ' + pw + '0% POWER OR MORE', pw + '0% POWER']];
+    },
+  },
+];
+export const DAILY_KINDS = DAILY.map((t) => t.kind);
+
+// The brief's first line: [before the club's name, after it] (a name is 16 characters at most).
+const LOAN = [
+  ['KIPPS IS ON LOAN AT ', ' TODAY.'],
+  ['ON LOAN AT ', ' FOR A DAY. LUNCH INCLUDED.'],
+  ['', ' HAVE KIPPS FOR A DAY. THE KIT NEARLY FITS.'],
+  ['', ' WERE A MAN SHORT. KIPPS HAD HIS BOOTS.'],
+];
+
+function dayNumber(date) { return Math.round(Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10)) / 86400000); }
+function dice(seed) {
+  const rng = new Rng(seed | 0 || 1);
+  rng.next();
+  return { int: (lo, hi) => lo + Math.min(hi - lo, Math.floor(rng.next() * (hi - lo + 1))) };
+}
+
+// The templates come round in blocks: each block of DAILY.length days has every one once, in an
+// order of its own; a block that would open with the last one's closing kind swaps its first two.
+function blockOrder(b) {
+  const r = dice(Math.imul(b + 5087, 0x1f3d5b79) ^ 0x3a7c15), o = DAILY.map((t, i) => i);
+  for (let i = o.length - 1; i > 0; i--) { const j = r.int(0, i), t = o[i]; o[i] = o[j]; o[j] = t; }
+  return o;
+}
+function dayTemplate(day) {
+  const n = DAILY.length, b = Math.floor(day / n), k = day - b * n, o = blockOrder(b);
+  if (k < 2 && o[0] === blockOrder(b - 1)[n - 1]) return DAILY[o[1 - k]];
+  return DAILY[o[k]];
+}
+export function dailyKind(date) { return validDate(date) ? dayTemplate(dayNumber(date)).kind : ''; }
+
+export function dayBefore(date) { return validDate(date) ? utcDate((dayNumber(date) - 1) * 86400000) : ''; }
+
+export function dailyMoment(date) {
+  if (!validDate(date)) return null;
+  const day = dayNumber(date), t = dayTemplate(day), r = dice(Math.imul(day + 3571, 0x5bd1e995) ^ 0x4d0e7);
+  let away = r.int(0, TEAM_CLUBS.length - 1);
+  while (TEAM_CLUBS[away].stars > t.max) away = r.int(0, TEAM_CLUBS.length - 1);
+  let home = r.int(0, TEAM_CLUBS.length - 2);
+  if (home >= away) home++;
+  const x = { id: DAILY_ID, name: dailyName(date), title: t.title, date, chapter: -1, home, away, light: TIMES[r.int(0, TIMES.length - 1)], ball: [0, 3] };
+  x.level = r.int(t.levels[0], t.levels[1]);
+  if (TEAM_CLUBS[away].stars >= 4 && x.level > 0) x.level--;
+  const loan = LOAN[r.int(0, LOAN.length - 1)];
+  x.brief = [loan[0] + TEAM_CLUBS[home].name + loan[1], t.lines[r.int(0, t.lines.length - 1)]];
+  t.build(r, x, r.int(0, 1) ? 1 : -1);
+  return make(x);
+}
 
 // ---- the key hints (the brief's how-to line) ----------------------------------------------------
 // [keyboard, pad, touch]; the keyboard's from player 1's keys now (buildHints).
