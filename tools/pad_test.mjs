@@ -3,6 +3,7 @@
 //   attacking   A pass (never a switch), B shoot, X the chip (hold, let go), Y the through-ball
 //   defending   X slide tackle, Y RUSH KEEPER (held)
 //   both        LB switch player (never a pass), RT sprint (never a tackle), RB SKILL (the one-two)
+//   menus       B is BACK; the key hints read A and B (src/ui.js padWords)
 import { createMatch, stepMatch, takeBall, padContext, PADCTX } from '../src/sim/match.js';
 import { ST, EV, PS } from '../src/sim/defs.js';
 import { FIELD, PLAYER } from '../src/config.js';
@@ -314,6 +315,29 @@ const NEAR = PLAYER.tackleTrigger - 8, FAR = PLAYER.tackleTrigger + 40;
   press(GP.B, false); input.pollPads(); input.tick();
   check('2 players, one pad: it drives player 2, and asks for player 2\'s context', !s0 && s1 && asked.length > 0 && asked.every((k) => k === 1), `asked ${asked}`);
   input.twoPlayer = false;
+}
+
+// ---- the menus' key hints with a controller in use (src/ui.js padWords) -----------------------------
+{
+  const U = await import('../src/ui.js');
+  const say = (x) => U.padWords(x);
+  const off = ['ENTER - NEXT   ESC - BACK', 'ENTER/ESC - BACK'].map(say).join('|');
+  U.setPadUi(true);
+  const on = [
+    ['ENTER - SEE IT   UP/DOWN - CHOOSE', 'A - SEE IT   UP/DOWN - CHOOSE'], ['ESC - BACK', 'B - BACK'], ['ENTER/ESC - BACK', 'A/B - BACK'],
+    ['UP/DOWN - CHOOSE   ENTER - NEXT   ESC - BACK', 'UP/DOWN - CHOOSE   A - NEXT   B - BACK'], ['ESC - RESUME', 'B - RESUME'],
+    ['ENTER - SELECT   ESC - SAVE, CAREER MENU', 'A - SELECT   B - SAVE, CAREER MENU'], ['DOWN OR ENTER - INTO THE LIST', 'DOWN OR A - INTO THE LIST'],
+  ];
+  // never changed: words about the keyboard itself, the player's own keys, SHARE (a pad's A cannot share)
+  const kept = ['PRESS ENTER OR TAP TO SHARE', 'PRESS ENTER OR TAP IMPORT TO CHOOSE A FILE', 'ENTER CONFIRMS IN MENUS', 'ESC PAUSES AND GOES BACK',
+    'TAP ENTER - SHOOT', 'HOLD ENTER - SKIP', 'HOLD SPACE OR ENTER - SKIP', 'ENTER - SHOOT (HOLD TO CHARGE)', 'SHIFT - SPRINT   ENTER - SHOOT',
+    'ENTER - SHARE', ': PRESS A KEY - ESC CANCELS', 'ENTER SAVES - BACKSPACE DELETES', 'WASD SPACE ENTER SHIFT L', 'FENWICK DESC - X', 'THE CENTER - X', ''];
+  const badOn = on.filter(([a, b]) => say(a) !== b).map(([a]) => a + ' -> ' + say(a)), badKept = kept.filter((x) => say(x) !== x);
+  const same = say('ESC - BACK') === say('ESC - BACK');
+  U.setPadUi(false);
+  check('menu hints: with a controller ENTER reads A and ESC reads B, only where a key is followed by " - " (never the keyboard\'s own words, the player\'s keys or SHARE); with the keyboard nothing changes',
+    off === 'ENTER - NEXT   ESC - BACK|ENTER/ESC - BACK' && badOn.length === 0 && badKept.length === 0 && same && say('ESC - BACK') === 'ESC - BACK' && !U.padUi(),
+    badOn.concat(badKept).join(' ; ') || 'ok');
 }
 
 console.log(`\n${n - fails}/${n} pad checks passed`);
