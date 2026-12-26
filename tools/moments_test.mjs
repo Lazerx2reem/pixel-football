@@ -4,6 +4,9 @@
 // one none in a scoring scene, a clumsy one (late, off target, half the charge) a star in every
 // scene of chapter 1, and a "shoot at once" player is reported scene by scene (it must win none); the
 // judge on made-up end states; the opening freeze; the locks; the save decoder, fuzzed.
+// The daily moment: three years of days as data (the same scene for a date, words in their room, every
+// kind, none twice running), each day played by a planned player (a star in 5 seeds of 8 at least), an
+// idle and a "shoot at once" one; its part of the save and the day streak.
 //   node tools/moments_test.mjs
 // Deterministic (fixed seeds). One PASS/FAIL line per check; exits non-zero on any failure.
 
@@ -238,6 +241,147 @@ const rows = [];
     } catch (e) { bad++; }
   }
   check('save-fuzz', bad === 0, `3000 mutated saves never throw and never pass a bad value (${ok} still valid)`);
+}
+
+// ---- the daily moment: data -------------------------------------------------------------------------
+const DAY = 86400000, FROM = Date.UTC(2026, 11, 30);
+const dates = (n) => Array.from({ length: n }, (_, i) => L.utcDate(FROM + i * DAY));
+{
+  const { FIELD } = await import('../src/config.js');
+  const KNOWN = ['goal', 'within', 'noPass', 'oneTwo', 'goalOneTwo', 'chip', 'charged', 'far', 'through', 'assist', 'firstTime', 'passed', 'dist',
+    'firstShot', 'survive', 'noOnTarget', 'won', 'mateOrChip', 'corner', 'power'];
+  const D = dates(1100), bad = [], seen = {}, sides = new Set(), times = new Set();
+  let twice = 0, prev = '';
+  for (const date of D) {
+    const sc = L.dailyMoment(date), why = [], k = L.dailyKind(date);
+    if (!same(sc, L.dailyMoment(date))) why.push('not the same twice');
+    if (sc.id !== L.DAILY_ID || sc.date !== date || sc.chapter !== -1 || !L.DAILY_KINDS.includes(k)) why.push('id');
+    if (!/^DAILY - \d{1,2} [A-Z]{3}$/.test(sc.name) || sc.name.length > 19) why.push('name');
+    if (sc.title.length < 1 || sc.title.length > 16 || !FONT.test(sc.title)) why.push('title');
+    // (the eleven's room: the brief 60, the result panel 31, the HUD 10)
+    if (sc.brief.length !== 2 || sc.brief.some((s) => s.length < 1 || s.length > 60 || !FONT.test(s))) why.push('brief');
+    if (sc.goals.length !== 3 || sc.goals.some((g) => g[0].length > 31 || g[1].length > 10 || !FONT.test(g[0]) || !FONT.test(g[1]))) why.push('goals');
+    if (sc.scoreText.length > 9 || !FONT.test(sc.scoreText)) why.push('scoreText');
+    if (![sc.home, sc.away].every((c) => Number.isInteger(c) && c >= 0 && c < TEAM_CLUBS.length) || sc.home === sc.away) why.push('clubs');
+    if (!(sc.level >= 0 && sc.level < LEVELS.length)) why.push('level');
+    if (sc.weather !== 'CLEAR' || !TIMES.includes(sc.time)) why.push('weather');
+    if (!(sc.secs >= 10 && sc.secs <= 20)) why.push('secs');
+    if (sc.rules.length !== 3 || sc.rules.some((r) => !KNOWN.includes(r.k) || !L.ruleMet(r, Object.assign(L.newEnd(), allTrue())))) why.push('rules');
+    if (!sc.pen) {
+      if (sc.players.filter((p) => p[0] === 0 && p[1] === 3).length !== 1) why.push('hero');
+      if (!sc.ball || !sc.players.some((p) => p[0] === sc.ball[0] && p[1] === sc.ball[1])) why.push('ball');
+      if (new Set(sc.players.map((p) => p[0] * 5 + p[1])).size !== sc.players.length) why.push('twice');
+      if (!sc.players.every((p) => p[2][0] > FIELD.x0 && p[2][0] < FIELD.x1 && p[2][1] > FIELD.y0 && p[2][1] < FIELD.y1)) why.push('off the pitch');
+    }
+    for (let q = 0; q < 3; q++) if (!(L.hintFor(sc, q).length > 0 && L.hintFor(sc, q).length <= 60)) why.push('hint');
+    if (k === prev) twice++;
+    prev = k; seen[k] = (seen[k] || 0) + 1; sides.add(sc.side); times.add(sc.time);
+    if (why.length) bad.push(date + ' ' + k + ': ' + why.join(','));
+  }
+  const n = L.DAILY_KINDS.length;
+  check('daily-data', bad.length === 0 && sides.has(1) && sides.has(-1) && times.size === TIMES.length && M.every((sc) => sc.date === '' && sc.title === sc.name),
+    `${D.length} days from ${D[0]}: the same scene each time it is asked for, words in the font and in their room, two clubs, everyone on the pitch, the hero there, three known rules; both ways up${bad.length ? ': ' + bad.slice(0, 5).join(' | ') : ''}`);
+  check('daily-kinds', n >= 8 && new Set(L.DAILY_KINDS).size === n && L.DAILY_KINDS.every((k) => seen[k] > 0) && twice === 0,
+    `${n} kinds, every one turns up (${L.DAILY_KINDS.map((k) => k + ' ' + (seen[k] || 0)).join(', ')}), never the same two days running (${twice})`);
+  const no = ['', '2026-02-29', '2026-13-01', '2026-1-1', '2026-12-32', 'x', null, undefined, 20261231, '1999-12-31'];
+  const steps = [['2027-01-01', '2026-12-31'], ['2027-03-01', '2027-02-28'], ['2028-03-01', '2028-02-29'], ['2027-05-01', '2027-04-30'], ['2027-05-18', '2027-05-17']];
+  check('daily-dates', no.every((d) => L.dailyMoment(d) === null && L.dailyKind(d) === '' && L.dayBefore(d) === '') && steps.every(([a, b]) => L.dayBefore(a) === b),
+    `a bad date has no scene (${no.length} tried); the day before is right over the ends of months and years and 29 Feb`);
+}
+
+// ---- the daily moment: every day can be won ------------------------------------------------------------
+{
+  const D = dates(1100), seeds = SEEDS(8), hard = [], idle = [], trick = [], by = {};
+  let worst = 9, worstDate = '';
+  for (const k of L.DAILY_KINDS) by[k] = { days: 0, n: [0, 0, 0, 0], low: 9 };
+  for (const date of D) {
+    const sc = L.dailyMoment(date), k = L.dailyKind(date), b = by[k];
+    let won = 0, r3 = 0;
+    for (const sd of seeds) {
+      const n = play(sc, sd, BOTS.daily(sc)).stars;
+      for (let i = 1; i <= n; i++) b.n[i]++;
+      if (n > 0) won++;
+      if (play(sc, sd, BOTS.rush()).stars === 3) r3++;
+    }
+    b.days++;
+    if (won < b.low) b.low = won;
+    if (won < worst) { worst = won; worstDate = date + ' ' + k; }
+    if (won < 5) hard.push(date + ' ' + k + ' ' + won);
+    if (r3 > 2) trick.push(date + ' ' + k + ' ' + r3);
+    if (sc.kind !== 'defend' && seeds.slice(0, 2).some((sd) => play(sc, sd, BOTS.idle()).stars > 0)) idle.push(date + ' ' + k);
+  }
+  const pc = (b, i) => String(Math.round(100 * b.n[i] / (b.days * 8))).padStart(3) + '%';
+  console.log('  the daily moment, a planned player (8 seeds a day):\n' + L.DAILY_KINDS.map((k) => `  ${k.padEnd(10)} ${String(by[k].days).padStart(4)} days   1* ${pc(by[k], 1)}   2* ${pc(by[k], 2)}   3* ${pc(by[k], 3)}   worst day ${by[k].low}/8`).join('\n'));
+  check('daily-good', hard.length === 0, `on each of ${D.length} days a planned player wins a star in at least 5 of 8 seeds (the worst: ${worstDate}, ${worst})${hard.length ? ': fewer on ' + hard.slice(0, 6).join(', ') : ''}`);
+  check('daily-idle', idle.length === 0, `touching nothing wins no star on a scoring day${idle.length ? ': stars on ' + idle.slice(0, 6).join(', ') : ''}`);
+  check('daily-rush', trick.length === 0, `"shoot at once" wins no day with 3 stars (at most 2 seeds of 8)${trick.length ? ': too often on ' + trick.slice(0, 6).join(', ') : ''}`);
+}
+
+// ---- the daily moment: its save and its streak ---------------------------------------------------------
+{
+  const mem = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } }; };
+  const zero = { last: '', stars: 0, streak: 0, best: 0 };
+  const best = new Uint8Array(M.length); best[0] = 3; best[2] = 1;
+  const d = { last: '2026-12-31', stars: 2, streak: 5, best: 9 }, st = mem();
+  const plain = '{"v":1,"stars":{"one-on-one":3,"' + M[2].id + '":1}}';
+  const w = S.saveBest(st, best, d), text = st.m.get(S.MOMENTS_KEY), dec = S.decodeMoments(text), old = mem();
+  old.setItem(S.MOMENTS_KEY, plain);
+  check('daily-save', w && text === plain.slice(0, -1) + ',"daily":{"last":"2026-12-31","stars":2,"streak":5,"best":9}}' && dec !== null && same(dec.daily, d) &&
+    same(S.loadDaily(st), d) && same([...S.loadBest(st)], [...best]) && S.momentsSum(dec) === '4/33 STARS' &&
+    [undefined, null, S.newDaily()].every((x) => S.encodeMoments(best, x) === plain) && S.decodeMoments(plain).daily === null &&
+    same(S.loadDaily(old), zero) && same([...S.loadBest(old)], [...best]) && same(S.newDaily(), zero) && S.newDaily() !== S.newDaily(),
+    `round trip beside the stars: ${text}; an older save loads as before, and with no day won the text is the same as ever`);
+  const wrap = (x) => '{"v":1,"stars":{"one-on-one":3},"daily":' + x + '}';
+  const part = (o) => wrap(JSON.stringify({ ...d, ...o }));
+  const refused = [wrap('null'), wrap('[]'), wrap('{}'), wrap('1'), wrap('"x"'), part({ last: '' }), part({ last: '2026-02-29' }), part({ last: '2026-1-1' }), part({ last: 20261231 }),
+    part({ stars: 0 }), part({ stars: 4 }), part({ stars: 1.5 }), part({ stars: '2' }), part({ streak: 0 }), part({ streak: -1 }), part({ streak: 2.5 }), part({ streak: '5' }),
+    part({ streak: 10 }), part({ streak: 100001, best: 100001 }), part({ best: 0 }), part({ best: 4 }), part({ best: 100001 }), part({ best: null }), part({ best: undefined }),
+    part({ x: 1 }), wrap('{"last":"2026-12-31","stars":2,"streak":5,"x":9}'), part({}).slice(0, -1) + ',"x":1}', '{"v":1,"daily":' + JSON.stringify(d) + '}'];
+  const through = refused.filter((t) => S.decodeMoments(t) !== null);
+  const dam = mem(); dam.setItem(S.MOMENTS_KEY, part({ stars: 9 }));
+  const thrower = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+  check('daily-refusals', through.length === 0 && S.decodeMoments(part({ streak: 100000, best: 100000 })) !== null && S.decodeMoments(part({ streak: 9 })) !== null &&
+    [dam, thrower, null, mem()].every((s) => same(S.loadDaily(s), zero)) && S.loadBest(dam).every((x) => x === 0) && S.saveBest(thrower, best, d) === false,
+    `strict: ${refused.length} damaged daily parts refuse the whole text; damaged, blocked or no storage is no day won${through.length ? ': let through ' + through.join(' | ') : ''}`);
+
+  // the streak, day by day: [date, stars] -> changed, then the record
+  const run = S.newDaily(), wrong = [];
+  const step = (date, stars, ch, want) => {
+    const c = S.recordDaily(run, date, stars), got = [run.last, run.stars, run.streak, run.best];
+    if (c !== ch || !same(got, want)) wrong.push(`${date} ${stars}: ${c} ${got}`);
+    if (run.last !== '' && S.decodeMoments(S.encodeMoments(best, run)) === null) wrong.push(date + ': its own save is refused');
+  };
+  step('2026-12-30', 0, false, ['', 0, 0, 0]);
+  step('2026-12-30', 1, true, ['2026-12-30', 1, 1, 1]);
+  step('2026-12-31', 2, true, ['2026-12-31', 2, 2, 2]);
+  step('2026-12-31', 1, false, ['2026-12-31', 2, 2, 2]);      // the same day again: worse, the same, better
+  step('2026-12-31', 2, false, ['2026-12-31', 2, 2, 2]);
+  step('2026-12-31', 3, true, ['2026-12-31', 3, 2, 2]);
+  step('2027-01-01', 1, true, ['2027-01-01', 1, 3, 3]);       // over the year's end
+  step('2026-12-31', 3, false, ['2027-01-01', 1, 3, 3]);      // an earlier day
+  step('2027-01-02', 0, false, ['2027-01-01', 1, 3, 3]);
+  step('2027-01-02', -1, false, ['2027-01-01', 1, 3, 3]);
+  step('2027-02-30', 3, false, ['2027-01-01', 1, 3, 3]);
+  step('', 3, false, ['2027-01-01', 1, 3, 3]);
+  step('2027-01-03', 2, true, ['2027-01-03', 2, 1, 3]);       // a day missed: from 1 again, the longest kept
+  step('2027-01-31', 1, true, ['2027-01-31', 1, 1, 3]);
+  step('2027-02-01', 1, true, ['2027-02-01', 1, 2, 3]);       // over a month's end
+  step('2027-02-28', 1, true, ['2027-02-28', 1, 1, 3]);
+  step('2027-03-01', 1, true, ['2027-03-01', 1, 2, 3]);
+  step('2028-02-28', 1, true, ['2028-02-28', 1, 1, 3]);
+  step('2028-02-29', 1, true, ['2028-02-29', 1, 2, 3]);       // a leap year
+  step('2028-03-01', 1, true, ['2028-03-01', 1, 3, 3]);
+  step('2028-03-02', 3, true, ['2028-03-02', 3, 4, 4]);
+  step('2032-02-28', 1, true, ['2032-02-28', 1, 1, 4]);
+  step('2032-03-01', 1, true, ['2032-03-01', 1, 1, 4]);       // 29 Feb missed
+  const full = { last: '2026-12-30', stars: 1, streak: 100000, best: 100000 };
+  const top = S.recordDaily(full, '2026-12-31', 1) && S.decodeMoments(S.encodeMoments(best, full)) !== null;
+  check('daily-streak', wrong.length === 0 && top, `23 days recorded: one more for the next day (over months, years and 29 Feb), from 1 after a day missed, a day's better stars kept, an earlier day ignored${wrong.length ? ': ' + wrong.join(' | ') : ''}`);
+  const s0 = S.newDaily();
+  check('daily-today', S.dailyStars(d, '2026-12-31') === 2 && S.dailyStars(d, '2027-01-01') === 0 && S.dailyStars(d, '2026-12-30') === 0 &&
+    S.dailyStreak(d, '2026-12-31') === 5 && S.dailyStreak(d, '2027-01-01') === 5 && S.dailyStreak(d, '2027-01-02') === 0 && S.dailyStreak(d, '2026-12-30') === 0 &&
+    ['', '2026-12-31', 'x'].every((x) => S.dailyStars(s0, x) === 0 && S.dailyStreak(s0, x) === 0) && S.dailyStreak(d, 'x') === 0,
+    'the stars are the day\'s own; the streak still counts the day after and is gone the day after that');
 }
 
 console.log(`\n${failed ? 'FAILED' : 'OK'}: ${passed} passed, ${failed} failed (${((Date.now() - T0) / 1000).toFixed(1)}s)`);
