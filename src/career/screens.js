@@ -11,7 +11,7 @@
 // bad SALMON, the user's club YELLOW, the selected row on a NAVY bar with a SLATE rim and a
 // YELLOW '>'. SLATE text is kept for disabled / locked / empty entries only.
 
-import { panel, rect, label, labelC, labelR, labelFit, num, numSigned, rating, hline, logGfx, logCover, hitRow, hitPick, hitText, hitKey, HIT_ESC, touchUi } from '../ui.js';
+import { panel, rect, label, labelC, labelR, labelFit, num, numSigned, rating, hline, logGfx, logCover, hitRow, hitPick, hitText, hitKey, HIT_ESC, touchUi, padWords } from '../ui.js';
 import { UI } from '../input.js';
 import { MENU_W, MENU_H } from '../config.js';
 import { C } from '../palette.js';
@@ -108,10 +108,11 @@ export function frame(r, title, right, rightTint) {
 
 // The key a footer prompt part stands for (a tap on it sends it), or -1: 'ENTER - X' OK,
 // 'ESC - X' / 'ENTER/ESC - X' ESC, 'LEFT - X' / 'RIGHT - X' those; UP/DOWN and LEFT/RIGHT
-// parts are left to swipes.
+// parts are left to swipes. With a controller in use the parts read 'A - X' / 'B - X' / 'A/B - X'
+// (ui.js padWords), and stand for the same keys.
 function promptKey(s) {
-  if (s.startsWith('ENTER/ESC') || s.startsWith('ESC')) return HIT_ESC;
-  if (s.startsWith('ENTER')) return UI.OK;
+  if (s.startsWith('ENTER/ESC') || s.startsWith('ESC') || s.startsWith('A/B -') || s.startsWith('B -')) return HIT_ESC;
+  if (s.startsWith('ENTER') || s.startsWith('A -')) return UI.OK;
   if (s.startsWith('LEFT -')) return UI.LEFT;
   if (s.startsWith('RIGHT -')) return UI.RIGHT;
   return -1;
@@ -135,6 +136,8 @@ export function hitPrompt(s, x, y) {
 // The footer: a message while one is up (else the prompt) on the left, `right` on the right
 // unless a message is too long to leave room for it.
 export function footer(r, u, prompt, right) {
+  // (a controller's words first: the prompt's parts are found, and `right` is placed, by length)
+  prompt = padWords(prompt); right = padWords(right);
   hline(r, 1, FOOT, SW - 2, C.SLATE);
   const msg = !!(u.msg && u.now < u.msgUntil);
   if (msg) label(r, u.msg, ML, FY, u.msgTint, 1);
