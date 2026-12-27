@@ -17,7 +17,7 @@
 //   RES_ROWS, RES_Y, RES_PITCH, RES_HIT_X, RES_HIT_W   the result panel's rows (ui.js activate)
 // s: the session (logic.js createMoment); u: the UI context (ui.js).
 
-import { rect, label, labelC, labelR, labelFit, num, hline, panel, menuRow, logGfx, logCover, hitKey, hitRow, HIT_ESC, LEVEL_LABEL, LEVEL_TINT, aimMark } from '../ui.js';
+import { rect, label, labelC, labelR, labelFit, num, hline, panel, menuRow, logGfx, logCover, hitKey, hitRow, HIT_ESC, LEVEL_LABEL, LEVEL_TINT, aimMark, padWords } from '../ui.js';
 import { C } from '../palette.js';
 import { frame, footer, row, SW, CX } from '../career/screens.js';
 import { stars3 } from '../challenge/screens.js';
@@ -248,7 +248,7 @@ function resultPanel(r, m, sc, s, u, q8) {
     if (!on) { labelC(r, RES_ROWS[i], MX, y, C.SLATE, 1); continue; }
     hitRow(RES_HIT_X, y - 1, RES_HIT_W, RES_PITCH, sel, 0);
     if (!sel) { labelC(r, RES_ROWS[i], MX, y, C.STEEL, 1); continue; }
-    const t = RES_SEL[i], x = MX - t.length * 3;
+    const t = padWords(RES_SEL[i]), x = MX - t.length * 3;      // (a controller's words: the arrows sit by them)
     if (blink2) labelC(r, t, MX, y, C.WHITE, 1);
     label(r, '>', x - 10, y, C.YELLOW, 1);
     label(r, '<', x + t.length * 6 + 4, y, C.YELLOW, 1);

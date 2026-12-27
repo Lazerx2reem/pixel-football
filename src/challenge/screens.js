@@ -14,7 +14,7 @@
 // constants here), numbers are drawn digit by digit, and only whole numbers are passed on.
 // Stars are 5x5 pixel stars (the career / achievements shape), YELLOW lit and SLATE unlit.
 
-import { rect, label, labelC, labelR, labelFit, num, numDigits, hline, panel, menuRow, logGfx, logCover, hitKey, HIT_ESC, scoreLine, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
+import { rect, label, labelC, labelR, labelFit, num, numDigits, hline, panel, menuRow, logGfx, logCover, hitKey, HIT_ESC, scoreLine, LEVEL_LABEL, LEVEL_TINT, padWords } from '../ui.js';
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import { frame, footer, row, SW, CX } from '../career/screens.js';
@@ -147,6 +147,7 @@ export const SHARE_HIT = [MX - 45, RES_Y + RES_PITCH - 2, 90, RES_PITCH];
 // A row of the result panel: centred, WHITE between YELLOW '>' and '<' when selected (its text
 // blinking, as the panel's prompts do), STEEL otherwise.
 function resRow(r, s, y, sel, lit) {
+  s = padWords(s);          // (a controller's words: the arrows sit by the words as drawn)
   if (!sel) { labelC(r, s, MX, y, C.STEEL, 1); return; }
   if (lit) labelC(r, s, MX, y, C.WHITE, 1);
   const x = MX - s.length * 3;
