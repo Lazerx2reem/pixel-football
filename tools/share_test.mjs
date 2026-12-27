@@ -36,6 +36,13 @@ function check(id, okv, msg) {
     `${a} | ${b} | ${c} | ${m} | ${n}`);
 }
 {
+  const a = S.dailyMomentLine('2026-12-31', 2, 5), b = S.dailyMomentLine('2027-01-01', 3, 1), c = S.dailyMomentLine('2027-01-01', 1), d = S.dailyMomentLine('nope', 9, -3);
+  check('the day\'s Moment: the date, the stars, the streak from 2 days up',
+    a === 'FLOODLIGHT FIVES DAILY MOMENT 31 DEC - 2/3 STARS - 5 DAYS IN A ROW' && b === 'FLOODLIGHT FIVES DAILY MOMENT 1 JAN - 3/3 STARS' &&
+    c === 'FLOODLIGHT FIVES DAILY MOMENT 1 JAN - 1/3 STARS' && d === 'FLOODLIGHT FIVES DAILY MOMENT - 3/3 STARS',
+    `${a} | ${b} | ${c} | ${d}`);
+}
+{
   const t = S.shareText('FLOODLIGHT FIVES DAILY 17 DEC - 2/3 STARS');
   check('text', t === 'FLOODLIGHT FIVES DAILY 17 DEC - 2/3 STARS\n' + S.GAME_URL && S.shareText(undefined) === '\n' + S.GAME_URL,
     JSON.stringify(t));

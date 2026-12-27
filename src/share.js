@@ -8,6 +8,8 @@
 //   dailyLine('2026-12-17', 2)   -> 'FLOODLIGHT FIVES DAILY 17 DEC - 2/3 STARS'
 //   challengeLine('LATE SHOW', 3) -> 'FLOODLIGHT FIVES CHALLENGE LATE SHOW - 3/3 STARS'
 //   momentLine('THE FINAL', 1)   -> 'FLOODLIGHT FIVES MOMENTS THE FINAL - 1/3 STARS'
+//   dailyMomentLine('2026-12-31', 2, 5) -> 'FLOODLIGHT FIVES DAILY MOMENT 31 DEC - 2/3 STARS - 5 DAYS IN A ROW'
+//                                 (a streak under 2 days is left out)
 //     (stars are clamped to 0..3; a bad date leaves the date out)
 //   share(line) -> a Promise of 'shared' | 'copied' | 'cancelled' | 'failed'; it never throws
 //     and never rejects. Call it inside the user's own key press or tap (input.onActivate):
@@ -60,6 +62,14 @@ export function challengeLine(name, stars) {
 export function momentLine(name, stars) {
   const n = nameText(name);
   return NAME + ' MOMENTS ' + (n ? n + ' ' : '') + '- ' + starsText(stars);
+}
+
+// The day's Moment (src/moments/): its UTC date, the stars, and the day streak from 2 days up.
+export function dailyMomentLine(date, stars, streak) {
+  const d = dayText(date);
+  let n = Math.floor(Number(streak));
+  if (!(n >= 2)) n = 0;
+  return NAME + ' DAILY MOMENT ' + (d ? d + ' ' : '') + '- ' + starsText(stars) + (n ? ' - ' + n + ' DAYS IN A ROW' : '');
 }
 
 // A touch device: the share sheet is the natural way there. (Desktop browsers that have
