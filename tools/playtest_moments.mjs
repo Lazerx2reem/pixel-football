@@ -90,6 +90,7 @@ function makeRun(page, tag) {
       frozen: mo.frozen(), freeze: s.freeze, t: s.t, over: s.over, why: s.why, stars: s.stars, pt: s.pt, paused: u.paused, pauseIdx: u.pauseIdx,
       resSel: u.resSel, resOk: Array.from(u.resOk), newBest: u.newBest, shareMsg: u.shareMsg, hook: __pf.input.onActivate !== null,
       ballX: m.ball.x, ballY: m.ball.y, mtime: m.time, recorded: __pf.app.recorded, stored: localStorage.getItem('floodlight-fives.moments.v1'),
+      today: u.today, daily: u.daily ? u.daily.title : null, dayStars: u.dayStars, dayStreak: u.dayStreak, isDaily: u.isDaily, streakUp: u.streakUp,
     };
   });
   return R;
@@ -129,6 +130,13 @@ function fakeShare() {
 async function main(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   await ctx.addInitScript(() => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; });
+  // The day is fixed (noon UTC on 30 Dec 2026: the day's Moment is BREAKAWAY) and the clock still
+  // runs; window.__day moves it on by whole days.
+  await ctx.addInitScript(() => {
+    const base = Date.UTC(2026, 11, 30, 12), t0 = performance.now();
+    window.__day = 0;
+    Date.now = () => base + window.__day * 86400000 + (performance.now() - t0);
+  });
   const page = await ctx.newPage();
   const errors = [], badRequests = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -349,6 +357,65 @@ async function main(browser) {
       `best window ${f1(best)} B/frame (pass under 32); src/moments/ at best ${mom} B`);
   }
 
+  // ---- the day's Moment ------------------------------------------------------------------------------
+  {
+    const toDay = async () => { for (let i = 0; i < 12 && (await R.st()).sel !== -1; i++) await R.press('ArrowUp'); };
+    await page.evaluate(() => { __pf.toMoments(0); });
+    await R.frames(3);
+    await R.press('Escape');                     // (toMoments(0) opens ONE ON ONE's brief: back to the list, on its row)
+    const a0 = await R.st();
+    await R.press('ArrowUp');
+    const a1 = await R.st();
+    const lt = await R.texts();
+    await R.pal('daily-list');
+    await R.press('ArrowUp');
+    const a2 = await R.st();
+    await R.press('ArrowDown');
+    const a3 = await R.st();
+    check('the day\'s Moment is the row above the story (DAILY - 30 DEC, BREAKAWAY, NEW, no stars): UP from ONE ON ONE selects it, UP again wraps to THE FINAL, DOWN comes back',
+      a0.screen === 'list' && a0.sel === 0 && a1.sel === -1 && a2.sel === N - 1 && a3.sel === -1 && a1.today === '2026-12-30' && a1.daily === 'BREAKAWAY' && a1.dayStars === 0 && a1.dayStreak === 0 &&
+      ['DAILY - 30 DEC', 'BREAKAWAY', 'NEW', 'ONE NEW MOMENT A DAY, THE SAME FOR EVERYONE. START A STREAK.'].every((w) => lt.includes(w)), `sel ${a0.sel} ${a1.sel} ${a2.sel} ${a3.sel}, ${a1.today} ${a1.daily}`);
+    await R.press('Enter');
+    const b0 = await R.st();
+    const bt2 = await R.texts();
+    await R.pal('daily-brief');
+    check('its brief: the date, TODAY - BREAKAWAY, two story lines, three targets, NO STAR YET, DAY STREAK 0, new at midnight UTC',
+      b0.screen === 'brief' && b0.sel === -1 && ['DAILY - 30 DEC', 'TODAY - BREAKAWAY', 'SCORE', 'NO STAR YET', 'DAY STREAK', 'A NEW ONE EVERY DAY AT MIDNIGHT UTC, THE SAME FOR EVERYONE', 'ENTER - PLAY'].every((w) => bt2.includes(w)),
+      bt2.slice(0, 200));
+    await R.press('Enter');
+    const p0 = await R.st();
+    const w = await page.evaluate(goalNow);
+    const r0 = await R.st();
+    const rt2 = await R.texts();
+    await R.pal('daily-result');
+    const st0 = JSON.parse(r0.stored);
+    check('played and won: a star or more, DAY STREAK 1 on the result, no NEXT (RETRY, SHARE and LIST usable), the day stored beside the story\'s stars, nothing in the records',
+      p0.app === MATCH_SCREEN && p0.moment === 'daily' && p0.isDaily && w.over && w.stars > 0 && r0.streakUp && r0.dayStreak === 1 && r0.dayStars === w.stars && r0.resOk.join('') === '0111' &&
+      rt2.includes('DAY STREAK') && rt2.includes('DAILY - 30 DEC') && st0.daily && st0.daily.last === '2026-12-30' && st0.daily.stars === w.stars && st0.daily.streak === 1 && st0.daily.best === 1 &&
+      st0.stars['one-on-one'] === 3 && JSON.stringify(await page.evaluate(() => __pf.records())) === rec0, `stars ${w.stars}, rows ${r0.resOk.join('')}, stored ${r0.stored}`);
+    await page.evaluate(() => { __pf.toMoments(-1); });
+    await R.frames(3);
+    const c0 = await R.st();
+    const ct = await R.texts();
+    check('back on the list: the day\'s row still selected, its stars shown, NEW gone, the streak under the list; the story\'s total unchanged',
+      c0.screen === 'list' && c0.sel === -1 && c0.dayStars === w.stars && !ct.split(' | ').includes('NEW') && ct.includes('DAY STREAK: 1 - YOUR LONGEST: 1. A NEW MOMENT EVERY DAY.') && c0.total === a0.total, ct.slice(0, 160));
+    // the next day: another Moment, NEW again, the streak still standing; a day missed ends it
+    await page.evaluate(() => { window.__day = 1; __pf.toMoments(-1); });
+    await R.frames(3);
+    const n1 = await R.st();
+    const nt1 = await R.texts();
+    await R.pal('daily-next-day');
+    await page.evaluate(() => { window.__day = 3; __pf.toMoments(-1); });
+    await R.frames(3);
+    const n3 = await R.st();
+    check('the next day (31 Dec): another Moment (PICKPOCKET), NEW, no stars, the streak still 1; two days later it is gone and the longest stays stored',
+      n1.today === '2026-12-31' && n1.daily === 'PICKPOCKET' && n1.dayStars === 0 && n1.dayStreak === 1 && nt1.includes('DAILY - 31 DEC') && nt1.split(' | ').includes('NEW') &&
+      n3.today === '2027-01-02' && n3.dayStars === 0 && n3.dayStreak === 0 && JSON.parse(n3.stored).daily.best === 1, `${n1.today} ${n1.daily} streak ${n1.dayStreak}; ${n3.today} streak ${n3.dayStreak}`);
+    await page.evaluate(() => { window.__day = 0; __pf.toMoments(-1); });
+    await R.frames(3);
+    await toDay();
+  }
+
   // ---- the best stars survive a reload ---------------------------------------------------------------
   const before = (await R.st()).best.join('');
   await page.goto(URL);
@@ -403,8 +470,9 @@ async function phone(browser) {
   await tap(await at(160, 90));
   await page.evaluate(() => { __pf.toMoments(-1); });
   await R.frames(3);
+  // (the rows: the day's Moment, then the eleven; ONE ON ONE is the selected one)
   const rows = (await hits()).filter((h) => h.kind === 0);
-  await tap(await mid(rows[0]));
+  await tap(await mid(rows.find((h) => h.sel) || rows[1]));
   const b1 = await R.st();
   await R.pal('brief-touch');
   const play = (await hits()).find((h) => h.kind === 3 && h.a === 4);
@@ -420,7 +488,7 @@ async function phone(browser) {
   const p2 = await R.st();
   const fresh = await page.evaluate(() => __pf.match !== window.__m0);
   check('a phone: a tap on the selected first row opens its brief, ENTER - PLAY tapped plays (the touch controls on the pitch), RETRY tapped on the result plays again',
-    rows.length === N && b1.screen === 'brief' && !!play && p1.app === MATCH_SCREEN && p1.moment === 'one-on-one' && mode && !!rt && fresh && p2.app === MATCH_SCREEN && !p2.over,
+    rows.length === N + 1 && rows[1].sel === 1 && b1.screen === 'brief' && !!play && p1.app === MATCH_SCREEN && p1.moment === 'one-on-one' && mode && !!rt && fresh && p2.app === MATCH_SCREEN && !p2.over,
     `rows ${rows.length}, ${b1.screen}, play ${!!play}, ${p1.app}, retry ${!!rt}/${fresh}`);
   const bad = R.pals.filter((p) => p.off > 0 || !p.sizeOk);
   const hb = R.hud.filter((h) => h.issues.length);
