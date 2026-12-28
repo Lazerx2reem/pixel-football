@@ -11,7 +11,7 @@ import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
 import { createMatch, stepMatch, makeInputSlot, matchOver, padContext, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
-import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, setTitleRows, hitClear, setTouchUi,
+import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, setTitleRows, hitClear, setTouchUi, setPadUi,
   SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint, drawPossession, drawKeeper } from './ui.js';
 import { createPossession, trackPossession, createKeeperWatch, trackKeeper } from './possession.js';
 import { Touch, TOUCH } from './touch.js';
@@ -1987,6 +1987,7 @@ async function boot() {
     input.pollPads();
     touch.update(tm);
     setTouchUi(touch.visible);
+    setPadUi(input.lastPad === true && !touch.visible);      // the menus' key hints name a pad's buttons
     trainingUi.ui.touch = touch.visible ? (touch.bars ? 1 : 2) : 0;
     momentsUi.ui.touch = trainingUi.ui.touch;
     handleUi();
