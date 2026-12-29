@@ -97,6 +97,11 @@ that confirms does not also shoot when play goes on.
     menu it carries on with the match (that press is not a shot). A or START confirms. B starts
     to count 0.4 s after a menu appears, so a shot pressed at the final whistle does not leave
     the result.
+  - **The hints follow the controller.** Once you press a button on it, the key hints on the
+    screens name its buttons: `ENTER - NEXT   ESC - BACK` reads `A - NEXT   B - BACK`, and the
+    title shows the pad's buttons instead of player 1's keys. A key press brings the keyboard's
+    words back. SHARE and IMPORT still say ENTER: a browser lets only a key press or a tap do
+    those.
 - **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
   - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
     shot). A slow, high lob that comes down just under the bar where you aim. It beats a
