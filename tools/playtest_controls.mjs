@@ -679,6 +679,14 @@ async function runSuite(browser) {
       padT.hint && padT.open && padT.row === 1 && padT.closed && padT.screen === 1, JSON.stringify(padT));
     await page.evaluate(() => __pf.title());
     await R.frames(2);
+    // the pad was the last device used: the title shows its buttons; a key press brings player 1's keys back
+    const tp = (await R.texts()).split('|');
+    await R.press('ArrowDown');
+    await R.press('ArrowUp');
+    const tk = (await R.texts()).split('|');
+    check("after a pad's press the title shows the pad's buttons, and a key press brings player 1's keys back",
+      tp.includes('STICK MOVE - A PASS - LB SWITCH') && tp.includes('B SHOOT - RT SPRINT - X CHIP/TACKLE') && !tp.includes('WASD/ARROWS MOVE - SPACE PASS/SWITCH') &&
+      tk.includes('WASD/ARROWS MOVE - SPACE PASS/SWITCH') && !tk.includes('STICK MOVE - A PASS - LB SWITCH'), tp.slice(-4).join('|') + ' -> ' + tk.slice(-4).join('|'));
   }
 
   // ---- the CONTROLS screen ---------------------------------------------------------------------
