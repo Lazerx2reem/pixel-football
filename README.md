@@ -605,7 +605,7 @@ does not restart it), `Esc` goes back. Bests are kept with the records
 final, in eleven short scenes of 10 to 14 seconds (three chapters: THE PARK, THE CLUB, THE
 FINAL). Each is about one idea: beat the last defender, a one-two, win it back, chip
 the keeper, curl it round a defender, a through-ball, a two-on-one, a long shot, hold out, the
-last kick, the penalty. The list shows each scene's best stars and the total (STARS n/36); a
+last kick, the penalty. The list shows each scene's best stars and the total (STARS n/33); a
 star in a scene opens the next. `Enter` shows the brief: two lines of story, the three targets
 and how to do it. `Enter` again plays: the picture holds for 0.6 s (READY?), then go. The
 targets stay in the top left corner and the seconds left at the top.
@@ -616,6 +616,17 @@ stars and which targets were met, then NEXT (the next scene's brief; selected wh
 star), RETRY (selected otherwise), SHARE (with a star or more, as for challenges) and LIST. `R`
 starts the scene again at any time, unless you have bound R to something in CONTROLS. Moments
 never count as matches in the records.
+
+**The day's Moment** is the row above the story (DAILY - 31 DEC and what it is): one scene
+a day, new at midnight UTC and the same for everyone on that day. It is made from the date: one
+of the story's ideas, with the clubs (KIPPS is on loan), the side of the pitch, the places, the
+seconds, the level and some of the targets drawn for the day. It is always open, and you can
+play it as often as you like; the day's best stars are kept until the next day's Moment (NEW
+marks a day with no star yet). A star on each day in a row builds a **day streak**, shown under
+the list, in the brief and on the result; a day without a star ends it, and your longest streak
+is kept. The day's stars are not part of the 33. Its result has no NEXT, and SHARE sends the
+day, the stars and the streak (`FLOODLIGHT FIVES DAILY MOMENT 31 DEC - 2/3 STARS - 5 DAYS IN A
+ROW`). The streak is stored with the Moments' stars and moves with them in a save file.
 
 ## Challenges
 
@@ -913,9 +924,9 @@ src/
     logic.js     the scenarios as data, the daily from the UTC date, the match options, the stars (pure, runs under Node)
     ui.js        the list, the brief, pause, result and records
     screens.js   drawing: the list, the brief, the target line, the pause and result panels
-  moments/       the title's MOMENTS: eleven story scenes
-    logic.js     the scenes as data, placing the players, watching the match, the stars (pure, runs under Node)
-    save.js      the best stars (floodlight-fives.moments.v1)
+  moments/       the title's MOMENTS: eleven story scenes and the day's Moment
+    logic.js     the scenes as data, the day's scene from the UTC date, placing the players, watching the match, the stars (pure, runs under Node)
+    save.js      the best stars, the day's stars and the day streak (floodlight-fives.moments.v1)
     ui.js        the list, the brief, a scene's pause and result, SHARE
     screens.js   drawing: the list, the brief, the scene's HUD and panels
 server/          online play's server (npm run server; not part of the cached app)
@@ -1032,8 +1043,8 @@ npm run test:training            # training logic: tutorial steps, drill scoring
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
 npm run test:challenge           # challenge logic and the CPU bot's star rates, about 40 seconds
 npm run test:challenge-ui        # CHALLENGES in headless Chromium: list, brief, a challenge, result, daily
-npm run test:moments             # Moments: every scene played by scripted players, the judge, locks, the save (Node, under a second)
-npm run test:moments-ui          # MOMENTS in headless Chromium: list, lock, brief, scenes, retry, result, share, a phone (under a minute)
+npm run test:moments             # Moments: every scene and 1100 days of the day's Moment played by scripted players, the judge, locks, the save, the streak (Node, about 5 s)
+npm run test:moments-ui          # MOMENTS in headless Chromium: list, lock, brief, scenes, retry, result, share, the day's Moment, a phone (under a minute)
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
