@@ -99,7 +99,7 @@ export function drawMomentsBrief(r, u) {
   label(r, LEVEL_LABEL[sc.level], 262, y, LEVEL_TINT[sc.level], 1);
   y += 11;
   info(r, 'TIME', y);
-  label(r, sc.pen ? sc.secs + ' SECONDS TO TAKE IT' : sc.secs + ' SECONDS', B_VX, y, C.WHITE, 1);
+  label(r, sc.pen ? sc.secs + ' S TO TAKE IT' : sc.secs + ' SECONDS', B_VX, y, C.WHITE, 1);   // (the long words ran into PITCH at 220)
   label(r, 'PITCH', 220, y, C.STEEL, 1);
   label(r, sc.time, 262, y, C.WHITE, 1);
   hline(r, 20, 102, SW - 40, C.NAVY);

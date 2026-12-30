@@ -26,6 +26,7 @@ jobs:
           - { suite: playtest_challenge, os: ubuntu-latest }
           - { suite: playtest_controls, os: macos-latest }
           - { suite: playtest_extras, os: ubuntu-latest }
+          - { suite: playtest_moments, os: ubuntu-latest }
           - { suite: playtest_music, os: ubuntu-latest }
           - { suite: playtest_pwa, os: ubuntu-latest }
           - { suite: playtest_saves, os: ubuntu-latest }
