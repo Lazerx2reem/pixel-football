@@ -23,10 +23,10 @@ Changing the keys). The gamepad buttons and the touch controls are fixed.
 | | 1 player | 2 players (versus or together): player 1 | 2 players: player 2 | Gamepad |
 |---|---|---|---|---|
 | Move | `W` `A` `S` `D` or the arrow keys | `W` `A` `S` `D` | Arrow keys | Left stick or d-pad |
-| Pass / switch player | `Space` or `C` | `Space` or `C` | `,` | A |
-| Shoot (hold to charge) | `Enter`, `J` or `V` | `J` or `V` | `.` | X or B |
-| Sprint / slide tackle | `Shift` (either), `K` or `B` | left `Shift`, `K` or `B` | `/` or right `Shift` | Bumpers or right trigger |
-| Skill (see Skill moves) | `L` | `L` | `;` | Y |
+| Pass / switch player | `Space` or `C` | `Space` or `C` | `,` | A passes, LB switches player |
+| Shoot (hold to charge) | `Enter`, `J` or `V` | `J` or `V` | `.` | B |
+| Sprint / slide tackle | `Shift` (either), `K` or `B` | left `Shift`, `K` or `B` | `/` or right `Shift` | Right trigger sprints; X slide tackles when defending |
+| Skill (see Skill moves) | `L` | `L` | `;` | RB; attacking, X is the chip and Y the through-ball in one button |
 
 "1 player" is every match with one player at the keyboard: 1 PLAYER, career, the SUMMER CUP,
 training and online. `Enter` still confirms on the pause, half-time and result panels: a
@@ -72,8 +72,27 @@ that confirms does not also shoot when play goes on.
   for each of you on your own and never take your partner's player. The camera follows
   whichever of you has the ball, else the point between you. In a shoot-out you take the
   kicks and keep goal in turn: player 1 first, then player 2.
-- **Gamepad Y is now SKILL.** It used to be a sprint button; sprint is on the bumpers and
-  the right trigger.
+- **On a gamepad** there are two sets of buttons, and the ball picks the one in use. You are
+  **attacking** from the moment your side has the ball, and **defending** from the moment the
+  other side has it. A ball running loose belongs to whoever touched it last.
+
+  | | Attacking | Defending |
+  |---|---|---|
+  | A | pass | - |
+  | B | shoot (hold to charge) | - |
+  | X | the chip: hold to charge, let go to play it | slide tackle |
+  | Y | the through-ball: point at your team-mate and press | RUSH KEEPER while held |
+  | LB | switch player (while a pass is on its way) | switch player |
+  | RT | sprint | sprint |
+  | RB | SKILL: tap for the one-two | SKILL: RUSH KEEPER while held |
+
+  - **A never switches player and LB never passes.** (In a career Pro match A still calls for
+    the ball.)
+  - **RT only sprints.** The slide tackle is X: press it within about a stride and a half of
+    the ball (30 px). Further away it does nothing.
+  - A button keeps the meaning it had when you pressed it: X held from a tackle does not
+    turn into a chip when you win the ball. Let go and press again.
+  - RB with B or A still plays the chip or the through-ball, as SKILL does on the keyboard.
 - **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
   - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
     shot). A slow, high lob that comes down just under the bar where you aim. It beats a
