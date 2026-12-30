@@ -106,7 +106,7 @@ export function drawPick(r, u) {
     label(r, POS3[p.pos], bx + 84, 191, C.PALE, 1);
     labelR(r, String(overall(p)), bx + 126, 191, attrTint(overall(p)));
   }
-  footer(r, u, (teams ? 'ENTER - EDIT' : 'ENTER - PICK') + '   UP/DOWN - CHOOSE', online ? 'ESC - LEAVE' : !teams && u.role === 1 ? 'ESC - BACK' : 'ESC - TITLE');
+  footer(r, u, (teams ? 'ENTER - EDIT' : 'ENTER - PICK') + '   UP/DOWN - CHOOSE', online ? 'ESC - LEAVE' : teams || u.role === 1 ? 'ESC - BACK' : 'ESC - TITLE');
 }
 
 // ---- vs -------------------------------------------------------------------------------------

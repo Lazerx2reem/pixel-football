@@ -53,9 +53,11 @@ const TEXT_KEY = /^[A-Za-z '-]$/;
 const TEXT_CODE = /^Key[A-Z]$/;
 
 // UI actions. TEAM: T (and a pad's BACK) in a match opens the pause menu on TACTIC (src/main.js);
-// the scanlines and vignette it used to toggle are the SETTINGS row SCREEN EFFECTS.
-export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, TEAM: 8, FULL: 9, DEBUG: 10, QUIT: 11 };
-const NUI = 12;
+// the scanlines and vignette it used to toggle are the SETTINGS row SCREEN EFFECTS. RETRY: R,
+// only while no player's binding uses it (a Moments scene starts again, src/moments/ui.js).
+export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, TEAM: 8, FULL: 9, DEBUG: 10, QUIT: 11, RETRY: 12 };
+const NUI = 13;
+const K_R = CODE.get('KeyR');
 
 // Gamepad (standard mapping) buttons. A pad has two sets of buttons, and the ball picks the one
 // in use (_mergeGamepad asks padCtx):
@@ -65,6 +67,8 @@ const NUI = 12;
 //   both                                 LB switch player, RT sprint, RB SKILL (the one-two,
 //                                        RUSH KEEPER).
 // A never switches player, LB never passes, RT never tackles.
+// In a menu (padMenu) B is BACK, as ESC is: a step back, and the pause menu closes. That press is
+// not a shot when play goes on: B counts as SHOOT again once let go (bStale).
 const PAD_OWN = 1, PAD_SWITCH = 2, PAD_DEFEND = 4;   // padCtx bits (src/sim/match.js PADCTX)
 const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DU: 12, DD: 13, DL: 14, DR: 15 };
 const DEAD = 0.28;
@@ -84,6 +88,8 @@ export class Input {
     // (src/main.js sets it: padContext of the match on screen). null: no match to ask (A is the
     // PASS press as a key's is, LB does nothing, X is SHOOT).
     this.padCtx = null;
+    // A menu is up, not live play (src/main.js sets it every frame, before pollPads): B is BACK.
+    this.padMenu = false;
     this.onFirstInput = null;               // called on any key / pointer / pad press
     this.anyPressed = false;
     // The last press came from a pad (false: the keyboard). The tutorial's prompts and a goal
@@ -221,7 +227,7 @@ export class Input {
       passLatch: false, shootLatch: false, sprintLatch: false, skillLatch: false,
       lobLatch: false, thruLatch: false, swLatch: false, lobDef: false, thruDef: false,
       prev: new Uint8Array(17), navX: 0, navY: 0,
-      held: new Uint8Array(NPADB), aStale: false };
+      held: new Uint8Array(NPADB), aStale: false, bStale: false };
   }
 
   _first() {
@@ -245,7 +251,7 @@ export class Input {
       case K.F: u[UI.FULL] = 1; break;
       case K.Q: u[UI.QUIT] = 1; break;
       case K.BACKQUOTE: u[UI.DEBUG] = 1; break;
-      default: break;
+      default: if (k === K_R && this.bind.indexOf(K_R) < 0) u[UI.RETRY] = 1; break;
     }
   }
 
@@ -278,7 +284,13 @@ export class Input {
       if (dl) x = -1; else if (dr) x = 1;
       if (du) y = -1; else if (dd) y = 1;
       s.mx = x; s.my = y;
-      const pass = b[GP.A].pressed, shoot = b[GP.B].pressed, sprint = b[GP.RT].pressed, skill = b[GP.RB].pressed;
+      // B in a menu: BACK and PAUSE, as ESC (a step back; the pause menu and a paused drill go on).
+      // Held on, it is not SHOOT until let go.
+      const bDown = b[GP.B].pressed;
+      if (!bDown) s.bStale = false;
+      else if (!s.prev[GP.B] && this.padMenu) { s.bStale = true; this.ui[UI.BACK] = 1; this.ui[UI.PAUSE] = 1; this._first(); }
+      s.prev[GP.B] = bDown ? 1 : 0;
+      const pass = b[GP.A].pressed, shoot = bDown && !s.bStale, sprint = b[GP.RT].pressed, skill = b[GP.RB].pressed;
       const lob = b[GP.X].pressed, thru = b[GP.Y].pressed, sw = b[GP.LB].pressed;
       if (pass && !s.pass) s.passLatch = true;
       if (shoot && !s.shoot) s.shootLatch = true;

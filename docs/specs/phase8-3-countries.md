@@ -20,7 +20,7 @@ Argentina, Brazil, England, France, Germany, Italy, Spain, Portugal, Netherlands
 - Ids 16-31 and league 2 in `src/teams/data.js`. Career code (ids 0-7) untouched. The TEAMS save stays 16 clubs, byte for byte: anything that reads edits for an id of 16 or more gets the defaults.
 - `src/tournament/logic.js` keeps working in 0-15 with a base id per cup, so the saved format does not change: an existing SUMMER CUP save loads as it is. The Nations Cup has its own key, `floodlight-fives.nations.v1`, with the same strict decoder, and a row in `src/saves.js`.
 - The daily challenge and the twelve challenges keep drawing from ids 0-15: the same date gives the same daily as before (check it).
-- Online: `PROTOCOL` 3 -> 4. Both sides check that ids are in range.
+- Online: `PROTOCOL` up by one (4 -> 5: the keepers of v32, docs/specs/keeper-long-shots.md, took 3 -> 4). Both sides check that ids are in range.
 - `src/sim/` is not touched.
 
 ## Checks

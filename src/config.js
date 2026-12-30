@@ -122,6 +122,18 @@ export const KEEPER = {
   lobLine: 3,
   lobRead: 0.45,
   backMul: 0.5,
+  // An incoming shot (ai.js shotThink; docs/specs/keeper-long-shots.md): he stays on his feet when
+  // he can run to where it crosses before it gets there (his reach on foot counts his catch
+  // radius less feetSpare px); else he dives once it is diveLead s from him, the dive only as
+  // long as the gap.
+  feetSpare: 2,
+  diveLead: 0.28,
+  // ...and a shot struck from further away is easier to hold (match.js keeperTouch): his save
+  // chance gains farHands x (the shooter's distance from him - farFrom) / (farTo - farFrom),
+  // 0 to farHands.
+  farHands: 0.27,
+  farFrom: 100,
+  farTo: 170,
 };
 
 // ---- Ball -------------------------------------------------------------------

@@ -12,8 +12,8 @@ python3 -m http.server 8080
 ```
 
 Any static file server works. Opening `index.html` straight from disk does not, because
-browsers block ES modules on `file://`. To play a friend on another computer, use **EXTRAS →
-ONLINE** (see Online).
+browsers block ES modules on `file://`. To play a friend on another computer, use **ONLINE**
+on the title screen (see Online).
 
 ## Controls
 
@@ -93,6 +93,10 @@ that confirms does not also shoot when play goes on.
   - A button keeps the meaning it had when you pressed it: X held from a tackle does not
     turn into a chip when you win the ball. Let go and press again.
   - RB with B or A still plays the chip or the through-ball, as SKILL does on the keyboard.
+  - **In the menus B goes back**, as `Esc` does: a step back on every screen, and on the pause
+    menu it carries on with the match (that press is not a shot). A or START confirms. B starts
+    to count 0.4 s after a menu appears, so a shot pressed at the final whistle does not leave
+    the result.
 - **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
   - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
     shot). A slow, high lob that comes down just under the bar where you aim. It beats a
@@ -119,6 +123,12 @@ that confirms does not also shoot when play goes on.
   goal, the keeper leaves his line to narrow the angle, further the closer the carrier gets,
   and goes for the ball when he is close. A better keeper times it better. That is when a
   chip works.
+- **Keepers and long shots** (every keeper, yours and the CPU's, online too): a keeper stays
+  on his feet when he can get across to a shot in time. He dives only when running is not
+  enough, late, and only as far as he needs to, so he is not left lying on the ground as the
+  ball goes past. He reads a curling shot to where it will really cross, and a shot from far
+  out gives him time, so he holds it more easily than one from close in. A hard shot from
+  close in can still beat him before he has time to react.
 - **Penalty shoot-outs** (a level career cup tie, or a drawn friendly with **SETTINGS →
   SHOOT-OUTS: ON**): five kicks each, alternating, then sudden death, all at one goal.
   Taking a kick: `↑` `↓` aim (the yellow mark on the goal line), hold **shoot** to charge
@@ -487,11 +497,11 @@ from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
   (player 1's), `→` player 2's in 2-player mode; `↑` `↓` reach the WEATHER, TIME and PITCH rows.
 - **Rematch** on the result screen keeps the clubs and the sides.
 
-**EXTRAS** on the title screen opens TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS,
-SETTINGS and SAVES (see above and below). CHALLENGES is greyed out: it comes in a later
-update.
+**EXTRAS** on the title screen opens TRAINING, CHALLENGES, TEAMS, RECORDS,
+ACHIEVEMENTS, SETTINGS and SAVES (see above and below).
 
-**TEAMS** on the title screen opens the same picker; `Enter` on a club opens its squad:
+**EXTRAS → TEAMS** opens the same picker (`Esc` goes back to EXTRAS); `Enter` on a club opens
+its squad:
 
 - The five (in slot order) and the bench. `Enter` marks a player, `Enter` on another
   swaps them. Putting an outfielder in goal (or a keeper outfield) asks first.
@@ -589,6 +599,24 @@ does not restart it), `Esc` goes back. Bests are kept with the records
 - **PENALTY PRACTICE.** Ten kicks to take and ten to save, in turn, against the CPU. Score:
   goals plus saves.
 
+## Moments
+
+**MOMENTS** on the title screen tells one player's rise, K. KIPPS's, from a park pitch to a cup
+final, in eleven short scenes of 10 to 14 seconds (three chapters: THE PARK, THE CLUB, THE
+FINAL). Each is about one idea: beat the last defender, a one-two, win it back, chip
+the keeper, curl it round a defender, a through-ball, a two-on-one, a long shot, hold out, the
+last kick, the penalty. The list shows each scene's best stars and the total (STARS n/36); a
+star in a scene opens the next. `Enter` shows the brief: two lines of story, the three targets
+and how to do it. `Enter` again plays: the picture holds for 0.6 s (READY?), then go. The
+targets stay in the top left corner and the seconds left at the top.
+
+A scene ends on a goal, when they have had the ball for 0.7 s, when their keeper holds it, when
+the ball goes out, 2 s after a shot that nobody picks up, or at time up. The result shows the
+stars and which targets were met, then NEXT (the next scene's brief; selected when you won a
+star), RETRY (selected otherwise), SHARE (with a star or more, as for challenges) and LIST. `R`
+starts the scene again at any time, unless you have bound R to something in CONTROLS. Moments
+never count as matches in the records.
+
 ## Challenges
 
 **EXTRAS → CHALLENGES** lists match scenarios to win for 1 to 3 stars, each with your best
@@ -599,6 +627,19 @@ plays it as a 1 PLAYER match. A line under the scoreboard shows the stars you ha
 ended now and the next target (WIN BY 2 FOR 3 STARS). `Esc` pauses (RESUME, RETRY, QUIT TO
 CHALLENGES). At the end a panel shows the stars won (NEW BEST! when you beat your best):
 `Enter` retries, `Esc` goes back to the list.
+
+**Sharing a result.** With a star or more the panel has a SHARE row under RETRY: `↓` then
+`Enter`, or tap SHARE. On a phone it opens the phone's share sheet; on a computer it copies a
+line and the game's address, ready to paste to a friend (COPIED - PASTE IT TO A FRIEND):
+
+```
+FLOODLIGHT FIVES DAILY 17 DEC - 2/3 STARS
+https://lazerx2reem.github.io/pixel-football/
+```
+
+The game sends nothing itself, and the text holds only the result and the address: no names,
+ids or tracking. A browser allows sharing only from a key press or a tap, so a pad's A on SHARE
+says PRESS ENTER OR TAP TO SHARE.
 
 Stars build on each other: 3 stars means the first two targets were met as well. Every
 target is read from the final score, the starting score, your chipped goals and a shoot-out,
@@ -632,7 +673,7 @@ and CHALLENGER. Your club edits (names, codes, line-ups) are used in the challen
 
 ## SUMMER CUP
 
-Pick **TOURNAMENT** on the title screen (between CAREER and TEAMS). The SUMMER CUP is the
+Pick **TOURNAMENT** on the title screen (between CAREER and EXTRAS). The SUMMER CUP is the
 16 clubs of 1 player / 2 players (with your TEAMS edits) in four groups of four, then
 quarter-finals, semi-finals and a final. One cup is saved in the browser (localStorage,
 `floodlight-fives.tournament.v1`) after every match and every round; CONTINUE picks it up,
@@ -666,9 +707,9 @@ Two people on two devices (computers, tablets or phones) can play each other fro
 website, with nothing to install or run: in different homes, or on the same Wi-Fi. The two
 games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay)).
 
-1. One of you opens the game and picks **EXTRAS → ONLINE → HOST A MATCH**, and gets a
+1. One of you opens the game and picks **ONLINE → HOST A MATCH**, and gets a
    four-letter code. The screen also shows the game's address, for the friend.
-2. The friend opens the same game on their own device, picks **EXTRAS → ONLINE → JOIN A
+2. The friend opens the same game on their own device, picks **ONLINE → JOIN A
    MATCH** and types the code.
 3. The host chooses the mode, and the friend's screen follows the choice:
    - **VERSUS**: the host picks a club, then the friend picks one, and you play each other.
@@ -800,6 +841,7 @@ src/
   config.js      every tunable: speeds, ball physics, AI profiles, camera, lighting, audio
   palette.js     the 32-colour palette (the only place colours are defined)
   main.js        boot, fixed-timestep loop, screens
+  titlemenu.js   the title screen's rows, in order, by id (pure)
   gl.js          WebGL2 helpers
   renderer.js    sprite batch, framebuffers, post-process and present shaders
   procgen.js     all art, drawn in code as palette indices; atlas layout; the cage pitch
@@ -818,10 +860,11 @@ src/
   commentary.js  the commentary ticker: every line built at kick-off, picked per event
   records.js     records and achievements: what counts, saving with a strict validator
   settings.js    the settings and their saving
+  share.js       sharing a result: the lines, the text, the share sheet or the clipboard
   replay.js      goal replays: a ring of the last 6 s of frames (the frame layout), playback
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
-  online/        online play (EXTRAS -> ONLINE): net.js the WebSocket to a relay (the page's
+  online/        online play (the title's ONLINE): net.js the WebSocket to a relay (the page's
                  own server, else the cloud relay) and the protocol check; rollback.js both
                  computers run the match (numbered inputs both ways, prediction, rollback and
                  re-simulation, the stall, time sync, state hashes and the host's resync);
@@ -870,6 +913,11 @@ src/
     logic.js     the scenarios as data, the daily from the UTC date, the match options, the stars (pure, runs under Node)
     ui.js        the list, the brief, pause, result and records
     screens.js   drawing: the list, the brief, the target line, the pause and result panels
+  moments/       the title's MOMENTS: eleven story scenes
+    logic.js     the scenes as data, placing the players, watching the match, the stars (pure, runs under Node)
+    save.js      the best stars (floodlight-fives.moments.v1)
+    ui.js        the list, the brief, a scene's pause and result, SHARE
+    screens.js   drawing: the list, the brief, the scene's HUD and panels
 server/          online play's server (npm run server; not part of the cached app)
   server.mjs     serves the game's files and pairs two players in rooms of 2 (4-letter codes)
   ws.mjs         a minimal WebSocket (RFC 6455): handshake, frames, masking, ping, close
@@ -880,6 +928,7 @@ relay/           the cloud relay: a Cloudflare Worker (not part of the cached ap
 assets/
   atlas.json     art override: where the generated players sit in atlas.png
   atlas.png      the generated players, eight kits
+  social.png     the link preview picture (1200x630; tools/make_social.mjs; not cached offline)
   ASSETS.md      asset log
 tools/
   playtest.mjs         headless browser acceptance test
@@ -892,6 +941,7 @@ tools/
   stamina_measure.mjs  fatigue over a full match by role, a sprinter and a mixed player (npm run measure:stamina)
   subs_measure.mjs     the CPU's substitutions in club 1P matches with a scripted human (npm run measure:subs)
   feel_measure.mjs     space on the ball and passing: a scripted human v each level, feel off / on (npm run measure:feel)
+  shot_measure.mjs     corner shots from 90 to 250 px against each keeper, and the long-shot targets (npm run measure:shots)
   career_test.mjs      career logic: rules, economy, saves, whole 5-season careers
   career_calibrate.mjs plays thousands of matches and checks the career model's bands
   career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
@@ -901,6 +951,7 @@ tools/
   rollback_modes.mjs   its match modes and seeded human-like inputs
   relay_test.mjs       the cloud relay under Node with fakes of the Workers runtime (npm run test:relay; --live <ws url>)
   online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
+  menu_rows.mjs        shared by the browser suites: the title's and EXTRAS' rows found by id, never by number
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
   teams_test.mjs       club teams logic: data rules, kits, edits, saves, match setup
@@ -920,6 +971,8 @@ tools/
   challenge_bot.mjs    the scripted human that play-tests the challenges headless
   playtest_challenge.mjs headless browser run through CHALLENGES: list, briefs, a challenge played, result, daily, taps
   make_icons.mjs       renders icons/ from the code-drawn art (Playwright)
+  make_social.mjs      renders assets/social.png, the link preview, from a frame of the game (Playwright)
+  share_test.mjs       sharing under Node: the lines, the text, every outcome of share() with fakes
   build_atlas.py       raw images -> palette-snapped atlas
   atlas_manifest.json  which raw images make which sprites, and the kit recolours
 ```
@@ -965,6 +1018,7 @@ npm run calibrate:pens           # shoot-out conversion and save rates, a few se
 npm run measure:fouls            # fouls and penalties per match (no bands), about a minute
 npm run measure:stamina          # fatigue over a full match by role (no bands), about 10 seconds
 npm run measure:subs             # the CPU's subs a match, their minute and the stamina of the man taken off (no bands), a few seconds
+npm run measure:shots            # corner shots from 90 to 250 px against each keeper: goals, where he is as the ball passes him, the spec's targets MET / MISSED
 npm run test:career-ui           # every career screen in headless Chromium, a few minutes
 npm run test:teams               # club teams logic
 npm run test:teams-ui            # the team screens and club matches in headless Chromium
@@ -978,6 +1032,8 @@ npm run test:training            # training logic: tutorial steps, drill scoring
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
 npm run test:challenge           # challenge logic and the CPU bot's star rates, about 40 seconds
 npm run test:challenge-ui        # CHALLENGES in headless Chromium: list, brief, a challenge, result, daily
+npm run test:moments             # Moments: every scene played by scripted players, the judge, locks, the save (Node, under a second)
+npm run test:moments-ui          # MOMENTS in headless Chromium: list, lock, brief, scenes, retry, result, share, a phone (under a minute)
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
@@ -987,15 +1043,17 @@ npm run test:snap                # online play's snapshots (co-op, shoot-outs, f
 npm run test:rollback            # online rollback: the state codec, two peers through a fake link, desync recovery, cost (Node, about a minute)
 npm run test:relay               # the cloud relay (relay/) under Node, no network, under a second
 npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
+npm run test:share               # sharing: the lines and every outcome of share() with fakes (Node, instant)
 npm run icons                    # re-render icons/ (only when the art changes)
+npm run social                   # re-render assets/social.png, the link preview (only when the art changes)
 ```
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`, 8165 `test:music`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`, 8165 `test:music`, 8167 `test:moments-ui`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/`, `.playtest/challenge/` and `.playtest/music/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/`, `.playtest/challenge/`, `.playtest/moments/` and `.playtest/music/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

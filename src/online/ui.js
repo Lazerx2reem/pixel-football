@@ -1,11 +1,11 @@
-// ONLINE (EXTRAS -> ONLINE; docs/specs/phase5-reach.md 5.2, docs/specs/phase6-9-online.md): the
+// ONLINE (the title's ONLINE row; docs/specs/phase5-reach.md 5.2, docs/specs/phase6-9-online.md): the
 // lobby before an online match.
 //
 //   createOnlineUi({ input, sfx, net }) -> {
 //     open(diff, weather)   the ONLINE menu (HOST / JOIN / BACK); diff: the title's difficulty
 //                           (the CPU-run players), weather: the WEATHER setting the match-up
 //                           starts on
-//     update()              once per frame on SCREEN.ONLINE -> null | 'extras' | 'title' |
+//     update()              once per frame on SCREEN.ONLINE -> null | 'title' |
 //                           { host: { home, away, weather, time, diff, cage, coop } }  (host: kick off)
 //                           { guest: <the host's start message> }          (guest: kick off)
 //     draw(r, clock)        once per frame on SCREEN.ONLINE
@@ -49,7 +49,7 @@ import { drawOnline } from './screens.js';
 export const ONLINE_ROWS = [
   { id: 'host', label: 'HOST A MATCH', help: 'GET A CODE AND GIVE IT TO YOUR FRIEND' },
   { id: 'join', label: 'JOIN A MATCH', help: 'TYPE THE CODE YOUR FRIEND\'S SCREEN SHOWS' },
-  { id: 'back', label: 'BACK', help: 'BACK TO EXTRAS' },
+  { id: 'back', label: 'BACK', help: 'BACK TO THE TITLE' },
 ];
 export const CODE_LEN = 4;
 const LEFT_TIME = 4;            // s on OPPONENT LEFT before the title
@@ -99,11 +99,11 @@ export function createOnlineUi(opts) {
   // ---- menu ---------------------------------------------------------------------------------
   function updMenu(k) {
     u.sel = step(u.sel, ONLINE_ROWS.length, k);
-    if (k.back) { blip(false); return 'extras'; }
+    if (k.back) { blip(false); return 'title'; }
     if (!k.ok) return null;
     blip(true);
     const id = ONLINE_ROWS[u.sel].id;
-    if (id === 'back') return 'extras';
+    if (id === 'back') return 'title';
     if (id === 'host') { u.guest = false; u.edits = T.loadEdits(opts.storage || null); net.host(); go('host'); }
     else { u.guest = true; u.code = ''; go('join'); }
     return null;

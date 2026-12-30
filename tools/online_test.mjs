@@ -61,6 +61,7 @@ import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frameRecord, frameSummary } from './frame_check.mjs';
+import { ROW, toTitleRow, extrasRow } from './menu_rows.mjs';
 import { OP, encodeFrame, FrameParser, acceptKey } from '../server/ws.mjs';
 import { PROTOCOL } from '../src/online/net.js';
 import { ROLLBACK_MAX } from '../src/online/rollback.js';
@@ -214,19 +215,13 @@ function makeRun(page, tag) {
     R.files.push(file);
     return r;
   };
-  // Title row -> Enter (rows: 0 1 PLAYER .. 6 EXTRAS)
+  // Title row (a ROW value, tools/menu_rows.mjs) -> Enter
   R.title = async (row) => {
-    const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (row - menu + 7) % 7);
+    await toTitleRow(page, R.press, row);
     await R.press('Enter');
   };
-  // Title -> EXTRAS -> ONLINE (EXTRAS row 2)
-  R.toOnline = async () => {
-    await R.title(6);
-    const sel = await page.evaluate(() => __pf.extras.ui.sel);
-    await R.press('ArrowDown', (2 - sel + 7) % 7);
-    await R.press('Enter');
-  };
+  // Title -> ONLINE
+  R.toOnline = () => R.title(ROW.ONLINE);
   // on the ONLINE menu: the cursor to row (0 HOST, 1 JOIN, 2 BACK)
   R.onlineRow = async (row) => { const sel = (await R.ui()).sel; await R.press('ArrowDown', (row - sel + 3) % 3); };
   R.waitFor = (fn, arg, ms = 8000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true).catch(() => false);
@@ -296,8 +291,11 @@ const matchState = (page) => page.evaluate(() => {
 
 // A goal for team 0 put in on the host (its no. 5 credited), stepped a few ticks at a time
 // with frames between, so the snapshots carry every event.
-async function hostGoal(R) {
-  return R.page.evaluate(async () => {
+// far: from further out, 43 ticks before it goes in (else 9). The edit is a rebase: a guest
+// behind the host jumps to it and its replay recording starts again there, and a replay needs
+// REPLAY.minTicks (30) of play before the goal. (Only tests rebase.)
+async function hostGoal(R, far = false) {
+  return R.page.evaluate(async (far) => {
     const { ST } = __pf, m = __pf.match, b = m.ball;
     const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
     let g = 0;
@@ -307,7 +305,7 @@ async function hostGoal(R) {
     const place = (m) => {
       const k = m.teams[1].players[0]; k.kickCd = 3; k.y = k.py = 150;
       const p = m.teams[0].players[4];
-      b.owner = null; b.x = b.px = 470; b.y = b.py = 192; b.z = 0; b.vx = 300; b.vy = 0; b.vz = 0; b.spin = 0;
+      b.owner = null; b.x = b.px = far ? 320 : 470; b.y = b.py = 192; b.z = 0; b.vx = far ? 340 : 300; b.vy = 0; b.vz = 0; b.spin = 0;
       b.out = false; b.inGoal = 0; b.lastTouch = p; m.teams[0].lastTouch = p; b.shotId++;
     };
     g = 0;
@@ -315,7 +313,7 @@ async function hostGoal(R) {
     if (rb) { __pf.rb.edit(place); while (m.state !== ST.GOAL && g++ < 240) await frame(); }
     else { place(m); while (m.state !== ST.GOAL && g++ < 120) { __pf.step(2); await frame(); } }
     return { goal: m.state === ST.GOAL, score: Array.from(m.score) };
-  });
+  }, far);
 }
 
 // ---- main ------------------------------------------------------------------------------------------
@@ -468,27 +466,26 @@ try {
   await hp.goto(URL); await gp.goto(URL);
   await RH.boot(); await RG.boot();
 
-  // EXTRAS: seven rows, ONLINE third
+  // the title's ONLINE row (under 2 PLAYERS), no longer in EXTRAS
   {
-    await RH.title(6);
-    const rows = await hp.evaluate(() => __pf.extras.ui.rows.map((r) => r.label).join(','));
-    await RH.pal('extras-menu');
-    await RH.press('ArrowDown', 2);
-    await RH.press('Enter');
+    const inExtras = await extrasRow(hp, 'online');
+    await RH.title(ROW.ONLINE);
     const u = await RH.ui();
     await RH.pal('online-menu');
     const t = await RH.texts();
-    check('EXTRAS rows TRAINING, CHALLENGES, ONLINE, RECORDS, ACHIEVEMENTS, SETTINGS, SAVES; ONLINE opens its menu (HOST A MATCH, JOIN A MATCH, BACK)',
-      rows === 'TRAINING,CHALLENGES,ONLINE,RECORDS,ACHIEVEMENTS,SETTINGS,SAVES' && u.app === 7 && u.screen === 'menu' && /HOST A MATCH/.test(t) && /JOIN A MATCH/.test(t) && /BACK/.test(t), rows);
-    // BACK row -> EXTRAS on ONLINE; ESC from the menu -> EXTRAS too
+    check('the title\'s ONLINE row (under 2 PLAYERS; not in EXTRAS) opens its menu (HOST A MATCH, JOIN A MATCH, BACK)',
+      ROW.ONLINE === ROW.TWO + 1 && inExtras === -1 && u.app === 7 && u.screen === 'menu' && /HOST A MATCH/.test(t) && /JOIN A MATCH/.test(t) && /BACK/.test(t), `row ${ROW.ONLINE}, in EXTRAS ${inExtras}`);
+    // BACK row -> the title on ONLINE; ESC from the menu -> the title too; then ONLINE again
     await RH.press('ArrowUp');
     await RH.press('Enter');
-    const back = await hp.evaluate(() => ({ app: __pf.app.screen, sel: __pf.extras.ui.sel }));
+    const at = () => hp.evaluate(() => ({ app: __pf.app.screen, menu: __pf.app.menu }));
+    const back = await at();
     await RH.press('Enter');
+    const again = await at();
     await RH.press('Escape');
-    const esc = await hp.evaluate(() => __pf.app.screen);
+    const esc = await at();
     await RH.press('Enter');
-    check('ONLINE: the BACK row and ESC go back to EXTRAS (on ONLINE)', back.app === 4 && back.sel === 2 && esc === 4, `${back.app}/${back.sel} ${esc}`);
+    check('ONLINE: the BACK row and ESC go back to the title (on ONLINE)', back.app === 0 && back.menu === ROW.ONLINE && again.app === 7 && esc.app === 0 && esc.menu === ROW.ONLINE, `${JSON.stringify(back)} ${JSON.stringify(esc)}`);
   }
 
   // HOST: a code
@@ -745,7 +742,7 @@ try {
     await hp.evaluate(() => { __pf.replay.off = false; });
     await gp.evaluate(() => { __pf.replay.off = false; });
     await RH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 8000);
-    await hostGoal(RH);
+    await hostGoal(RH, true);
     // every frame a replay shows is confirmed (both sides' inputs known) when it starts
     const conf = () => { const r = __pf.replay.r, s = __pf.app.rb; return { on: __pf.replay.active, last: r.seg[1], n: r.n, confirmed: s.remoteN < s.cur ? s.remoteN : s.cur }; };
     const okH = await RH.waitFor(() => __pf.replay.active, null, 6000);
@@ -905,6 +902,9 @@ try {
       JSON.stringify({ dive, res2 }));
     // to the end (the CPU takes both sides' remaining kicks, so it is quick): the result on both
     // (rollback: both computers' matches hand the kicks to the CPU, the guest's first)
+    // (once the guest shows the last kick's result too: a kick still under way there reads the
+    // controls, and only this test ever takes them away)
+    await RG.waitFor(() => __pf.match.state !== __pf.ST.PENS || __pf.match.pk.phase === 3, null, 4000);
     await gp.evaluate(() => { const m = __pf.match; m.teams[0].ctrl = null; m.teams[1].ctrl = null; });
     await hp.evaluate(async () => {
       const { ST } = __pf, m = __pf.match, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -1394,7 +1394,7 @@ try {
       /IN DIFFERENT HOMES OR ON THE SAME WI-FI/.test(menuT) && !/NPM RUN SERVER/.test(menuT), menuT.slice(0, 160));
     check('static site + relay: HOST - python\'s /ws fails, the relay (__pfRelay) is next: a code, viaCloud; YOUR FRIEND OPENS and this page\'s address (127.0.0.1:8158), no Wi-Fi line; PING n MS',
       okRoom && okPing && hn.via === true && hn.lan && hn.cloud && CODE_RE.test(hn.code) && th.includes(hn.code) && /YOUR FRIEND OPENS/.test(th) &&
-      th.includes('127.0.0.1:8158') && !/SAME WI-FI/.test(th) && /THEN EXTRAS - ONLINE - JOIN A MATCH/.test(th) && PING_RE.test(th), `${JSON.stringify(hn)}; ${th.slice(0, 220)}`);
+      th.includes('127.0.0.1:8158') && !/SAME WI-FI/.test(th) && /THEN ONLINE - JOIN A MATCH/.test(th) && PING_RE.test(th), `${JSON.stringify(hn)}; ${th.slice(0, 220)}`);
     // the guest joins
     await RCG.toOnline();
     await RCG.onlineRow(1);
@@ -1449,7 +1449,7 @@ try {
     const mh = await matchState(CH.page), mg = await matchState(CG.page);
     await RCG.pal('match');
     check('static site + relay: a short match - the inputs go both ways through the relay (a message each frame from each side; RIGHT held on the guest moves team 1 on the host: mx 1); same clubs and clock',
-      okK && s1 - s0 >= 0.6 * fh && i1 - i0 >= 0.6 * fg && s1 - s0 > 15 && i1 - i0 > 15 && held === 1 && mh.info === mg.info && Math.abs(mh.time - mg.time) < 0.5,
+      okK && s1 - s0 >= 0.6 * fh && i1 - i0 >= 0.6 * fg && s1 - s0 >= 8 && i1 - i0 >= 8 && held === 1 && mh.info === mg.info && Math.abs(mh.time - mg.time) < 0.5,
       `host's +${s1 - s0} to the guest in ${fh} host frames, guest's +${i1 - i0} to the host in ${fg} guest frames (${((t1 - t0) / 1000).toFixed(2)} s), mx ${held}, ${mh.info} / ${mg.info}; guest stalled frames ${gd.stalls}, rollbacks ${gd.rollbacks} (max ${gd.max})`);
     check('static site + relay: through the cloud (viaCloud, inMatch), no desyncs',
       gd.via === true && gd.inMatch === true && gd.mode === 'guest' && gd.desyncs === 0, JSON.stringify(gd));

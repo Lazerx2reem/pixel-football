@@ -12,6 +12,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary, layoutIssues } from './frame_check.mjs';
+import { ROW, toTitleRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -176,12 +177,10 @@ function makeRun(page, tag) {
   });
   // Title -> CAREER -> root.
   R.toCareer = async () => {
-    const menu = await page.evaluate(() => __pf.app.menu);
-    await R.press('ArrowDown', (3 - menu + 7) % 7);
-    const m3 = await page.evaluate(() => __pf.app.menu);
+    const m3 = await toTitleRow(page, R.press, ROW.CAREER);
     await R.press('Enter');
     const ok = await R.waitScreen('root');
-    return m3 === 3 && ok;
+    return m3 === ROW.CAREER && ok;
   };
   R.rootIds = () => page.evaluate(() => __pf.career.ui.rootItems.map((x) => x.id));
   // Hub: move the cursor to an entry and press Enter.
@@ -628,7 +627,7 @@ async function runSuite(browser, run, late) {
     R.check('SAVE AND EXIT -> title with the state saved', tScreen === 0 && sv === before, `screen ${tScreen}, saved equals state ${sv === before}`);
     const h = await R.hashes();
     R.check('after SAVE AND EXIT the boot hashes match again', sameAsBoot(h), hashDetail(h));
-    await R.press('ArrowDown', ((0 - (await page.evaluate(() => __pf.app.menu))) + 7) % 7);
+    await toTitleRow(page, R.press, ROW.ONE);
     // 1 PLAYER now goes through the team pickers and the match-up (teams spec): ENTER x4
     await R.press('Enter', 3);
     await R.press('Enter', 1, 300);

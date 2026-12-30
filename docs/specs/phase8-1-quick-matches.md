@@ -1,5 +1,9 @@
 # Phase 8.1: PLAY NOW and quick matches (v32)
 
+**Not shipped (17 Dec 2026).** PLAY NOW was built and taken out: players choose 1 PLAYER, 2 PLAYERS or
+ONLINE on the title, then their teams. ONLINE moved from EXTRAS to the title instead. The spec stays as a
+record; nothing below is in the game.
+
 Why: every new player should be playing after one key press. Today it takes four screens.
 
 ## The title row

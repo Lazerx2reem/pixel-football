@@ -277,6 +277,33 @@ const NEAR = PLAYER.tackleTrigger - 8, FAR = PLAYER.tackleTrigger + 40;
   check('no padCtx set: A is the PASS press', a2);
 }
 
+// ---- a menu: B is BACK (and closes the pause menu, as ESC); held on, it is not a shot ----------------
+{
+  const { UI } = await import('../src/input.js');
+  const { p } = scene(27);
+  input.padCtx = (k) => padContext(M, input.slots[k]);
+  input.endFrame();
+  press(GP.B, true); input.pollPads();
+  const play = input.take(UI.BACK) || input.take(UI.PAUSE);
+  input.tick(); const shoots = input.slots[0].shoot;
+  press(GP.B, false); frames(3);
+  check('B in play: SHOOT, never BACK', !play && shoots);
+  input.padMenu = true; input.endFrame();
+  press(GP.B, true); input.pollPads();
+  const back = input.take(UI.BACK), pause = input.take(UI.PAUSE);
+  input.endFrame(); input.pollPads();
+  const again = input.take(UI.BACK);
+  input.padMenu = false;                    // the menu closes; B is still down
+  let shot = false;
+  for (let i = 0; i < 12; i++) { const s = frame(); shot = shot || s.shoot || s.shootPressed || p.charging; }
+  press(GP.B, false); frames(2);
+  const kept = M.ball.owner === p;
+  press(GP.B, true); frames(4); const fresh = p.charging; press(GP.B, false); frames(2);
+  check('B in a menu: BACK and PAUSE once per press (as ESC)', back && pause && !again);
+  check('B held on as the menu closes: no shot; pressed again it shoots', !shot && kept && fresh, `shot ${shot}, kept ${kept}, fresh ${fresh}`);
+  input.padCtx = null;
+}
+
 // ---- two players, one pad: it is player 2's, and the context asked is slot 1's -------------------
 {
   release(); input.pollPads(); input.tick();

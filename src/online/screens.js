@@ -84,7 +84,7 @@ function drawMenu(r, u) {
     labelC(r, 'COMPUTER RUNNING THE GAME WITH NPM RUN SERVER', CX, 167, C.STEEL, 1);
   }
   labelC(r, 'ONLINE MATCHES ARE NOT RECORDED', CX, 184, C.STEEL, 1);
-  footer(r, u, 'ENTER - CHOOSE   UP/DOWN - MOVE', 'ESC - EXTRAS');
+  footer(r, u, 'ENTER - CHOOSE   UP/DOWN - MOVE', 'ESC - BACK');
 }
 
 function noServer(r, u, y) {
@@ -117,7 +117,7 @@ function drawHost(r, u, t) {
       n = Math.min(2, urls.length);
       for (let i = 0; i < n; i++) labelC(r, urls[i] || '(THE ADDRESS THE SERVER PRINTED)', CX, 133 + i * 11, C.WHITE, 1);
     }
-    labelC(r, 'THEN EXTRAS - ONLINE - JOIN A MATCH', CX, 137 + n * 11, C.PALE, 1);
+    labelC(r, 'THEN ONLINE - JOIN A MATCH', CX, 137 + n * 11, C.PALE, 1);
     labelC(r, 'AND TYPES THE CODE', CX, 148 + n * 11, C.PALE, 1);
     footer(r, u, 'ESC - CANCEL');
     return;
@@ -152,7 +152,7 @@ function drawJoin(r, u, t) {
   else if (st === 'refused') labelC(r, REFUSED[u.net.why] || REFUSED['NO ROOM'], CX, 122, C.SALMON, 1);
   else if (st === 'closed') labelC(r, 'CONNECTION LOST', CX, 122, C.SALMON, 1);
   else labelC(r, u.code.length < 4 ? 'TYPE ON THE KEYBOARD - BACKSPACE DELETES' : 'PRESS ENTER TO JOIN', CX, 122, C.PALE, 1);
-  if (st !== 'noserver') labelC(r, 'YOUR FRIEND HOSTS: EXTRAS - ONLINE - HOST A MATCH', CX, 150, C.STEEL, 1);
+  if (st !== 'noserver') labelC(r, 'YOUR FRIEND HOSTS: ONLINE - HOST A MATCH', CX, 150, C.STEEL, 1);
   footer(r, u, busy ? 'ESC - CANCEL' : 'ENTER - JOIN   ESC - BACK');
 }
 

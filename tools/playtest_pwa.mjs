@@ -1,13 +1,15 @@
 // Installable app (PWA) playtest: serves the folder with `python3 -m http.server`, then in
 // headless Chromium checks the manifest and its icons, that sw.js registers (?debug=1&sw=1)
 // and precaches, that the game boots to the title offline, that the precache list in sw.js
-// is exactly the game's files, that ?debug without sw=1 registers nothing, and that a published
+// is exactly the game's files (assets/social.png, the link preview picture, is not one of them),
+// that index.html has the link preview tags, that ?debug without sw=1 registers nothing, and that a published
 // update is what the next load runs (a second server on 127.0.0.1:8146 that can change files).
 //
 //   node tools/playtest_pwa.mjs [outDir]       (default .playtest/pwa)
 
 import { chromium } from 'playwright';
 import { frameRecord, MATCH_VIEW } from './frame_check.mjs';
+import { ROW, setTitleRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -110,6 +112,31 @@ try {
       fav ? fav[1] : 'no favicon link');
   }
 
+  // ---- the link preview (8.4): Open Graph and Twitter card tags, assets/social.png --------------
+  {
+    const html = await (await fetch(BASE + 'index.html')).text();
+    const { GAME_URL } = await import('../src/share.js');
+    const meta = (attr, name) => {
+      const m = html.match(new RegExp(`<meta ${attr}="${name.replace(/[:.]/g, '\\$&')}" content="([^"]*)">`));
+      return m ? m[1] : null;
+    };
+    const og = {
+      title: meta('property', 'og:title'), desc: meta('property', 'og:description'), url: meta('property', 'og:url'), image: meta('property', 'og:image'),
+      w: meta('property', 'og:image:width'), h: meta('property', 'og:image:height'), card: meta('name', 'twitter:card'),
+      ttitle: meta('name', 'twitter:title'), tdesc: meta('name', 'twitter:description'), timage: meta('name', 'twitter:image'),
+    };
+    const img = GAME_URL + 'assets/social.png';
+    check('index.html has the link preview tags: og:title / description / url / image (1200x630) and a summary_large_image Twitter card, absolute addresses on the public site',
+      !!og.title && !!og.desc && og.url === GAME_URL && og.image === img && og.w === '1200' && og.h === '630' && og.card === 'summary_large_image' &&
+      !!og.ttitle && !!og.tdesc && og.timage === img && !/[?#]/.test(og.url + og.image),
+      JSON.stringify(og).slice(0, 220));
+    const r = await fetch(BASE + 'assets/social.png');
+    const sz = r.ok ? pngSize(Buffer.from(await r.arrayBuffer())) : null;
+    const sw = swFiles() || [];
+    check('assets/social.png is a 1200x630 PNG, and not in the offline cache (sw.js FILES)', !!sz && sz[0] === 1200 && sz[1] === 630 && !sw.includes('assets/social.png'),
+      sz ? sz.join('x') : 'missing');
+  }
+
   browser = await chromium.launch({
     args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling'],
   });
@@ -172,7 +199,7 @@ try {
     // a menu screen offline: the 400x225 menu view, palette-exact, nothing overlapping
     let menu = null;
     if (booted) {
-      await page.evaluate(() => { __pf.app.menu = 6; });
+      await setTitleRow(page, ROW.EXTRAS);
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => __pf.app.screen === 4, null, { timeout: 5000 }).catch(() => {});
       menu = await frameRecord(page, 'offline-extras');

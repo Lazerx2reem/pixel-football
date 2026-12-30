@@ -19,6 +19,7 @@
 
 import { chromium } from 'playwright';
 import { frameRecord, frameSummary } from './frame_check.mjs';
+import { ROW, toExtrasRow, extrasRow } from './menu_rows.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -110,9 +111,9 @@ function memStore(init, failAt) {
 // ---- the pure module (Node) ----------------------------------------------------------------------
 {
   const keys = S.SAVE_ITEMS.map((i) => i.key);
-  check('registry: the seven storage keys (settings, keys, records, teams, cup, career, career report flag), each with a label and its decoder; the flag follows the career',
-    keys.length === 7 && new Set(keys).size === 7 &&
-    same([...keys].sort(), ['floodlight-fives.career.unseen', 'floodlight-fives.career.v1', 'floodlight-fives.keys.v1', 'floodlight-fives.records.v1',
+  check('registry: the eight storage keys (settings, keys, records, teams, cup, career, career report flag, moments), each with a label and its decoder; the flag follows the career',
+    keys.length === 8 && new Set(keys).size === 8 &&
+    same([...keys].sort(), ['floodlight-fives.career.unseen', 'floodlight-fives.career.v1', 'floodlight-fives.keys.v1', 'floodlight-fives.moments.v1', 'floodlight-fives.records.v1',
       'floodlight-fives.settings.v1', 'floodlight-fives.teams.v1', 'floodlight-fives.tournament.v1']) &&
     S.SAVE_ITEMS.every((i) => typeof i.check === 'function' && typeof i.label === 'string' && i.label.length > 0 && i.label.length <= 13) &&
     S.SAVE_ITEMS.filter((i) => i.follows).length === 1 && S.SAVE_ITEMS.find((i) => i.follows).key === UNSEEN_KEY && S.SAVE_ITEMS.find((i) => i.follows).follows === CAREER_KEY,
@@ -159,7 +160,7 @@ function memStore(init, failAt) {
   const st8 = (r, label) => (r.items.find((i) => i.item.label === label) || {}).state;
   check('readSave: a damaged key (fails its decoder, or not a string) is DAMAGED and skipped while the rest imports; unknown keys ignored; items in registry order with a summary',
     dam.ok && dam.n === 4 && st8(dam, 'RECORDS') === 'damaged' && st8(dam, 'CONTROLS') === 'damaged' && st8(dam, 'CAREER') === 'replace' &&
-    dam.items.length === 6 && same(dam.items.map((i) => i.item.label), ['CAREER', 'SUMMER CUP', 'RECORDS', 'TEAMS', 'SETTINGS', 'CONTROLS']) &&
+    dam.items.length === 7 && same(dam.items.map((i) => i.item.label), ['CAREER', 'SUMMER CUP', 'RECORDS', 'TEAMS', 'SETTINGS', 'CONTROLS', 'MOMENTS']) &&
     !dam.write.some((w) => w[0] === R.RECORDS_KEY || w[0] === K.KEYS_KEY || w[0].includes('unknown')) &&
     dam.items[0].sum === 'FENWICK ATHLETIC - SEASON 1' && dam.items[1].sum === 'NEXT: MATCHDAY 2' && dam.items[3].sum === '1 CLUB EDITED' && dam.items[4].sum === '3 SETTINGS CHANGED',
     JSON.stringify(dam.items.map((i) => [i.item.label, i.state, i.sum])));
@@ -204,7 +205,7 @@ function memStore(init, failAt) {
   // what is stored now
   const ob = S.onBrowser(memStore(Object.assign({}, FX.seeded, { [T.TEAMS_KEY]: 'broken' })));
   check('onBrowser: one line per item (not the flag): what is stored, NONE-style words when absent, DAMAGED when it fails its decoder; blocked or no storage -> blocked',
-    !ob.blocked && ob.lines.length === 6 && ob.lines[0].sum === 'FENWICK ATHLETIC - SEASON 1' && ob.lines[2].sum === '2 MATCHES, 1 ACHIEVEMENT' && ob.lines[3].state === 'damaged' &&
+    !ob.blocked && ob.lines.length === 7 && ob.lines[0].sum === 'FENWICK ATHLETIC - SEASON 1' && ob.lines[2].sum === '2 MATCHES, 1 ACHIEVEMENT' && ob.lines[3].state === 'damaged' &&
     ob.lines[5].sum === '1 KEY CHANGED' && S.onBrowser(memStore({})).lines.every((l) => l.state === 'absent') &&
     S.onBrowser(thrower).blocked === true && S.onBrowser(null).blocked === true, JSON.stringify(ob.lines.map((l) => l.sum)));
 
@@ -285,13 +286,12 @@ async function openPage(browser, tag, opts) {
     await page.evaluate((d) => { localStorage.clear(); for (const k of Object.keys(d)) localStorage.setItem(k, d[k]); }, data);
     await P.reload();
   };
-  // title -> EXTRAS -> SAVES (row 6)
+  // title -> EXTRAS -> SAVES
   P.toSaves = async () => {
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await P.frames(2);
     await P.press('Enter');
-    const sel = await page.evaluate(() => __pf.extras.ui.sel);
-    await P.press('ArrowDown', (6 - sel + 7) % 7);
+    await toExtrasRow(page, P.press, 'saves');
     await P.press('Enter');
     return P.sv();
   };
@@ -348,11 +348,10 @@ async function runSuite(browser) {
     const page = A.page;
     await A.seed(FX.seeded);
     // the EXTRAS menu: SAVES is a real row now (PALE, not the placeholder's SLATE)
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 6; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.EXTRAS);
     await A.frames(2);
     await A.press('Enter');
-    const sel0 = await page.evaluate(() => __pf.extras.ui.sel);
-    await A.press('ArrowDown', (6 - sel0 + 7) % 7);
+    await toExtrasRow(page, A.press, 'saves');
     await A.pal('extras-menu-saves');
     const help = await page.evaluate(() => { const u = __pf.extras.ui; return u.rows[u.sel].help + '|' + (u.rows[u.sel].soon ? 'soon' : ''); });
     await A.press('Enter');
@@ -400,10 +399,11 @@ async function runSuite(browser) {
     // ESC back to EXTRAS (on SAVES); the hook goes with the screen
     await A.press('Escape');
     const back = await page.evaluate(() => ({ s: __pf.extras.screen, sel: __pf.extras.ui.sel, hook: __pf.input.onActivate !== null }));
+    const savesRow = await extrasRow(page, 'saves');
     await A.press('Escape');
     const t = await page.evaluate(() => ({ app: __pf.app.screen, hook: __pf.input.onActivate !== null }));
     check('ESC: SAVES -> EXTRAS (on SAVES) -> title; the press-time hook only while SAVES is open',
-      back.s === 'menu' && back.sel === 6 && !back.hook && t.app === 0 && !t.hook, JSON.stringify([back, t]));
+      back.s === 'menu' && back.sel === savesRow && !back.hook && t.app === 0 && !t.hook, JSON.stringify([back, t]));
     await A.ctx.close();
   }
 
@@ -478,7 +478,7 @@ async function runSuite(browser) {
     check('after the restart: the settings (MUSIC 3, COMMENTARY OFF, difficulty HARD), the keys (P1 SHOOT on X), the records (2 matches) and the club edit are in the game',
       g.music === 3 && g.commentary === false && g.diff === 3 && g.p1[5] === 'KeyX' && g.rec.p === 2 && g.rec.w === 1 && g.club0 === 'SAVE TEST FC', JSON.stringify(g));
     // career: CONTINUE with the same club and season
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 3; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.CAREER);
     await B.frames(2);
     await B.press('Enter');
     const cr = await page.evaluate(() => { const u = __pf.career.ui; return { screen: __pf.career.screen, items: u.rootItems.map((i) => i.id), club: u.saved && u.saved.userClub, season: u.saved && u.saved.season }; });
@@ -486,7 +486,7 @@ async function runSuite(browser) {
     check('after the restart the career CONTINUE is there with the same club and season',
       cr.screen === 'root' && cr.items[0] === 'continue' && cr.club === FX.club && cr.season === FX.season, JSON.stringify(cr));
     await B.press('Escape');
-    await page.evaluate(() => { __pf.title(); __pf.app.menu = 4; });
+    await page.evaluate((r) => { __pf.title(); __pf.app.menu = r; }, ROW.CUP);
     await B.frames(2);
     await B.press('Enter');
     const cu = await page.evaluate(() => ({ round: __pf.tournament.state ? __pf.tournament.state.round : -1 }));
