@@ -169,6 +169,15 @@ Lane A (the keeper):
   goals a match 2.34 (band 2.4-4.0; v31 2.51) and draws 31.8% (band 15-30%; v31 29.0%) fail;
   every other band passes. The 73 fingerprint cases all changed (baseline and sim_reference.txt
   rewritten); sim_matches' demo goals 1.23 -> 1.65 a match.
+- **Retuned afterwards (30 Dec 2026, v32.1).** The EASY -> NORMAL gap of about 0.5 was accepted
+  as it plays: calibrate:difficulty lets that one gap be up to 45% under the step (0.501 now,
+  0.432..0.983). The two calibrate bands were brought back with the clubs' mapping
+  (src/career/model.js MAP), the keepers untouched: aimErr 0.09 -> 0.08 (a club's shots are a
+  little straighter) and the attacking tactic's aggression 0.60 -> 0.65. 70 v 70: goals 2.50 a
+  match, draws 25.0% (500 matches; over 2000 matches the old values gave 2.36 and 28.4%, so the
+  31.8% was mostly the small sample); every band of calibrate, calibrate:difficulty and
+  calibrate:pens passes. 3 of the 73 fingerprint cases changed (tactics/demo, tactics/club,
+  subs/club); sim_reference.txt did not. PROTOCOL 4 -> 5 (online sides are clubs too).
 
 The orchestrator:
 - **The "never rises with distance" target leaves out 170 px at charge 1.0.** Lane A showed that

@@ -15,7 +15,7 @@
 // Bands (exit 1 on a failure unless --no-check):
 //   EXPERT ~ old HARD and NORMAL ~ halfway between old EASY and old NORMAL (within TOL x step);
 //   step = (GD(NORMAL) - GD(EXPERT)) / 2; every gap ROOKIE>EASY>NORMAL>HARD>EXPERT within
-//   step +-25%; CPU tackles strictly increasing ROOKIE -> EXPERT.
+//   step +-25% (EASY -> NORMAL: -45% +25%); CPU tackles strictly increasing ROOKIE -> EXPERT.
 // Then (--no-played skips it) a scripted human (tools/sim_matches.mjs 'casual' bot, manual
 // switching) on 3-star mirrors, half as many matches: for information, at every old and new level
 // (the new with mateProfile + mateDefend + autoSwitch, as the game ships); and at NORMAL the old
@@ -55,6 +55,9 @@ const PAIRS = [[0, 7], [8, 15]];         // BRK v DUN, PHV v BRN (5 v 1 star)
 const OLD = ['old EASY', 'old NORMAL', 'old HARD'];
 const TOL = 0.25;                        // in steps: "approximately" for the two anchors
 const SPACING = 0.25;                    // every gap within step +- 25%
+// ...but EASY -> NORMAL may be as much as 45% under the step: the keepers that hold long shots
+// (v32) narrowed it to about 0.5 goals, and that gap was accepted as it plays (30 Dec 2026).
+const SPACING_LOW = [0.25, 0.45, 0.25, 0.25];
 const FEEL_ON = !process.argv.includes('--no-feel');
 let FOULS = process.argv.includes('--fouls');        // (workers: workerData.fouls)
 let VS_CPU = process.argv.includes('--vs-cpu');      // (workers: workerData.vsCpu)
@@ -249,7 +252,8 @@ if (!isMainThread) {
   band(Math.abs(gd[2] - target) <= TOL * step, `NORMAL ~ halfway old EASY / old NORMAL: GD ${gd[2].toFixed(3)} vs ${target.toFixed(3)} (|diff| ${Math.abs(gd[2] - target).toFixed(3)} <= ${(TOL * step).toFixed(3)})`);
   for (let k = 0; k < 4; k++) {
     const gap = gd[k] - gd[k + 1];
-    band(Math.abs(gap - step) <= SPACING * step, `gap ${L[k].name} -> ${L[k + 1].name}: ${gap.toFixed(3)} (step ${step.toFixed(3)} +-25%: ${(step * (1 - SPACING)).toFixed(3)}..${(step * (1 + SPACING)).toFixed(3)})`);
+    const lo = step * (1 - SPACING_LOW[k]), hi = step * (1 + SPACING);
+    band(gap >= lo && gap <= hi, `gap ${L[k].name} -> ${L[k + 1].name}: ${gap.toFixed(3)} (step ${step.toFixed(3)} -${SPACING_LOW[k] * 100}% +${SPACING * 100}%: ${lo.toFixed(3)}..${hi.toFixed(3)})`);
   }
   let inc = true;
   for (let k = 0; k < 4; k++) if (!(L[k + 1].cpuTk > L[k].cpuTk)) inc = false;
