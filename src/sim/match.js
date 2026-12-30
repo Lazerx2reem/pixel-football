@@ -2179,6 +2179,35 @@ export function humanCmd(m, team, h) {   // (used by freekick.js)
   }
 }
 
+// What a gamepad's context buttons mean now for the human whose slot is `slot` (src/input.js
+// _mergeGamepad, asked through src/main.js). A pad has an attacking set of buttons and a
+// defending set; which one is in use follows the ball:
+//   PADCTX.OWN     attacking, and his player has the ball;
+//   PADCTX.DEFEND  defending: open play, and the other side has the ball, or touched it last
+//                  while it runs loose (a ball loose off his own side is still attacking);
+//   PADCTX.SWITCH  a PASS press would switch player (humanCmd: open play, and the ball is loose
+//                  or the other side's and he is not locked to one player, or his own pass is
+//                  on its way to the man he now drives).
+// 0: none of them (a team-mate has it, a stoppage, a shoot-out, a penalty in flight), or no such
+// human. It only reads the match.
+export const PADCTX = { OWN: 1, SWITCH: 2, DEFEND: 4 };
+export function padContext(m, slot) {
+  if (slot === null) return 0;
+  for (let t = 0; t < 2; t++) {
+    const team = m.teams[t];
+    const h = team.ctrl === slot ? team : team.h2.ctrl === slot ? team.h2 : null;
+    if (h === null) continue;
+    const p = team.players[h.selected], o = m.ball.owner;
+    if (o === p) return PADCTX.OWN;
+    if (m.state !== ST.PLAY || (m.fouls !== null && m.pk.flight)) return 0;
+    const lt = m.ball.lastTouch;
+    const def = (o !== null ? o.team !== team : lt !== null && lt.team !== team) ? PADCTX.DEFEND : 0;
+    if (h.recv === p) return PADCTX.SWITCH | def;
+    return (team.lock < 0 && (o === null || o.team !== team) ? PADCTX.SWITCH : 0) | def;
+  }
+  return 0;
+}
+
 // ---- flow -------------------------------------------------------------------
 // feel: a receive assist lasts while the ball is loose, the pass is still meant for him, he is
 // the selected player and on his feet. (h: the human, the team for P1 or team.h2 for P2)

@@ -31,6 +31,7 @@
     "test:training": "node tools/training_test.mjs",
     "test:training-ui": "node tools/playtest_training.mjs",
     "test:touch": "node tools/playtest_touch.mjs",
+    "test:pad": "node tools/pad_test.mjs",
     "test:controls": "node tools/playtest_controls.mjs",
     "test:saves": "node tools/playtest_saves.mjs",
     "test:music": "node tools/playtest_music.mjs",

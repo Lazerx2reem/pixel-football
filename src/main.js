@@ -9,7 +9,7 @@ import { Input, UI, RUMBLE, OK_GUARD } from './input.js';
 import { loadKeys } from './keys.js';
 import { Sfx, TRACK } from './audio.js';
 import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits, restoreKits, weatherPitch, cagePitch, KIT } from './procgen.js';
-import { createMatch, stepMatch, makeInputSlot, matchOver, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
+import { createMatch, stepMatch, makeInputSlot, matchOver, padContext, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
 import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, hitClear, setTouchUi,
   SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint, drawPossession, drawKeeper } from './ui.js';
@@ -1182,6 +1182,15 @@ async function boot() {
   // and none (noSlot: never a team's)
   const noSlot = makeInputSlot();
   const padSlots = [input.slots[0], input.slots[1]];
+  // A pad's context buttons (src/input.js _mergeGamepad: A never switches, LB only switches, X and
+  // Y are skill moves with the ball): what a PASS press from input slot k would do in the match on
+  // screen. The snapshot guest's own human is the shadow's second slot.
+  input.padCtx = function (k) {
+    const m = app.match;
+    if (!m) return 0;
+    if (app.online === ROLE.GUEST && app.rb === null) return k === 0 ? padContext(m, input.slots[1]) : 0;
+    return padContext(m, padSlots[k]);
+  };
   function drivenBy(m, k) {
     const s = padSlots[k];
     for (let t = 0; t < 2; t++) {

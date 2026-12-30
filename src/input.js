@@ -57,7 +57,15 @@ const TEXT_CODE = /^Key[A-Z]$/;
 export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, TEAM: 8, FULL: 9, DEBUG: 10, QUIT: 11 };
 const NUI = 12;
 
-// Gamepad (standard mapping) buttons
+// Gamepad (standard mapping) buttons. A pad has two sets of buttons, and the ball picks the one
+// in use (_mergeGamepad asks padCtx):
+//   attacking (your side has the ball)   A pass, B shoot, X the chip (SKILL + SHOOT in one
+//                                        button), Y the through-ball (SKILL + PASS in one);
+//   defending (the other side has it)    X slide tackle, Y RUSH KEEPER (held);
+//   both                                 LB switch player, RT sprint, RB SKILL (the one-two,
+//                                        RUSH KEEPER).
+// A never switches player, LB never passes, RT never tackles.
+const PAD_OWN = 1, PAD_SWITCH = 2, PAD_DEFEND = 4;   // padCtx bits (src/sim/match.js PADCTX)
 const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DU: 12, DD: 13, DL: 14, DR: 15 };
 const DEAD = 0.28;
 const NPADB = 17;                           // pad buttons watched for presses (standard mapping)
@@ -71,6 +79,11 @@ export class Input {
     this.twoPlayer = false;
     this.pads = 0;                          // connected pad count
     this.padState = [this._pad(), this._pad()];
+    // What a pad's context buttons do now for player slot k (0 / 1): PAD_OWN his player has the
+    // ball, PAD_DEFEND the other side has it, PAD_SWITCH a PASS press would switch player
+    // (src/main.js sets it: padContext of the match on screen). null: no match to ask (A is the
+    // PASS press as a key's is, LB does nothing, X is SHOOT).
+    this.padCtx = null;
     this.onFirstInput = null;               // called on any key / pointer / pad press
     this.anyPressed = false;
     // The last press came from a pad (false: the keyboard). The tutorial's prompts and a goal
@@ -197,9 +210,17 @@ export class Input {
   }
 
   _pad() {
+    // pass A, shoot B, sprint RT, skill RB, lob X, thru Y, sw LB: held now, and the Latch of each
+    // (went down since a tick last read it; LB acts only on the press).
+    // lobDef / thruDef: X / Y went down while defending (the slide tackle, RUSH KEEPER) and is
+    // still held: it stays a defending press until let go (X held through winning the ball is
+    // not a chip; Y held on after a through-ball that is cut out does not call the keeper).
     // aStale: A (pass) has been held since armHold(): it is not a replay skip hold until let go
     return { on: false, gp: null, mx: 0, my: 0, pass: false, shoot: false, sprint: false, skill: false,
-      passLatch: false, shootLatch: false, sprintLatch: false, skillLatch: false, prev: new Uint8Array(17), navX: 0, navY: 0,
+      lob: false, thru: false, sw: false,
+      passLatch: false, shootLatch: false, sprintLatch: false, skillLatch: false,
+      lobLatch: false, thruLatch: false, swLatch: false, lobDef: false, thruDef: false,
+      prev: new Uint8Array(17), navX: 0, navY: 0,
       held: new Uint8Array(NPADB), aStale: false };
   }
 
@@ -257,15 +278,17 @@ export class Input {
       if (dl) x = -1; else if (dr) x = 1;
       if (du) y = -1; else if (dd) y = 1;
       s.mx = x; s.my = y;
-      const pass = b[GP.A].pressed;
-      const shoot = b[GP.X].pressed || b[GP.B].pressed;
-      const sprint = b[GP.RB].pressed || b[GP.RT].pressed || b[GP.LB].pressed;
-      const skill = b[GP.Y].pressed;
+      const pass = b[GP.A].pressed, shoot = b[GP.B].pressed, sprint = b[GP.RT].pressed, skill = b[GP.RB].pressed;
+      const lob = b[GP.X].pressed, thru = b[GP.Y].pressed, sw = b[GP.LB].pressed;
       if (pass && !s.pass) s.passLatch = true;
       if (shoot && !s.shoot) s.shootLatch = true;
       if (sprint && !s.sprint) s.sprintLatch = true;
       if (skill && !s.skill) s.skillLatch = true;
+      if (lob && !s.lob) s.lobLatch = true;
+      if (thru && !s.thru) s.thruLatch = true;
+      if (sw && !s.sw) s.swLatch = true;
       s.pass = pass; s.shoot = shoot; s.sprint = sprint; s.skill = skill;
+      s.lob = lob; s.thru = thru; s.sw = sw;
       if (!pass) s.aStale = false;
       // UI edges
       const u = this.ui, pv = s.prev;
@@ -293,7 +316,7 @@ export class Input {
     // Pads: with two players and a single pad, the pad belongs to player 2.
     const padFor0 = two ? (p1.on ? p0 : null) : (p0.on ? p0 : null);
     const padFor1 = two ? (p1.on ? p1 : (p0.on ? p0 : null)) : null;
-    if (padFor0) this._mergePad(s0, padFor0);
+    if (padFor0) this._mergeGamepad(s0, padFor0, 0);
     // Touch: player 1's device only (in 2P and co-op player 2 keeps a keyboard or a pad).
     const tp = this.touchPad;
     if (tp !== null && tp.on) this._mergePad(s0, tp);
@@ -305,7 +328,7 @@ export class Input {
       // Player 2: the bound keys (by default the arrows, , pass, . shoot, / or right Shift
       // sprint, ; skill).
       this._keys(s1, t, base + TBL_P, d, l);
-      if (padFor1) this._mergePad(s1, padFor1);
+      if (padFor1) this._mergeGamepad(s1, padFor1, 1);
     }
     l.fill(0);
   }
@@ -353,6 +376,45 @@ export class Input {
     s.passPressed = !!passP; s.shootPressed = !!shootP; s.sprintPressed = !!sprintP; s.skillPressed = !!skillP;
   }
 
+  // A gamepad into player k's slot (0 / 1). What depends on play (padCtx):
+  // - A is PASS only: where a PASS press would switch player instead, A's press is dropped;
+  // - LB is SWITCH PLAYER only: it is that PASS press, and nothing anywhere else;
+  // - RT is SPRINT only, held: it is never the SPRINT press, so it never slides;
+  // - X, attacking: held is SHOOT, with SKILL down once his player has the ball (the chip: hold
+  //   to charge, let go to play it). Defending: its press is the SPRINT press, the slide tackle
+  //   (the sim slides only within PLAYER.tackleTrigger of the ball), and nothing more until let go;
+  // - Y, with the ball: its press is SKILL and PASS in the same tick (the through-ball; SKILL is
+  //   not held after it, so letting Y go is never a one-two). Defending: pressed and held it is
+  //   SKILL held (RUSH KEEPER).
+  _mergeGamepad(s, p, k) {
+    if (p.mx !== 0 || p.my !== 0) { s.mx = p.mx; s.my = p.my; }
+    const cx = this.padCtx !== null ? this.padCtx(k) : 0;
+    const own = (cx & PAD_OWN) !== 0, swi = (cx & PAD_SWITCH) !== 0, def = (cx & PAD_DEFEND) !== 0;
+    if (p.pass) s.pass = true;
+    if (p.passLatch) { if (!swi) s.passPressed = true; p.passLatch = false; }
+    if (p.swLatch) { if (swi) s.passPressed = true; p.swLatch = false; }
+    if (p.shoot) s.shoot = true;
+    if (p.shootLatch) { s.shootPressed = true; p.shootLatch = false; }
+    if (p.sprint) s.sprint = true;
+    p.sprintLatch = false;
+    if (p.skill) s.skill = true;
+    if (p.skillLatch) { s.skillPressed = true; p.skillLatch = false; }
+    if (p.lobLatch) {
+      p.lobLatch = false;
+      if (def) { s.sprintPressed = true; p.lobDef = true; } else { s.shootPressed = true; p.lobDef = false; }
+    }
+    if (!p.lob) p.lobDef = false;
+    else if (!p.lobDef) { s.shoot = true; if (own) s.skill = true; }
+    if (p.thruLatch) {
+      p.thruLatch = false;
+      if (own) { s.skillPressed = true; s.passPressed = true; }
+      p.thruDef = def;
+    }
+    if (!p.thru) p.thruDef = false;
+    else if (p.thruDef && def) s.skill = true;
+  }
+
+  // The touch controls (src/touch.js: its own PASS, SHOOT, SPRINT and SKILL buttons) into a slot.
   _mergePad(s, p) {
     if (p.mx !== 0 || p.my !== 0) { s.mx = p.mx; s.my = p.my; }
     s.pass = s.pass || p.pass; s.shoot = s.shoot || p.shoot; s.sprint = s.sprint || p.sprint; s.skill = s.skill || p.skill;
@@ -434,6 +496,7 @@ export class Input {
     for (let i = 0; i < 2; i++) {
       const p = ps[i];
       p.passLatch = false; p.shootLatch = false; p.sprintLatch = false; p.skillLatch = false;
+      p.lobLatch = false; p.thruLatch = false; p.swLatch = false;
     }
     const tp = this.touchPad;
     if (tp !== null) { tp.passLatch = false; tp.shootLatch = false; tp.sprintLatch = false; tp.skillLatch = false; }

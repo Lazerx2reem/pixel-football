@@ -59,19 +59,21 @@ export const N_STEPS = STEP_NAMES.length;
 // The prompts: [keyboard, pad, touch] x [line 1, line 2]. The keyboard's name player 1's keys
 // (src/keys.js bindings; by default WASD move, SPACE pass / switch, J shoot (hold to charge),
 // K sprint / tackle, L skill) and are built by buildPrompts(); pad stick or d-pad move, A pass,
-// B or X shoot, Y skill, LB / RB / RT sprint; touch (src/touch.js) the stick under the left thumb
+// B shoot, RT sprint, X the chip (defending: the slide tackle), Y the through-ball, RB skill (the
+// one-two), LB switch
+// (src/input.js); touch (src/touch.js) the stick under the left thumb
 // and the PASS, SHOOT, SPRINT and SKILL buttons.
 const STEP_TEXT = [
   [['MOVE TO THE MARKED SPOT', ''], ['MOVE TO THE MARKED SPOT', 'STICK OR D-PAD - MOVE'], ['MOVE TO THE MARKED SPOT', 'LEFT THUMB ON THE STICK - MOVE']],
-  [['SPRINT: HOLD IT WHILE YOU RUN', ''], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD RB - SPRINT (OR LB / RT)'], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD SPRINT AND MOVE']],
+  [['SPRINT: HOLD IT WHILE YOU RUN', ''], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD RT - SPRINT'], ['SPRINT: HOLD IT WHILE YOU RUN', 'HOLD SPRINT AND MOVE']],
   [['PASS TO YOUR TEAM-MATE', ''], ['PASS TO YOUR TEAM-MATE', 'AIM WITH THE STICK - PRESS A'], ['PASS TO YOUR TEAM-MATE', 'AIM WITH THE STICK - TAP PASS']],
-  [['SCORE PAST THE KEEPER', ''], ['SCORE PAST THE KEEPER', 'PRESS B - SHOOT (OR X)'], ['SCORE PAST THE KEEPER', 'TAP SHOOT']],
+  [['SCORE PAST THE KEEPER', ''], ['SCORE PAST THE KEEPER', 'PRESS B - SHOOT'], ['SCORE PAST THE KEEPER', 'TAP SHOOT']],
   [['SCORE WITH A CHARGED SHOT: IT CURLS', ''], ['SCORE WITH A CHARGED SHOT: IT CURLS', 'HOLD B, RELEASE PAST A THIRD OF THE BAR'],
     ['SCORE WITH A CHARGED SHOT: IT CURLS', 'HOLD SHOOT, RELEASE PAST A THIRD']],
-  [['TACKLE HIM: WIN THE BALL', ''], ['TACKLE HIM: WIN THE BALL', 'RB NEAR HIM - SLIDE TACKLE'], ['TACKLE HIM: WIN THE BALL', 'SPRINT NEAR HIM - SLIDE TACKLE']],
-  [['CHIP IT OVER THE KEEPER', ''], ['CHIP IT OVER THE KEEPER', 'HOLD Y AND B, RELEASE B'], ['CHIP IT OVER THE KEEPER', 'HOLD SKILL AND SHOOT, RELEASE SHOOT']],
-  [['THROUGH-BALL INTO YOUR MATE\'S RUN', ''], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD Y - PRESS A'], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD SKILL - TAP PASS']],
-  [['ONE-TWO: PASS, RUN, GET IT BACK', ''], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP Y - KEEP RUNNING'], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP SKILL - KEEP RUNNING']],
+  [['TACKLE HIM: WIN THE BALL', ''], ['TACKLE HIM: WIN THE BALL', 'X NEAR HIM - SLIDE TACKLE'], ['TACKLE HIM: WIN THE BALL', 'SPRINT NEAR HIM - SLIDE TACKLE']],
+  [['CHIP IT OVER THE KEEPER', ''], ['CHIP IT OVER THE KEEPER', 'HOLD X, THEN LET GO'], ['CHIP IT OVER THE KEEPER', 'HOLD SKILL AND SHOOT, RELEASE SHOOT']],
+  [['THROUGH-BALL INTO YOUR MATE\'S RUN', ''], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'AIM AT HIM - PRESS Y'], ['THROUGH-BALL INTO YOUR MATE\'S RUN', 'HOLD SKILL - TAP PASS']],
+  [['ONE-TWO: PASS, RUN, GET IT BACK', ''], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP RB - KEEP RUNNING'], ['ONE-TWO: PASS, RUN, GET IT BACK', 'TAP SKILL - KEEP RUNNING']],
 ];
 const DRILL_TEXT = [
   [['', ''], ['', ''], ['', '']],
