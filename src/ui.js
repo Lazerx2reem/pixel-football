@@ -729,7 +729,8 @@ function drawPenaltyHud(r, m, scene, info) {
 }
 
 // The human taker's aim on the goal line of the goal the kick is at (m.pk.end).
-function aimMark(r, m, scene) {
+// (exported: Moments draws it over its own HUD)
+export function aimMark(r, m, scene) {
   const pk = m.pk;
   const ax = (pk.end > 0 ? FIELD.x1 : FIELD.x0) - scene.camX;
   const ay = Math.round(FIELD.cy + pk.aimY * (GOAL.half - KICK.cornerInset)) - scene.camY;

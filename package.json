@@ -39,6 +39,8 @@
     "test:challenge": "node tools/challenge_test.mjs",
     "test:challenge-ui": "node tools/playtest_challenge.mjs",
     "test:share": "node tools/share_test.mjs",
+    "test:moments": "node tools/moments_test.mjs",
+    "test:moments-ui": "node tools/playtest_moments.mjs",
     "server": "node server/server.mjs",
     "test:online": "node tools/online_test.mjs",
     "test:ws": "node tools/ws_test.mjs",

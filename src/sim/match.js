@@ -229,7 +229,10 @@ function makeTeam(idx, side, skill, ctrl) {
 //                        a kick-off / restart. hold[t]: team t's AI players stand still (a
 //                        keeper too) unless on the ball or running onto a human's pass. kicks: a
 //                        shoot-out (penalty practice) is kicks each, then over (no sudden death).
-//                        Players not in the drill are p.off (setOff).
+//                        Players not in the drill are p.off (setOff). rush (Moments,
+//                        src/moments/, docs/specs/phase8-2-moments.md): keepers come out at a
+//                        breakaway as in a match (ai.js breakawayThink); absent or false they
+//                        never do in a drill, and every path is exactly as without it.
 //   cage       bool      the indoor cage (docs/specs/phase6-4-cage.md): the ball rebounds off the
 //                        touchline and end walls at any height (BALL.wallRest; z and vz are
 //                        kept, so a lofted ball drops back into play), and a ball over the bar
@@ -431,6 +434,7 @@ function makeDrill(d) {
     kind: d.kind,
     hold: [!!(h && h[0]), !!(h && h[1])],
     kicks: Number.isInteger(d.kicks) && d.kicks > 0 ? d.kicks : 0,
+    rush: d.rush === true,       // keepers come out at a breakaway (see createMatch `drill`)
   };
 }
 

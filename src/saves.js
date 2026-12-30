@@ -43,6 +43,7 @@ import { TEAMS_KEY, decodeEdits, defaultEdits } from './teams/teams.js';
 import { TOURNAMENT_KEY, decodeCup, ROUNDS as CUP_ROUNDS, ROUND_NAME } from './tournament/logic.js';
 import { SAVE_KEY as CAREER_KEY, UNSEEN_KEY, decode as decodeCareer } from './career/save.js';
 import { CLUBS } from './career/data.js';
+import { MOMENTS_KEY, decodeMoments, momentsSum } from './moments/save.js';
 
 export const SAVE_GAME = 'floodlight-fives';
 export const SAVE_FORMAT = 1;
@@ -98,6 +99,7 @@ export const SAVE_ITEMS = [
   { key: TEAMS_KEY, label: 'TEAMS', check: decodeEdits, sum: teamsSum, none: 'NO CLUB EDITED' },
   { key: SETTINGS_KEY, label: 'SETTINGS', check: decodeSettings, sum: settingsSum, none: 'ALL AT THE DEFAULTS' },
   { key: KEYS_KEY, label: 'CONTROLS', check: decodeKeys, sum: keysSum, none: 'THE DEFAULT KEYS' },
+  { key: MOMENTS_KEY, label: 'MOMENTS', check: decodeMoments, sum: momentsSum, none: 'NONE PLAYED YET' },
 ];
 
 // A decoder's verdict, never throwing (null: refused).

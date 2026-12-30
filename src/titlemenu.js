@@ -10,6 +10,7 @@
 // one entry here and one branch in handleUi.
 
 export const TITLE_ROWS = [
+  { id: 'moments', label: 'MOMENTS' },     // twelve short story scenes (src/moments/)
   { id: 'one', label: '1 PLAYER' },
   { id: 'two', label: '2 PLAYERS' },
   { id: 'online', label: 'ONLINE' },

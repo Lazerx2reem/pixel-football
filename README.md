@@ -599,6 +599,24 @@ does not restart it), `Esc` goes back. Bests are kept with the records
 - **PENALTY PRACTICE.** Ten kicks to take and ten to save, in turn, against the CPU. Score:
   goals plus saves.
 
+## Moments
+
+**MOMENTS** on the title screen tells one player's rise, K. KIPPS's, from a park pitch to a cup
+final, in twelve short scenes of 10 to 14 seconds (three chapters: THE PARK, THE CLUB, THE
+FINAL). Each is about one idea: tap it in, beat the last defender, a one-two, win it back, chip
+the keeper, curl it round a defender, a through-ball, a two-on-one, a long shot, hold out, the
+last kick, the penalty. The list shows each scene's best stars and the total (STARS n/36); a
+star in a scene opens the next. `Enter` shows the brief: two lines of story, the three targets
+and how to do it. `Enter` again plays: the picture holds for 0.6 s (READY?), then go. The
+targets stay in the top left corner and the seconds left at the top.
+
+A scene ends on a goal, when they have had the ball for 0.7 s, when their keeper holds it, when
+the ball goes out, 2 s after a shot that nobody picks up, or at time up. The result shows the
+stars and which targets were met, then NEXT (the next scene's brief; selected when you won a
+star), RETRY (selected otherwise), SHARE (with a star or more, as for challenges) and LIST. `R`
+starts the scene again at any time, unless you have bound R to something in CONTROLS. Moments
+never count as matches in the records.
+
 ## Challenges
 
 **EXTRAS → CHALLENGES** lists match scenarios to win for 1 to 3 stars, each with your best
@@ -895,6 +913,11 @@ src/
     logic.js     the scenarios as data, the daily from the UTC date, the match options, the stars (pure, runs under Node)
     ui.js        the list, the brief, pause, result and records
     screens.js   drawing: the list, the brief, the target line, the pause and result panels
+  moments/       the title's MOMENTS: twelve story scenes
+    logic.js     the scenes as data, placing the players, watching the match, the stars (pure, runs under Node)
+    save.js      the best stars (floodlight-fives.moments.v1)
+    ui.js        the list, the brief, a scene's pause and result, SHARE
+    screens.js   drawing: the list, the brief, the scene's HUD and panels
 server/          online play's server (npm run server; not part of the cached app)
   server.mjs     serves the game's files and pairs two players in rooms of 2 (4-letter codes)
   ws.mjs         a minimal WebSocket (RFC 6455): handshake, frames, masking, ping, close
@@ -1009,6 +1032,8 @@ npm run test:training            # training logic: tutorial steps, drill scoring
 npm run test:training-ui         # TRAINING in headless Chromium: the tutorial, every drill
 npm run test:challenge           # challenge logic and the CPU bot's star rates, about 40 seconds
 npm run test:challenge-ui        # CHALLENGES in headless Chromium: list, brief, a challenge, result, daily
+npm run test:moments             # Moments: every scene played by scripted players, the judge, locks, the save (Node, under a second)
+npm run test:moments-ui          # MOMENTS in headless Chromium: list, lock, brief, scenes, retry, result, share, a phone (under a minute)
 npm run test:touch               # touch controls in headless Chromium (phone-sized, hasTouch)
 npm run test:controls            # the key bindings: CONTROLS screen, rebound keys in matches, hints, rumble
 npm run test:saves               # save files: export, import, refusals, rollback, taps (Node checks, then Chromium)
@@ -1025,10 +1050,10 @@ npm run social                   # re-render assets/social.png, the link preview
 
 Each browser suite serves the folder on its own port (8137 `test`, 8139 `test:career-ui`,
 8145 `test:teams-ui`, 8147 `test:pwa`, 8148 `icons`, 8149 `test:extras`, 8151
-`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`, 8165 `test:music`; `test:online` runs the game
+`test:tournament-ui`, 8153 `test:training-ui`, 8155 `test:touch`, 8159 `test:controls`, 8161 `test:saves`, 8163 `test:challenge-ui`, 8165 `test:music`, 8167 `test:moments-ui`; `test:online` runs the game
 server on 127.0.0.1:8157 and a plain server on 127.0.0.1:8158) and stops the server when it is done.
 Screenshots of the new suites go to `.playtest/extras/`, `.playtest/pwa/`,
-`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/`, `.playtest/challenge/` and `.playtest/music/`.
+`.playtest/tournament/`, `.playtest/training/`, `.playtest/controls/`, `.playtest/saves/`, `.playtest/challenge/`, `.playtest/moments/` and `.playtest/music/`.
 
 `sim_fingerprint.mjs --write` records a new baseline. Only do that when a change to
 1-player, 2-player or demo play is intended.

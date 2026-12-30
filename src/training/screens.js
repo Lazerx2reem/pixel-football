@@ -80,7 +80,8 @@ function tenthsAt(r, t, x, y, tint, scale) {
 }
 
 // The human's marker over his player and his charge bar (as the match HUD's).
-function marker(r, m, scene, p) {
+// (exported: Moments draws it too)
+export function marker(r, m, scene, p) {
   const camX = scene.camX, camY = scene.camY, alpha = scene.alpha;
   const x = Math.round(p.px + (p.x - p.px) * alpha) - camX;
   const y = Math.round(p.py + (p.y - p.py) * alpha) - camY;

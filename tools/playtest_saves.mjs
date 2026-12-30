@@ -111,9 +111,9 @@ function memStore(init, failAt) {
 // ---- the pure module (Node) ----------------------------------------------------------------------
 {
   const keys = S.SAVE_ITEMS.map((i) => i.key);
-  check('registry: the seven storage keys (settings, keys, records, teams, cup, career, career report flag), each with a label and its decoder; the flag follows the career',
-    keys.length === 7 && new Set(keys).size === 7 &&
-    same([...keys].sort(), ['floodlight-fives.career.unseen', 'floodlight-fives.career.v1', 'floodlight-fives.keys.v1', 'floodlight-fives.records.v1',
+  check('registry: the eight storage keys (settings, keys, records, teams, cup, career, career report flag, moments), each with a label and its decoder; the flag follows the career',
+    keys.length === 8 && new Set(keys).size === 8 &&
+    same([...keys].sort(), ['floodlight-fives.career.unseen', 'floodlight-fives.career.v1', 'floodlight-fives.keys.v1', 'floodlight-fives.moments.v1', 'floodlight-fives.records.v1',
       'floodlight-fives.settings.v1', 'floodlight-fives.teams.v1', 'floodlight-fives.tournament.v1']) &&
     S.SAVE_ITEMS.every((i) => typeof i.check === 'function' && typeof i.label === 'string' && i.label.length > 0 && i.label.length <= 13) &&
     S.SAVE_ITEMS.filter((i) => i.follows).length === 1 && S.SAVE_ITEMS.find((i) => i.follows).key === UNSEEN_KEY && S.SAVE_ITEMS.find((i) => i.follows).follows === CAREER_KEY,
@@ -160,7 +160,7 @@ function memStore(init, failAt) {
   const st8 = (r, label) => (r.items.find((i) => i.item.label === label) || {}).state;
   check('readSave: a damaged key (fails its decoder, or not a string) is DAMAGED and skipped while the rest imports; unknown keys ignored; items in registry order with a summary',
     dam.ok && dam.n === 4 && st8(dam, 'RECORDS') === 'damaged' && st8(dam, 'CONTROLS') === 'damaged' && st8(dam, 'CAREER') === 'replace' &&
-    dam.items.length === 6 && same(dam.items.map((i) => i.item.label), ['CAREER', 'SUMMER CUP', 'RECORDS', 'TEAMS', 'SETTINGS', 'CONTROLS']) &&
+    dam.items.length === 7 && same(dam.items.map((i) => i.item.label), ['CAREER', 'SUMMER CUP', 'RECORDS', 'TEAMS', 'SETTINGS', 'CONTROLS', 'MOMENTS']) &&
     !dam.write.some((w) => w[0] === R.RECORDS_KEY || w[0] === K.KEYS_KEY || w[0].includes('unknown')) &&
     dam.items[0].sum === 'FENWICK ATHLETIC - SEASON 1' && dam.items[1].sum === 'NEXT: MATCHDAY 2' && dam.items[3].sum === '1 CLUB EDITED' && dam.items[4].sum === '3 SETTINGS CHANGED',
     JSON.stringify(dam.items.map((i) => [i.item.label, i.state, i.sum])));
@@ -205,7 +205,7 @@ function memStore(init, failAt) {
   // what is stored now
   const ob = S.onBrowser(memStore(Object.assign({}, FX.seeded, { [T.TEAMS_KEY]: 'broken' })));
   check('onBrowser: one line per item (not the flag): what is stored, NONE-style words when absent, DAMAGED when it fails its decoder; blocked or no storage -> blocked',
-    !ob.blocked && ob.lines.length === 6 && ob.lines[0].sum === 'FENWICK ATHLETIC - SEASON 1' && ob.lines[2].sum === '2 MATCHES, 1 ACHIEVEMENT' && ob.lines[3].state === 'damaged' &&
+    !ob.blocked && ob.lines.length === 7 && ob.lines[0].sum === 'FENWICK ATHLETIC - SEASON 1' && ob.lines[2].sum === '2 MATCHES, 1 ACHIEVEMENT' && ob.lines[3].state === 'damaged' &&
     ob.lines[5].sum === '1 KEY CHANGED' && S.onBrowser(memStore({})).lines.every((l) => l.state === 'absent') &&
     S.onBrowser(thrower).blocked === true && S.onBrowser(null).blocked === true, JSON.stringify(ob.lines.map((l) => l.sum)));
 
