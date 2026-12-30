@@ -189,10 +189,12 @@ async function main(browser) {
   const r1 = await page.evaluate(stepToResult, 70);
   const sF = await R.st();
   const ft = await R.texts();
+  // (the selected row's own words blink, a quarter of a second on and off: wait for a frame with them)
+  const retryDrawn = await page.waitForFunction(() => __pf.layout().items.some((x) => x.k === 't' && x.s === 'ENTER - RETRY'), null, { timeout: 3000 }).then(() => true, () => false);
   await R.pal('result-fail');
   // (left alone, ONE ON ONE ends LOST IT, TIME UP or now and then THEY SCORED, by the seed)
   check('left alone it fails: the end word, the result panel, no stars, RETRY selected, NEXT and SHARE not usable, nothing in the records',
-    r1.over && sF.stars === 0 && sF.resSel === 1 && sF.resOk.join('') === '0101' && ft.includes('ENTER - RETRY') && ft.includes('NO STARS') &&
+    r1.over && sF.stars === 0 && sF.resSel === 1 && sF.resOk.join('') === '0101' && retryDrawn && ft.includes('NO STARS') &&
     ['LOST IT', 'TIME UP', 'THEY SCORED'].includes(END_WORD[r1.why]) && ft.includes(END_WORD[r1.why]) && JSON.stringify(await page.evaluate(() => __pf.records())) === rec0, `why ${r1.why}, rows ${sF.resOk.join('')}, sel ${sF.resSel}`);
   const m0 = await page.evaluate(() => { window.__m0 = __pf.match; return true; });
   await R.press('Enter');
