@@ -50,7 +50,7 @@ export function createMomentsUi(opts) {
   const s = createMoment();
   const u = {
     screen: 'list',            // 'list' | 'brief'
-    sel: 0,                    // the selected scene (0..11)
+    sel: 0,                    // the selected scene (0..MOMENTS.length - 1)
     best: loadBest(storage), open: new Uint8Array(MOMENTS.length), total: 0,
     msg: '', msgTint: 0, msgUntil: 0, now: 0,
     pad: false, touch: 0,      // the last device (the brief's key hint); touch: main.js, each frame

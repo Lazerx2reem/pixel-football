@@ -1,6 +1,6 @@
 // MOMENTS drawing. Draw-only, palette-index tints only (palette-exact), the 6x8 font.
-//   drawMomentsList(r, u)    the list: three chapters of four scenes, each with its best stars (or
-//                            LOCKED), the total out of 36, and under it the selected scene's first
+//   drawMomentsList(r, u)    the list: three chapters of scenes, each scene with its best stars (or
+//                            LOCKED), the total out of 33, and under it the selected scene's first
 //                            story line or what opens it (400x225; may allocate: never in a scene)
 //   drawMomentsBrief(r, u)   the selected scene: its two story lines, the match-up, the three star
 //                            targets, how to do it (the key hint), ENTER - PLAY (400x225)
@@ -35,20 +35,27 @@ function star(r, x, y, t, s) {
 }
 
 // ---- the list (400x225) -----------------------------------------------------------------------
-// Each chapter: its name at y (YELLOW) with its stars out of 12 on the right, then its four scenes
-// 11 px apart from y + 11 (the number, the name, LOCKED or the best stars). Chapters 57 px apart
-// from 22; a rule at 190 and the selected scene's line at 194.
-const L_NUM = 30, L_X = 50, L_STARS = 316, L_W = 312, CH_Y0 = 22, CH_PITCH = 57;
-export function listRowY(i) { return CH_Y0 + ((i >> 2) * CH_PITCH) + 11 + (i & 3) * 11; }
+// Each chapter: its name (YELLOW) with its stars out of its scenes' total on the right, then its
+// scenes 11 px apart under it (the number, the name, LOCKED or the best stars). The next chapter's
+// name is 17 px under the last scene. From the scenes' own chapters (3 + 4 + 4): the names at 24,
+// 74 and 135, the scenes at 35-57, 85-118 and 146-179; a rule at 190 and the selected scene's line
+// at 194.
+const L_NUM = 30, L_X = 50, L_STARS = 316, L_W = 312, CH_Y0 = 24, ROW_PITCH = 11, CH_GAP = 17;
+const CH_Y = [], ROW_Y = [];
+for (let c = 0, y = CH_Y0; c < CHAPTERS.length; c++, y += CH_GAP) {
+  CH_Y.push(y);
+  for (const sc of MOMENTS) if (sc.chapter === c) ROW_Y.push(y += ROW_PITCH);
+}
+export function listRowY(i) { return ROW_Y[i]; }
 
 export function drawMomentsList(r, u) {
   frame(r, 'MOMENTS', 'STARS ' + u.total + '/' + (MOMENTS.length * STAR_MAX), C.YELLOW);
   for (let c = 0; c < CHAPTERS.length; c++) {
-    const y = CH_Y0 + c * CH_PITCH;
+    const y = CH_Y[c];
     label(r, CHAPTERS[c], 24, y, C.YELLOW, 1);
-    let n = 0;
-    for (let k = 0; k < 4; k++) n += u.best[c * 4 + k];
-    labelR(r, n + '/' + 4 * STAR_MAX, SW - 30, y, C.STEEL);
+    let n = 0, of = 0;
+    for (let i = 0; i < MOMENTS.length; i++) if (MOMENTS[i].chapter === c) { n += u.best[i]; of += STAR_MAX; }
+    labelR(r, n + '/' + of, SW - 30, y, C.STEEL);
   }
   for (let i = 0; i < MOMENTS.length; i++) {
     const sc = MOMENTS[i], y = listRowY(i), sel = u.sel === i, open = u.open[i];

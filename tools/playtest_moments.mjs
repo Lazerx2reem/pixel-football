@@ -23,6 +23,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as S from '../src/share.js';
+import { MOMENTS, END_WORD } from '../src/moments/logic.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] || resolve(ROOT, '.playtest/moments'));
@@ -30,6 +31,7 @@ const PORT = 8167;
 const BASE = `http://127.0.0.1:${PORT}/index.html`;
 const URL = BASE + '?debug=1';
 const MOMENTS_SCREEN = 9, MATCH_SCREEN = 1, TITLE_SCREEN = 0;
+const N = MOMENTS.length;          // 11 scenes
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
@@ -148,22 +150,22 @@ async function main(browser) {
   const s0 = await R.st();
   const tl = await R.texts();
   await R.pal('list');
-  check('the title\'s MOMENTS row opens the list: three chapters, twelve scenes, STARS 0/36, only the first open',
-    s0.app === MOMENTS_SCREEN && s0.screen === 'list' && s0.total === 0 && s0.open.join('') === '100000000000' &&
-    ['THE PARK', 'THE CLUB', 'THE FINAL', 'FIRST TOUCH', 'THE FINAL', 'STARS 0/36', 'LOCKED'].every((w) => tl.includes(w)), `screen ${s0.app}/${s0.screen}, open ${s0.open.join('')}`);
+  check('the title\'s MOMENTS row opens the list: three chapters, eleven scenes, STARS 0/33, only the first open',
+    s0.app === MOMENTS_SCREEN && s0.screen === 'list' && s0.total === 0 && s0.open.join('') === '10000000000' &&
+    ['THE PARK', 'THE CLUB', 'THE FINAL', '0/9', '0/12', 'STARS 0/33', 'LOCKED'].concat(MOMENTS.map((sc) => sc.name)).every((w) => tl.includes(w)), `screen ${s0.app}/${s0.screen}, open ${s0.open.join('')}`);
   await R.press('ArrowDown');
   const l1 = await R.texts();
   await R.press('Enter');
   const s1 = await R.st();
-  check('a locked scene says what opens it and does not open', s1.screen === 'list' && s1.sel === 1 && s1.msg.includes('WIN A STAR IN FIRST TOUCH') &&
-    l1.includes('LOCKED: WIN A STAR IN FIRST TOUCH TO OPEN IT'), s1.msg);
+  check('a locked scene says what opens it and does not open', s1.screen === 'list' && s1.sel === 1 && s1.msg.includes('WIN A STAR IN ONE ON ONE') &&
+    l1.includes('LOCKED: WIN A STAR IN ONE ON ONE TO OPEN IT'), s1.msg);
   await R.press('ArrowUp');
   await R.press('Enter');
   const bt = await R.texts();
-  await R.pal('brief-first-touch');
+  await R.pal('brief-one-on-one');
   const s2 = await R.st();
   check('the brief: two story lines, the three targets, the key hint, ENTER - PLAY', s2.screen === 'brief' &&
-    ['SUNDAY MORNING', 'SCORE WITHIN 5 SECONDS', 'SCORE WITHIN 3 SECONDS', 'SHOOT (HOLD TO CHARGE)', 'ENTER - PLAY'].every((w) => bt.includes(w)), bt.slice(0, 160));
+    ['SUNDAY MORNING', 'SCORE WITHIN 10 SECONDS', 'DO IT ALL YOURSELF: NO PASSES', ' - SPRINT   ', ' - SHOOT', 'ENTER - PLAY'].every((w) => bt.includes(w)), bt.slice(0, 160));
 
   // ---- a scene: the freeze, a fail, RETRY ------------------------------------------------------------
   await page.evaluate(() => { __pf.app.profile = false; });
@@ -182,21 +184,22 @@ async function main(browser) {
     return { n, still, live: !mo.frozen() && mo.session.t > 0, moved: m.ball.x !== x, mt: m.time };
   });
   check('ENTER plays: the scene opens frozen (0.6 s, nothing moves), then goes live; the match clock never runs; no share hook in play',
-    fz.screen === MATCH_SCREEN && fz.id === 'first-touch' && fz.frozen && fz.f > 0.4 && fz2.still && fz2.live && fz2.mt === fz.mt && !fz.hook,
+    fz.screen === MATCH_SCREEN && fz.id === 'one-on-one' && fz.frozen && fz.f > 0.4 && fz2.still && fz2.live && fz2.mt === fz.mt && !fz.hook,
     `freeze ${f1(fz.f)} s left at the first frame, ${fz2.n} ticks still; live ${fz2.live}`);
   const r1 = await page.evaluate(stepToResult, 70);
   const sF = await R.st();
   const ft = await R.texts();
   await R.pal('result-fail');
-  check('left alone it fails (they get the ball): the result panel, no stars, RETRY selected, NEXT and SHARE not usable, nothing in the records',
+  // (left alone, ONE ON ONE ends LOST IT, TIME UP or now and then THEY SCORED, by the seed)
+  check('left alone it fails: the end word, the result panel, no stars, RETRY selected, NEXT and SHARE not usable, nothing in the records',
     r1.over && sF.stars === 0 && sF.resSel === 1 && sF.resOk.join('') === '0101' && ft.includes('ENTER - RETRY') && ft.includes('NO STARS') &&
-    ft.includes('LOST IT') && JSON.stringify(await page.evaluate(() => __pf.records())) === rec0, `why ${r1.why}, rows ${sF.resOk.join('')}, sel ${sF.resSel}`);
+    ['LOST IT', 'TIME UP', 'THEY SCORED'].includes(END_WORD[r1.why]) && ft.includes(END_WORD[r1.why]) && JSON.stringify(await page.evaluate(() => __pf.records())) === rec0, `why ${r1.why}, rows ${sF.resOk.join('')}, sel ${sF.resSel}`);
   const m0 = await page.evaluate(() => { window.__m0 = __pf.match; return true; });
   await R.press('Enter');
   const sR = await R.st();
   const newM = await page.evaluate(() => __pf.match !== window.__m0);
   check('RETRY: one key press and the scene starts again (a new match, frozen for its 0.6 s, so playing again in under 1 s)',
-    m0 && newM && sR.app === MATCH_SCREEN && !sR.over && sR.freeze > 0.3 && sR.freeze <= 0.6 && sR.moment === 'first-touch', `freeze ${f1(sR.freeze)}`);
+    m0 && newM && sR.app === MATCH_SCREEN && !sR.over && sR.freeze > 0.3 && sR.freeze <= 0.6 && sR.moment === 'one-on-one', `freeze ${f1(sR.freeze)}`);
   await page.evaluate(() => { __pf.step(60); window.__m0 = __pf.match; });
   await R.press('KeyR');
   const rR = await page.evaluate(() => ({ fresh: __pf.match !== window.__m0, frozen: __pf.moments.frozen() }));
@@ -219,9 +222,9 @@ async function main(browser) {
   const sW = await R.st();
   const wt = await R.texts();
   await R.pal('result-win');
-  check('a goal within 3 s: 3 stars, NEW BEST!, NEXT selected, all four rows usable; the best stored at once',
+  check('a goal within 10 s with no pass: 3 stars, NEW BEST!, NEXT selected, all four rows usable; the best stored at once',
     w.over && w.why === 1 && w.stars === 3 && sW.newBest && sW.resSel === 0 && sW.resOk.join('') === '1111' &&
-    wt.includes('3 STARS!') && wt.includes('NEW BEST!') && JSON.parse(sW.stored).stars['first-touch'] === 3,
+    wt.includes('3 STARS!') && wt.includes('NEW BEST!') && JSON.parse(sW.stored).stars['one-on-one'] === 3,
     `why ${w.why}, stars ${w.stars}, new best ${sW.newBest}, sel ${sW.resSel}, rows ${sW.resOk.join('')}, stored ${sW.stored}`);
   await page.evaluate(() => { __pf.step(30); });
   await R.frames(2);
@@ -233,7 +236,7 @@ async function main(browser) {
   const log = await page.evaluate(() => window.__shareLog.slice());
   const shared = await R.texts();
   await R.pal('result-shared');
-  const want = S.shareText(S.momentLine('FIRST TOUCH', 3));
+  const want = S.shareText(S.momentLine('ONE ON ONE', 3));
   check('SHARE (ENTER on it): the line copied from the key press itself (fake clipboard), COPIED said, the panel stays; the hook only on the panel',
     hk.hook && log.length === 1 && log[0] === want && sS.shareMsg === 1 && sS.over && shared.includes('COPIED - PASTE IT TO A FRIEND') &&
     await page.evaluate(() => __pf.match === window.__m0), `${JSON.stringify(log)}`);
@@ -241,7 +244,7 @@ async function main(browser) {
   await R.press('Enter');
   const sN = await R.st();
   const nt = await R.texts();
-  check('NEXT opens the next scene\'s brief (ONE ON ONE, open now); the hook is gone', sN.app === MOMENTS_SCREEN && sN.screen === 'brief' && sN.sel === 1 && nt.includes('ONE ON ONE') && !sN.hook,
+  check('NEXT opens the next scene\'s brief (GIVE AND GO, open now); the hook is gone', sN.app === MOMENTS_SCREEN && sN.screen === 'brief' && sN.sel === 1 && nt.includes('GIVE AND GO') && !sN.hook,
     `${sN.app}/${sN.screen}/${sN.sel}`);
   await R.press('Escape');
   const lt = await R.texts();
@@ -249,13 +252,13 @@ async function main(browser) {
   const sL = await R.st();
   await R.press('Escape');
   const sT = await R.st();
-  check('the list shows the stars (STARS 3/36) and ONE ON ONE open; ESC goes back to the title with MOMENTS selected',
-    sL.screen === 'list' && sL.total === 3 && sL.open.join('') === '110000000000' && lt.includes('STARS 3/36') && sT.app === TITLE_SCREEN && sT.menu === ROW.MOMENTS,
+  check('the list shows the stars (STARS 3/33) and GIVE AND GO open; ESC goes back to the title with MOMENTS selected',
+    sL.screen === 'list' && sL.total === 3 && sL.open.join('') === '11000000000' && lt.includes('STARS 3/33') && lt.includes('3/9') && sT.app === TITLE_SCREEN && sT.menu === ROW.MOMENTS,
     `total ${sL.total}, title row ${sT.menu}`);
 
   // ---- every scene's opening picture ------------------------------------------------------------------
   const pics = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < N; i++) {
     const s = await page.evaluate(async (k) => {
       const L = await import('./src/moments/logic.js');
       __pf.startMoment(L.MOMENTS[k]);
@@ -265,7 +268,7 @@ async function main(browser) {
     await R.pal(`scene-${String(i + 1).padStart(2, '0')}-${s.id}`);
     pics.push(s);
   }
-  check('every scene opens on its own picture, frozen', pics.length === 12 && pics.every((p) => p.frozen) && new Set(pics.map((p) => p.id)).size === 12);
+  check('every scene opens on its own picture, frozen', pics.length === N && pics.every((p) => p.frozen) && new Set(pics.map((p) => p.id)).size === N);
 
   // ---- no per-frame allocation in a scene played in real time -----------------------------------------
   {
@@ -280,7 +283,7 @@ async function main(browser) {
       let seed = 4242;
       const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
       for (let k = 0; k < 120; k++) {
-        __pf.startMoment(L.MOMENTS[(k * 5) % 12]);
+        __pf.startMoment(L.MOMENTS[(k * 5) % L.MOMENTS.length]);
         let g = 0;
         while (!__pf.moments.over && g++ < 900) {
           if (g % 15 === 0) {
@@ -297,7 +300,7 @@ async function main(browser) {
         dn.fill(0); la.fill(0);
         __pf.drive(80, 1000 / 60);       // the big word, the result panel
       }
-      __pf.startMoment(L.MOMENTS[5]);
+      __pf.startMoment(L.momentById('round-the-block'));
     });
     // and a few seconds in real time with real keys before measuring
     for (const k of ['KeyS', 'KeyW', 'KeyS', 'KeyW', 'KeyS', 'KeyW']) { await page.keyboard.down(k); await sleep(400); await page.keyboard.up(k); }
@@ -347,7 +350,7 @@ async function main(browser) {
   await page.evaluate(() => { __pf.toMoments(-1); });
   await R.frames(2);
   const sRl = await R.st();
-  check('the best stars survive a reload (as before it, FIRST TOUCH 3, ONE ON ONE open); moments never counted as matches',
+  check('the best stars survive a reload (as before it, ONE ON ONE 3, GIVE AND GO open); moments never counted as matches',
     sRl.best.join('') === before && sRl.best[0] === 3 && sRl.open[1] === 1 && JSON.stringify(await page.evaluate(() => __pf.records())) === rec0, `best ${before} -> ${sRl.best.join('')}`);
 
   // ---- palette, sizes, layout, errors -----------------------------------------------------------------
@@ -411,7 +414,7 @@ async function phone(browser) {
   const p2 = await R.st();
   const fresh = await page.evaluate(() => __pf.match !== window.__m0);
   check('a phone: a tap on the selected first row opens its brief, ENTER - PLAY tapped plays (the touch controls on the pitch), RETRY tapped on the result plays again',
-    rows.length === 12 && b1.screen === 'brief' && !!play && p1.app === MATCH_SCREEN && p1.moment === 'first-touch' && mode && !!rt && fresh && p2.app === MATCH_SCREEN && !p2.over,
+    rows.length === N && b1.screen === 'brief' && !!play && p1.app === MATCH_SCREEN && p1.moment === 'one-on-one' && mode && !!rt && fresh && p2.app === MATCH_SCREEN && !p2.over,
     `rows ${rows.length}, ${b1.screen}, play ${!!play}, ${p1.app}, retry ${!!rt}/${fresh}`);
   const bad = R.pals.filter((p) => p.off > 0 || !p.sizeOk);
   const hb = R.hud.filter((h) => h.issues.length);

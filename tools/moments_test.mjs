@@ -1,8 +1,8 @@
-// Moments checks (src/moments/logic.js and save.js, docs/specs/phase8-2-moments.md): the twelve
+// Moments checks (src/moments/logic.js and save.js, docs/specs/phase8-2-moments.md): the eleven
 // scenes as data, every scene played in a real engine match through player 1's input slot by
 // scripted players (tools/moments_bots.mjs): a planned player gets 3 stars in every scene, an idle
-// one none in a scoring scene, a clumsy one (late, off target, half the charge) a star in most of
-// chapter 1, and a "shoot at once" player is reported scene by scene (it must not win them); the
+// one none in a scoring scene, a clumsy one (late, off target, half the charge) a star in every
+// scene of chapter 1, and a "shoot at once" player is reported scene by scene (it must win none); the
 // judge on made-up end states; the opening freeze; the locks; the save decoder, fuzzed.
 //   node tools/moments_test.mjs
 // Deterministic (fixed seeds). One PASS/FAIL line per check; exits non-zero on any failure.
@@ -27,7 +27,7 @@ const FONT = /^[A-Z0-9 .,'!?:()/+%&-]*$/;
 const SEEDS = (n) => Array.from({ length: n }, (_, i) => (i + 1) * 7919);
 const M = L.MOMENTS;
 
-// ---- the twelve: data ---------------------------------------------------------------------------
+// ---- the eleven: data ---------------------------------------------------------------------------
 {
   const bad = [];
   for (const sc of M) {
@@ -53,9 +53,9 @@ const M = L.MOMENTS;
     if (L.hintFor(sc, 0).length > 60 || L.hintFor(sc, 1).length > 60 || L.hintFor(sc, 2).length > 60) why.push('hint');
     if (why.length) bad.push(sc.id + ': ' + why.join(','));
   }
-  check('data', M.length === 12 && new Set(L.MOMENT_IDS).size === 12 && L.CHAPTERS.length === 3 &&
-    M.every((sc, i) => sc.chapter === (i >> 2)) && bad.length === 0,
-    `12 scenes, 3 chapters of 4, ids unique, words in the font and in their room, 10-20 s, the hero (slot 3) in every scene${bad.length ? ': ' + bad.join(' | ') : ''}`);
+  check('data', M.length === 11 && new Set(L.MOMENT_IDS).size === 11 && L.CHAPTERS.length === 3 &&
+    same(M.map((sc) => sc.chapter), [0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]) && bad.length === 0,
+    `11 scenes in 3 chapters (3 + 4 + 4), ids unique, words in the font and in their room, 10-20 s, the hero (slot 3) in every scene${bad.length ? ': ' + bad.join(' | ') : ''}`);
 }
 // an end record where every rule is met (each rule's own field)
 function allTrue() {
@@ -68,7 +68,7 @@ function allTrue() {
   const e = (o) => Object.assign(L.newEnd(), o);
   const by = (id) => L.momentById(id);
   const cases = [
-    ['first-touch', { goal: true, t: 2.9 }, 3], ['first-touch', { goal: true, t: 4 }, 2], ['first-touch', { goal: true, t: 5.5 }, 1], ['first-touch', {}, 0],
+    ['win-it-back', { goal: true, t: 7.9 }, 3], ['win-it-back', { goal: true, t: 10 }, 2], ['win-it-back', { goal: true, t: 13 }, 1], ['win-it-back', {}, 0],
     ['one-on-one', { goal: true, t: 11, passes: 0 }, 1], ['one-on-one', { goal: true, t: 6, passes: 1 }, 2], ['one-on-one', { goal: true, t: 6 }, 3],
     ['give-and-go', { oneTwo: true }, 1], ['give-and-go', { goal: true }, 0], ['give-and-go', { oneTwo: true, goal: true }, 2],
     ['give-and-go', { oneTwo: true, goal: true, fromOneTwo: true }, 3],
@@ -122,24 +122,27 @@ const rows = [];
   check('good-rate', weak.length === 0, `... in at least 3 of ${N} seeds each${weak.length ? ': fewer in ' + weak.join(', ') : ''}`);
   const idleWon = M.filter((sc, i) => sc.kind !== 'defend' && res.idle[i].some((x) => x > 0)).map((sc) => sc.name);
   check('idle', idleWon.length === 0, `touching nothing wins no star in any scoring scene${idleWon.length ? ': stars in ' + idleWon.join(', ') : ''}`);
-  const ch1 = [0, 1, 2, 3].filter((i) => median(res.clumsy[i]) >= 1).length;
-  check('clumsy', ch1 >= 3, `a clumsy player (1.5 s late, 14 px off target, half the charge) gets a star in ${ch1} of the 4 park scenes (most of seeds)`);
-  // shooting at once is the whole idea of FIRST TOUCH (the keeper is down); nowhere else does it win
-  const trick = M.filter((sc, i) => i > 0 && three(res.rush[i]) > N / 4).map((sc) => sc.name);
-  check('rush', trick.length === 0, `"shoot at once" gets 3 stars in no scene but FIRST TOUCH (3 stars: ${M.map((sc, i) => three(res.rush[i])).join(' ')} of ${N})${trick.length ? ': too often in ' + trick.join(', ') : ''}`);
+  // (each park scene opens the next, so a beginner needs a star in all of them)
+  const park = M.map((sc, i) => i).filter((i) => M[i].chapter === 0), ch1 = park.filter((i) => median(res.clumsy[i]) >= 1).length;
+  check('clumsy', ch1 === park.length, `a clumsy player (1.5 s late, 14 px off target, half the charge) gets a star in ${ch1} of the ${park.length} park scenes (most of seeds)`);
+  const trick = M.filter((sc, i) => three(res.rush[i]) > N / 4).map((sc) => sc.name);
+  check('rush', trick.length === 0, `"shoot at once" wins no scene with 3 stars (at most 2 seeds of 8; 3 stars: ${M.map((sc, i) => three(res.rush[i])).join(' ')} of ${N})${trick.length ? ': too often in ' + trick.join(', ') : ''}`);
   // the same seed plays the same way
-  const a = play(M[6], 7919, BOTS.good(6)), b = play(M[6], 7919, BOTS.good(6));
+  const ti = L.momentIndex('thread-it');
+  const a = play(M[ti], 7919, BOTS.good(ti)), b = play(M[ti], 7919, BOTS.good(ti));
   check('replay', a.stars === b.stars && a.ticks === b.ticks && same(a.e, b.e), 'a scene played twice with the same seed and player ends the same, tick for tick');
 }
 
 // ---- the end record in a real scene: what a goal was ----------------------------------------------
 {
-  const r5 = play(M[4], 7919, BOTS.good(4)), r7 = play(M[6], 7919, BOTS.good(6)), r3 = play(M[2], 7919, BOTS.good(2));
-  check('end-kinds', r5.e.chip && r5.why === L.END.GOAL && r7.e.through && r7.e.assist && r7.e.firstTime && r3.e.oneTwo && r3.e.fromOneTwo,
+  const by = (id, sd, bot) => { const i = L.momentIndex(id); return play(M[i], sd, BOTS[bot](i)); };
+  // (THREAD IT at the second seed: at the first the keeper saves the mate's shot, so there is no assist)
+  const ot = by('over-the-top', 7919, 'good'), ti = by('thread-it', 2 * 7919, 'good'), gg = by('give-and-go', 7919, 'good');
+  check('end-kinds', ot.e.chip && ot.why === L.END.GOAL && ti.e.through && ti.e.assist && ti.e.firstTime && gg.e.oneTwo && gg.e.fromOneTwo,
     `read from the match: OVER THE TOP's goal a chip, THREAD IT's a through-ball and a first-time assist, GIVE AND GO's from the one-two`);
-  const idle = play(M[0], 7919, BOTS.idle(0)), pen = play(M[11], 7919, BOTS.idle(11));
-  check('end-ways', idle.why === L.END.LOST && pen.why === L.END.TIME && pen.t >= M[11].secs - 1e-6 && idle.t < M[0].secs,
-    `left alone, FIRST TOUCH ends when they have the ball ${L.LOSE_TIME} s (${idle.t.toFixed(1)} s); THE FINAL's penalty not taken ends at time up`);
+  const idle = by('give-and-go', 7919, 'idle'), pen = by('the-final', 7919, 'idle');
+  check('end-ways', idle.why === L.END.LOST && pen.why === L.END.TIME && pen.t >= L.momentById('the-final').secs - 1e-6 && idle.t < L.momentById('give-and-go').secs,
+    `left alone, GIVE AND GO ends when they have the ball ${L.LOSE_TIME} s (${idle.t.toFixed(1)} s); THE FINAL's penalty not taken ends at time up`);
 }
 
 // ---- what is seen is what counts: nothing goes into a net after the scene has ended ----------------
@@ -184,11 +187,11 @@ const rows = [];
 
 // ---- locks ------------------------------------------------------------------------------------------
 {
-  const b = new Uint8Array(12);
+  const n = M.length, b = new Uint8Array(n);
   const open0 = M.map((sc, i) => L.unlocked(b, i));
   b[0] = 1; b[1] = 0; b[2] = 3;
   const open1 = M.map((sc, i) => L.unlocked(b, i));
-  check('locks', same(open0, [true].concat(Array(11).fill(false))) && same(open1.slice(0, 5), [true, true, false, true, false]) && !L.unlocked(b, 12) && !L.unlocked(b, -1),
+  check('locks', same(open0, [true].concat(Array(n - 1).fill(false))) && same(open1.slice(0, 5), [true, true, false, true, false]) && !L.unlocked(b, n) && !L.unlocked(b, -1),
     'the first scene is always open; a star in a scene opens the next; nothing else');
 }
 
@@ -196,22 +199,29 @@ const rows = [];
 {
   const mem = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => m.delete(k) }; };
   const st = mem();
-  const best = new Uint8Array(12); best[0] = 3; best[1] = 1; best[11] = 2;
+  const best = new Uint8Array(M.length); best[0] = 3; best[1] = 1; best[M.length - 1] = 2;
   const w = S.saveBest(st, best);
   const back = S.loadBest(st);
   const text = st.m.get(S.MOMENTS_KEY);
-  check('save', w && same([...back], [...best]) && same(JSON.parse(text), { v: 1, stars: { 'first-touch': 3, 'one-on-one': 1, 'the-final': 2 } }) &&
-    S.totalStars(back) === 6 && S.momentsSum(S.decodeMoments(text)) === '6/36 STARS' && S.MOMENTS_KEY === 'floodlight-fives.moments.v1',
+  check('save', w && same([...back], [...best]) && same(JSON.parse(text), { v: 1, stars: { 'one-on-one': 3, 'give-and-go': 1, 'the-final': 2 } }) &&
+    S.totalStars(back) === 6 && S.momentsSum(S.decodeMoments(text)) === '6/33 STARS' && S.MOMENTS_KEY === 'floodlight-fives.moments.v1',
     `round trip under ${S.MOMENTS_KEY}: ${text}`);
   const refused = ['', 'x', 'null', '[]', '1', '{}', '{"v":2,"stars":{}}', '{"v":1}', '{"v":1,"stars":[]}', '{"v":1,"stars":{"nope":1}}',
-    '{"v":1,"stars":{"first-touch":0}}', '{"v":1,"stars":{"first-touch":4}}', '{"v":1,"stars":{"first-touch":1.5}}', '{"v":1,"stars":{"first-touch":"2"}}',
+    '{"v":1,"stars":{"one-on-one":0}}', '{"v":1,"stars":{"one-on-one":4}}', '{"v":1,"stars":{"one-on-one":1.5}}', '{"v":1,"stars":{"one-on-one":"2"}}',
     '{"v":1,"stars":{},"x":1}', '{"v":"1","stars":{}}', 'x'.repeat(3000)];
   const let_ = refused.filter((t) => S.decodeMoments(t) !== null);
   const thrower = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
-  const dam = mem(); dam.setItem(S.MOMENTS_KEY, '{"v":1,"stars":{"first-touch":9}}');
+  const dam = mem(); dam.setItem(S.MOMENTS_KEY, '{"v":1,"stars":{"one-on-one":9}}');
   check('save-refusals', let_.length === 0 && S.decodeMoments(undefined) === null && S.decodeMoments(42) === null && same(JSON.parse(JSON.stringify(S.decodeMoments('{"v":1,"stars":{}}'))), { v: 1, stars: {} }) &&
     S.loadBest(thrower).every((x) => x === 0) && S.loadBest(dam).every((x) => x === 0) && S.loadBest(null).every((x) => x === 0) && S.saveBest(thrower, best) === false && S.saveBest(null, best) === false,
     `strict: ${refused.length} damaged texts refused; damaged, blocked or no storage loads as no stars and never throws${let_.length ? ': let through ' + let_.join(' | ') : ''}`);
+  // a save from when FIRST TOUCH was the first scene: its stars are dropped, the others load
+  const old = mem(); old.setItem(S.MOMENTS_KEY, '{"v":1,"stars":{"first-touch":3,"one-on-one":2,"thread-it":1}}');
+  const ob = S.loadBest(old), od = S.decodeMoments(old.getItem(S.MOMENTS_KEY));
+  S.saveBest(old, ob);
+  check('save-old', ob[0] === 2 && ob[L.momentIndex('thread-it')] === 1 && S.totalStars(ob) === 3 && od !== null && S.momentsSum(od) === '3/33 STARS' &&
+    same(JSON.parse(old.getItem(S.MOMENTS_KEY)), { v: 1, stars: { 'one-on-one': 2, 'thread-it': 1 } }),
+    `an older save that names FIRST TOUCH loads without it, its other stars intact (${od === null ? 'refused' : S.momentsSum(od)}), and the next save leaves it out`);
   let seed = 77, bad = 0, ok = 0;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
   for (let i = 0; i < 3000; i++) {

@@ -120,27 +120,19 @@ function finish(sl, m, st, p, near, n, off) {
 }
 
 // ---- the plans --------------------------------------------------------------------------------------
-// late: seconds to wait first (per scene: a number, or an array of 12); aimOff: px off the planned
-// aim (clumsy); hold: shot charge scale
+// late: seconds to wait first (a number, or an array, one for each scene); aimOff: px off the
+// planned aim (clumsy); hold: shot charge scale
 function plans(lateS, aimOff, hold) {
   const lt = (i) => Math.round((typeof lateS === 'number' ? lateS : lateS[i]) / DT);
   const W = (st) => st.k >= st.late;
   const fns = [
-    // 1 FIRST TOUCH: shoot at once, low and hard, at the far side of the goal
-    (sl, m, s, st) => {
-      const p = me(m);
-      if (!W(st)) return;
-      steer(sl, p, X1, CY + 14 + aimOff);
-      if (has(m, p) && st.phase === 0) { st.phase = 1; st.a = st.k; }
-      if (st.phase === 1) charge(sl, st, 6 * hold);
-    },
-    // 2 ONE ON ONE: take the defender on (a swerve when he comes close), shoot past the keeper
+    // 1 ONE ON ONE: take the defender on (a swerve when he comes close), shoot past the keeper
     (sl, m, s, st) => {
       const p = me(m);
       if (!has(m, p) && st.f === 0 || !W(st)) return;
       finish(sl, m, st, p, 70, 14 * hold, aimOff);
     },
-    // 3 GIVE AND GO: tap SKILL at once (the one-two), run on, take it back, carry it in and shoot
+    // 2 GIVE AND GO: tap SKILL at once (the one-two), run on, take it back, carry it in and shoot
     (sl, m, s, st) => {
       const p = me(m), h = hero(m);
       if (st.phase === 0) { steer(sl, h, X1 - 60, CY + 30); if (W(st)) { sl.skillPressed = true; st.phase = 1; } return; }
@@ -151,7 +143,7 @@ function plans(lateS, aimOff, hold) {
       }
       if (has(m, p) || st.f === 1) finish(sl, m, st, p, 55, 40 * hold, aimOff);
     },
-    // 4 WIN IT BACK: chase him down, slide in, then go and score
+    // 3 WIN IT BACK: chase him down, slide in, then go and score
     (sl, m, s, st) => {
       const p = me(m), b = m.ball;
       if (!W(st)) return;
@@ -162,7 +154,7 @@ function plans(lateS, aimOff, hold) {
       }
       if (has(m, p) || st.f === 1) finish(sl, m, st, p, 55, 40 * hold, aimOff);
     },
-    // 5 OVER THE TOP: the chip at once over the keeper who is coming
+    // 4 OVER THE TOP: the chip at once over the keeper who is coming
     (sl, m, s, st) => {
       const p = me(m);
       steer(sl, p, X1, CY + aimOff);
@@ -171,7 +163,7 @@ function plans(lateS, aimOff, hold) {
       sl.skill = st.k - st.a < 20;
       charge(sl, st, 40 * hold);
     },
-    // 6 ROUND THE BLOCK: aim at the far post, hold the shot past a third (it curls)
+    // 5 ROUND THE BLOCK: aim at the far post, hold the shot past a third (it curls)
     (sl, m, s, st) => {
       const p = me(m);
       if (!has(m, p) && st.phase === 0) return;
@@ -179,7 +171,7 @@ function plans(lateS, aimOff, hold) {
       if (W(st) && st.phase === 0) { st.phase = 1; st.a = st.k; }
       if (st.phase === 1) charge(sl, st, 40 * hold);
     },
-    // 7 THREAD IT: SKILL + PASS ahead of the runner, then he strikes it first time
+    // 6 THREAD IT: SKILL + PASS ahead of the runner, then he strikes it first time
     (sl, m, s, st) => {
       const p = me(m), h = hero(m), q = m.teams[0].players[4];
       if (st.phase === 0) {
@@ -192,7 +184,7 @@ function plans(lateS, aimOff, hold) {
       if (st.phase === 2) { if (st.k - st.a < 5 * hold) sl.shoot = true; }
       else if (st.phase === 1 && m.ball.owner === null && Math.hypot(m.ball.x - q.x, m.ball.y - q.y) < 14) sl.shoot = true;
     },
-    // 8 TWO ON ONE: square it to the mate; whoever has it runs in, lays it off when the defender
+    // 7 TWO ON ONE: square it to the mate; whoever has it runs in, lays it off when the defender
     // comes, and scores
     (sl, m, s, st) => {
       const p = me(m), h = hero(m), q = m.teams[0].players[4];
@@ -201,15 +193,17 @@ function plans(lateS, aimOff, hold) {
       if (layOff(sl, m, st, p)) return;
       finish(sl, m, st, p, 55, 40 * hold, aimOff);
     },
-    // 9 FROM DISTANCE: a few steps in, then from 180 out a shot held 25 ticks at the top corner
+    // 8 FROM DISTANCE: a few steps in and toward the middle, then from 180 out a hard shot (held 40
+    // ticks, nearly the full bar; struck from about 155) a little up: it curls in, some 12 px
+    // inside the lower post
     (sl, m, s, st) => {
       const p = me(m);
       if (!has(m, p) && st.phase < 2) return;
-      if (st.phase === 0) { steer(sl, p, X1 - 140, CY + 20); sl.sprint = true; if (p.x >= X1 - 180 && st.k > st.late) { st.phase = 1; st.a = st.k; } return; }
-      sl.mx = 0.9; sl.my = -0.4 + aimOff / 40;
-      if (st.phase === 1) { if (st.k - st.a < 25 * hold) sl.shoot = true; else st.phase = 2; }
+      if (st.phase === 0) { steer(sl, p, X1 - 120, CY - 20); sl.sprint = true; if (p.x >= X1 - 180 && st.k > st.late) { st.phase = 1; st.a = st.k; } return; }
+      sl.mx = 0.9; sl.my = -0.15 + aimOff / 40;
+      if (st.phase === 1) { if (st.k - st.a < 40 * hold) sl.shoot = true; else st.phase = 2; }
     },
-    // 10 HOLD OUT: control whoever is nearest the ball, get goal-side of it and stand in (a
+    // 9 HOLD OUT: control whoever is nearest the ball, get goal-side of it and stand in (a
     // standing challenge keeps the ball; a slide only to stop a shot from close)
     (sl, m, s, st) => {
       const p = me(m), b = m.ball, x0 = FIELD.x0;
@@ -222,7 +216,8 @@ function plans(lateS, aimOff, hold) {
         if (best !== p) sl.passPressed = true;
       }
     },
-    // 11 LAST KICK: to the mate up front, and back into the hero's run; he shoots
+    // 10 LAST KICK: to the mate up front, who carries it on while the hero runs into the box, and
+    // back to him; he shoots hard, away from the keeper
     (sl, m, s, st) => {
       const p = me(m), h = hero(m), q = m.teams[0].players[4];
       if (st.phase === 0) { steer(sl, h, q.x, q.y); if (W(st) && st.k > 2) { sl.passPressed = true; st.phase = 1; } return; }
@@ -230,14 +225,18 @@ function plans(lateS, aimOff, hold) {
       if (st.phase === 2) {
         if (!has(m, q)) return;
         steer(sl, q, X1 - 40, CY - 30);
-        if (st.k - st.a > 12) { steer(sl, q, h.x + 25, h.y); sl.passPressed = true; st.phase = 3; }
+        if (st.k - st.a > 44) { steer(sl, q, h.x + 25, h.y); sl.passPressed = true; st.phase = 3; }
         return;
       }
-      if (st.phase === 3) { steer(sl, p, X1 - 50, CY); if (has(m, h)) { st.phase = 4; st.a = st.k; } return; }
-      sl.mx = 1; sl.my = m.teams[1].players[0].y > CY ? -0.6 : 0.6;
-      charge(sl, st, 8 * hold);
+      if (st.phase === 3) {
+        steer(sl, p, X1 - 50, CY);
+        if (has(m, h)) { st.phase = 4; st.a = st.k + 1; st.fy = m.teams[1].players[0].y > CY ? -1 : 1; }      // (his side, picked once)
+        return;
+      }
+      sl.mx = 1; sl.my = 0.3 * st.fy;
+      charge(sl, st, 40 * hold);
     },
-    // 12 THE FINAL: aim at the top corner, hold the shot to 85%, let go
+    // 11 THE FINAL: aim at the top corner, hold the shot to 85%, let go
     (sl, m, s, st) => {
       const pk = m.pk;
       if (pk.phase !== 1) return;       // AIM
@@ -250,7 +249,7 @@ function plans(lateS, aimOff, hold) {
   return fns.map((f, i) => (sl, m, s, st) => { if (st.k === 0) st.late = lt(i); f(sl, m, s, st); });
 }
 
-const GOOD = plans([0, 1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 1);
+const GOOD = plans([1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 1);
 // a beginner: stands still for 1.5 s first, aims 14 px off, holds shots half as long
 const CLUMSY = plans(1.5, 14, 0.5);
 

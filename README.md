@@ -602,8 +602,8 @@ does not restart it), `Esc` goes back. Bests are kept with the records
 ## Moments
 
 **MOMENTS** on the title screen tells one player's rise, K. KIPPS's, from a park pitch to a cup
-final, in twelve short scenes of 10 to 14 seconds (three chapters: THE PARK, THE CLUB, THE
-FINAL). Each is about one idea: tap it in, beat the last defender, a one-two, win it back, chip
+final, in eleven short scenes of 10 to 14 seconds (three chapters: THE PARK, THE CLUB, THE
+FINAL). Each is about one idea: beat the last defender, a one-two, win it back, chip
 the keeper, curl it round a defender, a through-ball, a two-on-one, a long shot, hold out, the
 last kick, the penalty. The list shows each scene's best stars and the total (STARS n/36); a
 star in a scene opens the next. `Enter` shows the brief: two lines of story, the three targets
@@ -913,7 +913,7 @@ src/
     logic.js     the scenarios as data, the daily from the UTC date, the match options, the stars (pure, runs under Node)
     ui.js        the list, the brief, pause, result and records
     screens.js   drawing: the list, the brief, the target line, the pause and result panels
-  moments/       the title's MOMENTS: twelve story scenes
+  moments/       the title's MOMENTS: eleven story scenes
     logic.js     the scenes as data, placing the players, watching the match, the stars (pure, runs under Node)
     save.js      the best stars (floodlight-fives.moments.v1)
     ui.js        the list, the brief, a scene's pause and result, SHARE

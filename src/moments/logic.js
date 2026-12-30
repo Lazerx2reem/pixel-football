@@ -1,4 +1,4 @@
-// Moments (docs/specs/phase8-2-moments.md): twelve short story scenes of 10-14 s, won for 1-3
+// Moments (docs/specs/phase8-2-moments.md): eleven short story scenes of 10-14 s, won for 1-3
 // stars, told as one player's rise from a park pitch to a cup final. Pure logic, no DOM; runs
 // under Node (tools/moments_test.mjs).
 //
@@ -41,9 +41,9 @@
 //   power n             a goal struck at n or more of the full charge
 //
 // API:
-//   MOMENTS (12 scenes), MOMENT_IDS, CHAPTERS, STAR_MAX, HERO_NAME, FREEZE, LOSE_TIME, FIRST_TIME,
+//   MOMENTS (11 scenes), MOMENT_IDS, CHAPTERS, STAR_MAX, HERO_NAME, FREEZE, LOSE_TIME, FIRST_TIME,
 //   CORNER, END (end reasons), END_WORD (the HUD's big word for each)
-//   momentById(id) -> the scene or null;  momentIndex(id) -> 0..11 or -1
+//   momentById(id) -> the scene or null;  momentIndex(id) -> 0..10 or -1
 //   unlocked(best, i) -> scene i can be played (the first always; then a star in the one before)
 //   momentSpec(scene, seed) -> the club match spec (Teams.matchSpec, the default clubs; the hero named)
 //   momentOpts(scene, spec, slot) -> createMatch options (the caller adds the weather)
@@ -117,17 +117,8 @@ function make(d) {
 export const MOMENTS = [
   // ---- THE PARK ----
   make({
-    id: 'first-touch', name: 'FIRST TOUCH', chapter: 0, light: 'DAY',
-    brief: ['SUNDAY MORNING IN THE PARK. THEIR KEEPER HAS SLIPPED', 'IN THE MUD. KIPPS JUST HAS TO TAP IT IN.'],
-    home: 15, away: 14, level: 0, secs: 10, mods: [[1, 1, 'spd', 0.8]],
-    players: [[0, 3, R(46, -12), 1, 0], [1, 0, R(30, 30), -1, 0, 2.6], [1, 1, R(175, -6), 1, 0]],
-    ball: [0, 3],
-    rules: [goal(), within(5), within(3)],
-    goals: [['SCORE', 'SCORE'], ['SCORE WITHIN 5 SECONDS', 'IN 5 S'], ['SCORE WITHIN 3 SECONDS', 'IN 3 S']],
-  }),
-  make({
     id: 'one-on-one', name: 'ONE ON ONE', chapter: 0, light: 'DAY',
-    brief: ['ONE DEFENDER LEFT, AND HIS SOCKS ARE ROUND HIS', 'ANKLES. TAKE HIM ON AND SCORE.'],
+    brief: ['SUNDAY MORNING IN THE PARK. ONE DEFENDER LEFT, AND', 'HIS SOCKS ARE ROUND HIS ANKLES. TAKE HIM ON AND SCORE.'],
     home: 15, away: 14, level: 0, secs: 12, hint: 'dribble', mods: [[1, 1, 'spd', 0.75], [1, 1, 'tak', 0.25]],
     players: [[0, 3, R(222, 12), 1, 0], [0, 4, R(196, -72), 1, 0], [1, 1, R(140, -18), -1, 0], [1, 0, [GK_X, CY], -1, 0]],
     ball: [0, 3],
