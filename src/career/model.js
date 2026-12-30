@@ -28,7 +28,7 @@
 //   keeper (slot 0) effective gk -> team `reaction` (0.50 at 50 .. 0.10 at 90), keeperSkill/Dive/Read,
 //     and the keeper's own pace multiplier; outfield-four mean PAS -> `decide`; mean DEF -> `slide`;
 //     mean overall -> `support`; per player: PAC -> spd, SHO -> aim (shot error) and pow, PAS -> pas,
-//     DEF -> tak. shootThr 0.55 / shootRange 125 fixed. Tactic: aggression 0.05 / 0.45 / 0.60 with
+//     DEF -> tak. shootThr 0.55 / shootRange 125 fixed. Tactic: aggression 0.05 / 0.45 / 0.65 with
 //     slide +0.08 / 0 / -0.055 and push/drop shape changes. Effective attribute = attribute x fitFactor.
 //   The pro develops naturally (flow.js calls develop() for him with pot 90); skill points come on top.
 //   develop(p, rng, ageNow, scale?) -> overall change (one season end; does not age the player;
@@ -183,9 +183,9 @@ export const MAP = {
   decide: [0.40, 0.12],          // from mean PAS (decision interval: passing quality)
   slide: [0.15, 0.31],           // from mean DEF (pressing: slide-tackle rate)
   support: [0.6, 1.0],           // from mean overall
-  aimErr: 0.09, passErr: 0.07, speed: 0.96, shootThr: 0.55, shootRange: 125, pressDist: 1.0,
+  aimErr: 0.08, passErr: 0.07, speed: 0.96, shootThr: 0.55, shootRange: 125, pressDist: 1.0,
   // tactic 0 defensive / 1 balanced / 2 attacking
-  aggression: [0.05, 0.45, 0.6], push: [0.08, 0.11, 0.14], drop: [0.10, 0.07, 0.04],
+  aggression: [0.05, 0.45, 0.65], push: [0.08, 0.11, 0.14], drop: [0.10, 0.07, 0.04],
   tSlide: [0.08, 0, -0.055], tPress: [1, 1, 1],
   // keeper, from slot 0's effective gk: [v50, v90]
   reaction: [0.50, 0.10], keeperSkill: [0.45, 0.85], keeperDive: [0.8, 1.0], keeperRead: [0.55, 1.0],

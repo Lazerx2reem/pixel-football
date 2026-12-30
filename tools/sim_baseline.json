@@ -335,19 +335,19 @@
   "ticks": 14028
  },
  "tactics/demo": {
-  "hash": "32a448fe",
+  "hash": "5b86b62b",
   "score": "1-2",
   "ticks": 11936
  },
  "tactics/club": {
-  "hash": "d31d4f6e",
-  "score": "0-10",
-  "ticks": 14080
+  "hash": "b9ca9ffb",
+  "score": "0-12",
+  "ticks": 14700
  },
  "subs/club": {
-  "hash": "43c1aeca",
-  "score": "0-14",
-  "ticks": 15636
+  "hash": "67e89080",
+  "score": "0-10",
+  "ticks": 14238
  },
  "subs/1p": {
   "hash": "bec0e5e4",
