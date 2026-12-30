@@ -1721,10 +1721,11 @@ async function boot() {
   // ---- frame loop -----------------------------------------------------------
   // Loop timing lives in a typed array: fractional numbers stored to closure variables
   // are boxed on the heap by the engine, once per store.
-  const T = new Float64Array(8);      // [LAST] previous rAF timestamp (ms), [ACC] unsimulated seconds
+  const T = new Float64Array(9);      // [LAST] previous rAF timestamp (ms), [ACC] unsimulated seconds
   const LAST = 0, ACC = 1, T0 = 2;    // [T0] frame start, when profiling
   const FDT = 3, OT = 4, OS = 5;      // [FDT] this frame's dt; online: [OT] host time since kick-off, [OS] since the last snapshot
   const RBW = 6, RATE = 7;            // rollback: [RBW] seconds stalled now, [RATE] this frame's clock rate
+  const MENU_T = 8;                   // seconds a menu (not live play) has been up, for a pad's B
   let started = false;
 
   // What a touch does this frame (src/touch.js): play (the stick and buttons on the pitch), a
@@ -1893,8 +1894,13 @@ async function boot() {
       if (st !== null) startOnlineGuest(st);
     }
 
+    // A pad's B is BACK in a menu (src/input.js), from OK_GUARD after the menu shows: B shoots in
+    // play, and a press made as the result panel appears must not leave it (as ENTER, takeOk).
+    const tm = touchMode();
+    T[MENU_T] = tm === TOUCH.MENU ? T[MENU_T] + dt : 0;
+    input.padMenu = T[MENU_T] >= OK_GUARD;
     input.pollPads();
-    touch.update(touchMode());
+    touch.update(tm);
     setTouchUi(touch.visible);
     trainingUi.ui.touch = touch.visible ? (touch.bars ? 1 : 2) : 0;
     handleUi();

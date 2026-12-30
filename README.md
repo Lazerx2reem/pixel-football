@@ -93,6 +93,10 @@ that confirms does not also shoot when play goes on.
   - A button keeps the meaning it had when you pressed it: X held from a tackle does not
     turn into a chip when you win the ball. Let go and press again.
   - RB with B or A still plays the chip or the through-ball, as SKILL does on the keyboard.
+  - **In the menus B goes back**, as `Esc` does: a step back on every screen, and on the pause
+    menu it carries on with the match (that press is not a shot). A or START confirms. B starts
+    to count 0.4 s after a menu appears, so a shot pressed at the final whistle does not leave
+    the result.
 - **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
   - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
     shot). A slow, high lob that comes down just under the bar where you aim. It beats a
