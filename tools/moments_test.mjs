@@ -142,6 +142,46 @@ const rows = [];
     `left alone, FIRST TOUCH ends when they have the ball ${L.LOSE_TIME} s (${idle.t.toFixed(1)} s); THE FINAL's penalty not taken ends at time up`);
 }
 
+// ---- what is seen is what counts: nothing goes into a net after the scene has ended ----------------
+// (A keeper's catch used to be let go with the shot's pace still on the ball: SAVED!, and then the
+// ball rolled into his net.) Every scene, three players, 8 seeds: the scene over without a goal,
+// play goes on for 4 s as on the screen, and the ball is never in either net. And a shot struck
+// just before time is up is played out: the scene does not end at TIME UP with the ball in the air.
+{
+  const { FIELD, GOAL } = await import('../src/config.js');
+  const inNet = (b) => Math.abs(b.y - FIELD.cy) < GOAL.half && (b.x > FIELD.x1 + 2 || b.x < FIELD.x0 - 2);
+  let runs = 0; const late = [];
+  for (let i = 0; i < M.length; i++) {
+    for (const bn of ['good', 'clumsy', 'rush']) {
+      for (const sd of SEEDS(8)) {
+        const r = play(M[i], sd, BOTS[bn](i));
+        runs++;
+        if (r.why === L.END.GOAL || r.why === L.END.CONCEDED) continue;
+        let hit = false;
+        for (let k = 0; k < 240 && !hit; k++) { stepMatch(r.m); L.tickMoment(r.s, r.m); hit = inNet(r.m.ball); }
+        if (hit) late.push(`${M[i].id}/${bn}/${sd}: ${L.END_WORD[r.why]}`);
+      }
+    }
+  }
+  check('late-goal', late.length === 0, `${runs} scenes played: none ends without a goal and then sees the ball go into a net${late.length ? ' - ' + late.slice(0, 6).join(', ') : ''}`);
+  // the buzzer: FROM DISTANCE with 0.45 s left, a shot held 0.3 s and let go: in the air at time up
+  const fd = M[L.momentIndex('from-distance')], slot = makeInputSlot();
+  const { m, s } = setup(fd, 7919, slot);
+  while (L.frozen(s)) L.tickMoment(s, m);
+  s.t = fd.secs - 0.45;
+  let k = 0, air = false, endT = -1;
+  while (!s.over && k < 600) {
+    slot.mx = 1; slot.my = -0.3; slot.shoot = k < 18; slot.shootPressed = k === 0;
+    stepMatch(m); L.tickMoment(s, m); k++;
+    if (!s.over && s.t > fd.secs + 1e-6 && m.ball.owner === null) air = true;
+  }
+  endT = s.t;
+  let hit = false;
+  if (s.why !== L.END.GOAL) for (let j = 0; j < 240 && !hit; j++) { stepMatch(m); L.tickMoment(s, m); hit = inNet(m.ball); }
+  check('buzzer', s.over && air && endT > fd.secs && endT < fd.secs + L.SHOT_WAIT + 1e-6 && s.why !== L.END.TIME && !hit,
+    `a shot in the air at time up is played out (ended ${L.END_WORD[s.why]} ${(endT - fd.secs).toFixed(2)} s after the clock, ${L.SHOT_WAIT} s at most), and nothing goes in after the word`);
+}
+
 // ---- locks ------------------------------------------------------------------------------------------
 {
   const b = new Uint8Array(12);

@@ -19,6 +19,9 @@
 // up; and LOOSE_TIME s after a shot of ours that nobody has picked up since (a miss off the post,
 // a parry rolling away: no waiting for the clock). A defending scene (kind 'defend') ends when they score, when we win the ball, when the ball
 // goes out or at time up. The penalty (kind 'pen') ends with the kick: a goal, or the flight over.
+// What is seen is what counts: a shot still on its way to a goal when the clock or the loose-ball
+// rule runs out is played out first (flying(): at most SHOT_WAIT s more), and at the end whoever
+// holds the ball lets go of it where it is (finish()), so nothing rolls into a net after the word.
 //
 // Stars: rules[k] is star k + 1's rule; stars are cumulative (star n needs rules 1..n). Every rule
 // reads the end record alone (judge(scene, e)), so the judge is tested on made-up end states:
@@ -77,6 +80,8 @@ export const LOSE_TIME = 0.7;       // seconds the other side may have the ball 
 export const FIRST_TIME = 0.6;      // a "first-time" finish: struck within this long of getting it
 export const CORNER = 15;           // px off the goal's middle (at the line) that counts as a corner
 export const LOOSE_TIME = 2;        // seconds after a shot of ours with the ball nobody's: it is over
+export const SHOT_WAIT = 3;         // ...but a shot still flying at a goal is waited for, this long at most
+const SHOT_V = 30;                  // px/s towards the goal: slower than this it is not flying
 
 // Why it ended (the HUD's big word: END_WORD)
 export const END = { NONE: 0, GOAL: 1, SAVED: 2, LOST: 3, OUT: 4, TIME: 5, CONCEDED: 6, SAFE: 7, WON: 8, MISSED: 9 };
@@ -237,15 +242,15 @@ export function unlocked(best, i) { return i === 0 || (i > 0 && i < MOMENTS.leng
 // [keyboard, pad, touch]; the keyboard's from player 1's keys now (buildHints).
 const HINT = {
   shoot: ['', 'B - SHOOT (HOLD TO CHARGE)', 'SHOOT (HOLD TO CHARGE)'],
-  dribble: ['', 'RB - SPRINT   B - SHOOT', 'SPRINT, THEN SHOOT'],
-  onetwo: ['', 'TAP Y - ONE-TWO: IT PASSES, YOU RUN ON', 'TAP SKILL - ONE-TWO: IT PASSES, YOU RUN ON'],
-  tackle: ['', 'RB NEAR HIM - SLIDE TACKLE', 'SPRINT NEAR HIM - SLIDE TACKLE'],
-  chip: ['', 'HOLD Y AND B, LET GO OF B - CHIP', 'HOLD SKILL AND SHOOT, LET GO OF SHOOT'],
+  dribble: ['', 'RT - SPRINT   B - SHOOT', 'SPRINT, THEN SHOOT'],
+  onetwo: ['', 'TAP RB - ONE-TWO: IT PASSES, YOU RUN ON', 'TAP SKILL - ONE-TWO: IT PASSES, YOU RUN ON'],
+  tackle: ['', 'X NEAR HIM - SLIDE TACKLE', 'SPRINT NEAR HIM - SLIDE TACKLE'],
+  chip: ['', 'HOLD X, THEN LET GO - CHIP', 'HOLD SKILL AND SHOOT, LET GO OF SHOOT'],
   curl: ['', 'HOLD B PAST A THIRD OF THE BAR - IT CURLS', 'HOLD SHOOT PAST A THIRD - IT CURLS'],
-  through: ['', 'HOLD Y - PRESS A: THROUGH-BALL', 'HOLD SKILL - TAP PASS: THROUGH-BALL'],
+  through: ['', 'AIM AT HIM - PRESS Y: THROUGH-BALL', 'HOLD SKILL - TAP PASS: THROUGH-BALL'],
   pass: ['', 'A - PASS   B - SHOOT', 'PASS, THEN SHOOT'],
   power: ['', 'HOLD B LONGER FOR MORE POWER', 'HOLD SHOOT LONGER FOR MORE POWER'],
-  defend: ['', 'A - SWITCH PLAYER   RB - TACKLE', 'PASS - SWITCH   SPRINT - TACKLE'],
+  defend: ['', 'LB - SWITCH PLAYER   X - TACKLE', 'PASS - SWITCH   SPRINT - TACKLE'],
   pen: ['', 'STICK - AIM   HOLD B, LET GO - SHOOT', 'STICK - AIM   HOLD SHOOT, LET GO'],
 };
 export function buildHints() {
@@ -385,8 +390,10 @@ function finish(s, m, why) {
   if (s.scene.kind === 'defend') e.survived = !e.against;
   // play stops: a drill's GOAL or DEAD ball waits for us, and we never restart it
   if (m.state !== ST.GOAL) { m.state = ST.DEAD; m.stateT = 0; }
+  // (whoever has the ball lets go of it where it is: a keeper's catch is dropped at his feet, not
+  // sent on into his net with the shot's pace)
   const b = m.ball;
-  if (b.owner !== null) { b.owner.holding = false; b.owner = null; }
+  if (b.owner !== null) { b.owner.holding = false; b.owner = null; b.vx = 0; b.vy = 0; b.vz = 0; }
   s.stars = judge(s.scene, e);
   const r = s.scene.rules;
   for (let k = 0; k < STAR_MAX; k++) s.met[k] = ruleMet(r[k], e) ? 1 : 0;
@@ -408,6 +415,13 @@ function ourGoal(s, m) {
   e.far = sc.side !== 0 && dy * sc.side <= -3;
   e.corner = dy >= CORNER || dy <= -CORNER;
   e.power = sc.pen && m.pk !== null ? m.pk.charge : s.shotCharge;
+}
+
+// A shot on target is still on its way to the goal of the side `to` attacks (the ball nobody's,
+// moving at that goal: a parry, a post or a block sends it elsewhere or slows it, and it is over).
+function flying(m, to) {
+  const b = m.ball, by = m.shotBy;
+  return b.owner === null && by !== null && by.team === to && (to.idx === 0 ? b.vx > SHOT_V : b.vx < -SHOT_V);
 }
 
 export function tickMoment(s, m) {
@@ -474,9 +488,11 @@ export function tickMoment(s, m) {
     else { e.against = true; finish(s, m, END.CONCEDED); }
     return;
   }
+  // (the clock's end waits for a shot in the air, SHOT_WAIT s at most)
+  const late = s.t - sc.secs;
   if (sc.kind === 'defend') {
     if (e.won) finish(s, m, END.WON);
-    else if (m.state === ST.DEAD || s.left <= 1e-6) finish(s, m, END.SAFE);
+    else if (m.state === ST.DEAD || (late >= -1e-6 && !(late < SHOT_WAIT && flying(m, t1)))) finish(s, m, END.SAFE);
     return;
   }
   if (sc.pen) {
@@ -490,8 +506,9 @@ export function tickMoment(s, m) {
     s.theirs += DT;
     if (s.theirs >= LOSE_TIME - 1e-9) { finish(s, m, END.LOST); return; }
   } else if (o !== null) s.theirs = 0;
-  if (s.loose >= LOOSE_TIME - 1e-9) { finish(s, m, END.MISSED); return; }
-  if (s.left <= 1e-6) finish(s, m, END.TIME);
+  const fly = flying(m, t0);
+  if (s.loose >= LOOSE_TIME - 1e-9 && !(fly && s.loose < LOOSE_TIME + SHOT_WAIT)) { finish(s, m, END.MISSED); return; }
+  if (late >= -1e-6 && !(fly && late < SHOT_WAIT)) finish(s, m, END.TIME);
 }
 
 // ---- stars -----------------------------------------------------------------------------------------------
