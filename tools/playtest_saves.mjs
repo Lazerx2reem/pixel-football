@@ -364,7 +364,7 @@ async function runSuite(browser) {
       `${s.screen} ${help}`);
     check('ON THIS BROWSER: the career (club, season), the cup under way, the records\' matches, the edited club, the settings and the custom keys',
       same(s.lines, [['CAREER', 'saved', 'FENWICK ATHLETIC - SEASON 1'], ['SUMMER CUP', 'saved', 'NEXT: MATCHDAY 2'], ['RECORDS', 'saved', '2 MATCHES, 1 ACHIEVEMENT'],
-        ['TEAMS', 'saved', '1 CLUB EDITED'], ['SETTINGS', 'saved', '3 SETTINGS CHANGED'], ['CONTROLS', 'saved', '1 KEY CHANGED']]), JSON.stringify(s.lines));
+        ['TEAMS', 'saved', '1 CLUB EDITED'], ['SETTINGS', 'saved', '3 SETTINGS CHANGED'], ['CONTROLS', 'saved', '1 KEY CHANGED'], ['MOMENTS', 'absent', 'NONE PLAYED YET']]), JSON.stringify(s.lines));
     // EXPORT: a download
     const expName = await page.evaluate(() => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `floodlight-fives-save-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`; });
     const dlP = page.waitForEvent('download', { timeout: 15000 });
@@ -416,8 +416,8 @@ async function runSuite(browser) {
     const s0 = await B.toSaves();
     await B.pal('saves-empty');
     check('nothing stored: ON THIS BROWSER says so for every item',
-      s0.screen === 'saves' && same(s0.lines.map((l) => l[1]), ['absent', 'absent', 'absent', 'absent', 'absent', 'absent']) &&
-      same(s0.lines.map((l) => l[2]), ['NO CAREER', 'NO CUP UNDER WAY', 'NONE YET', 'NO CLUB EDITED', 'ALL AT THE DEFAULTS', 'THE DEFAULT KEYS']), JSON.stringify(s0.lines));
+      s0.screen === 'saves' && same(s0.lines.map((l) => l[1]), ['absent', 'absent', 'absent', 'absent', 'absent', 'absent', 'absent']) &&
+      same(s0.lines.map((l) => l[2]), ['NO CAREER', 'NO CUP UNDER WAY', 'NONE YET', 'NO CLUB EDITED', 'ALL AT THE DEFAULTS', 'THE DEFAULT KEYS', 'NONE PLAYED YET']), JSON.stringify(s0.lines));
     const dlP = page.waitForEvent('download', { timeout: 15000 });
     await B.press('Enter');
     const dl = await dlP;
@@ -446,7 +446,7 @@ async function runSuite(browser) {
       B.choosers === c0 + 1 && !ch.isMultiple() && acc.accept === '.json,application/json' && acc.type === 'file' && acc.display !== 'none', JSON.stringify(acc));
     check('the confirm screen: the file named in the header, when it was made, one line per item (REPLACE, with what it holds), CANCEL selected first; nothing written yet',
       c1.screen === 'import' && c1.planSel === 1 && c1.name === 'EXPORTED-SAVE.JSON' && c1.when.startsWith('THIS SAVE FILE WAS MADE ON ') && c1.plan.n === 6 &&
-      same(c1.plan.items.map((i) => i[1]), ['replace', 'replace', 'replace', 'replace', 'replace', 'replace']) && c1.plan.items[0][2] === 'FENWICK ATHLETIC - SEASON 1' &&
+      same(c1.plan.items.map((i) => i[1]), ['replace', 'replace', 'replace', 'replace', 'replace', 'replace', 'absent']) && c1.plan.items[0][2] === 'FENWICK ATHLETIC - SEASON 1' &&   // (MOMENTS: not in this file, kept)
       c1.plan.keys.length === 7 && same(await B.store(), {}), JSON.stringify(c1.plan));
     // CANCEL (selected first): nothing changes
     await B.press('Enter');

@@ -276,13 +276,17 @@ async function main(browser) {
     // random keys held on the human side (moves, passes, shots, sprints, skills) and a render every
     // 4 ticks, the end word and the result panel drawn; then ROUND THE BLOCK (the fridge does not
     // move or tackle: we keep the ball) played with the keyboard in real time.
-    await page.evaluate(async () => {
+    // On GitHub's machines (CI set; no graphics card, a frame drawn in software) the warm-up's
+    // 100 000 frames take over half an hour, and the check is a speed check there, never counted
+    // (tools/ci_suite.mjs): a tenth of the warm-up.
+    const WARM = process.env.CI ? 12 : 120;
+    await page.evaluate(async (WARM) => {
       __pf.app.profile = false;
       const L = await import('./src/moments/logic.js');
       const dn = __pf.input.down, la = __pf.input.latch;
       let seed = 4242;
       const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-      for (let k = 0; k < 120; k++) {
+      for (let k = 0; k < WARM; k++) {
         __pf.startMoment(L.MOMENTS[(k * 5) % L.MOMENTS.length]);
         let g = 0;
         while (!__pf.moments.over && g++ < 900) {
@@ -301,7 +305,7 @@ async function main(browser) {
         __pf.drive(80, 1000 / 60);       // the big word, the result panel
       }
       __pf.startMoment(L.momentById('round-the-block'));
-    });
+    }, WARM);
     // and a few seconds in real time with real keys before measuring
     for (const k of ['KeyS', 'KeyW', 'KeyS', 'KeyW', 'KeyS', 'KeyW']) { await page.keyboard.down(k); await sleep(400); await page.keyboard.up(k); }
     await page.evaluate(() => { __pf.startMoment(__pf.app.moment); });
