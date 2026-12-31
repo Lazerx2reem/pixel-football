@@ -386,6 +386,17 @@ export const TEAM_TEXT = ['NO TACTICS OR SUBS IN THIS MATCH', 'NO TACTICS OR SUB
 const TEAM_HINT = ['', 'T - TACTIC AND SUBS', 'BACK - TACTIC AND SUBS'];
 let teamHint = 0;
 export function setTeamHint(k) { teamHint = k === 1 || k === 2 ? k : 0; }
+// A career pro who plays the whole team (docs/specs/career-control.md): his own player (slot 1..4
+// of side t) is marked, so the human always sees which one is him: the selection marker is YELLOW
+// while it is on him, and a small YELLOW tick sits over his head while it is on a mate. Set by
+// main.js every frame before its drawHud; side -1 none (every other match, lock mode included:
+// there the marker is always on him). Read only for drawHud's humanSide, which only a career
+// match passes as that side (training's drawHud passes -1).
+let proSide = -1, proSlot = -1;
+export function setProMark(t, slot) {
+  const on = (t === 0 || t === 1) && slot >= 1 && slot <= 4;
+  proSide = on ? t : -1; proSlot = on ? slot : -1;
+}
 
 // ---- in-match HUD -----------------------------------------------------------
 // humanSide (career): the team index the human plays for; his marker is WHITE on
@@ -419,7 +430,7 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
         const M = SPR.MARKER;
         const top = y - KIT.cell[p.sheet] - 6 - bob - p.jump;      // just above the head
         const white = coop ? n === 0 : hs >= 0 ? t === hs : t === 0;
-        const tint = white ? C.WHITE : C.YELLOW;
+        const tint = white && !(t === proSide && t === hs && p.idx === proSlot) ? C.WHITE : C.YELLOW;
         r.add(M[0], M[1], 7, 5, x - 3, top, 7, 5, C.INK, 1);
         r.add(M[0], M[1], 7, 5, x - 3, top - 1, 7, 5, tint, 1);
         if (coop) glyph(r, 49 + n, x + 5, top - 3, tint, 1);        // '1' / '2' beside it
@@ -432,6 +443,19 @@ export function drawHud(r, m, scene, showMarkers, humanSide) {
       }
     }
     if (arrow) edgeArrow(r, m, scene);
+    // the pro's tick (setProMark) while the selection is on a mate (never in a shoot-out or a
+    // penalty's set piece, where only the man on duty is marked)
+    if (proSide >= 0 && proSide === hs && !onDuty) {
+      const team = m.teams[proSide], p = team.players[proSlot];
+      if (team.ctrl !== null && team.lock < 0 && team.selected !== proSlot && !p.off) {
+        // (5, 3 and 1 px wide, close over his head: lower than the selection marker, which has
+        // the stamina bar above it)
+        const x = Math.round(p.px + (p.x - p.px) * alpha) - camX;
+        const top = Math.round(p.py + (p.y - p.py) * alpha) - camY - KIT.cell[p.sheet] - 1 - p.jump;
+        rect(r, x - 1, top + 1, 5, 1, C.INK, 1); rect(r, x, top + 2, 3, 1, C.INK, 1); rect(r, x + 1, top + 3, 1, 1, C.INK, 1);
+        rect(r, x - 2, top, 5, 1, C.YELLOW, 1); rect(r, x - 1, top + 1, 3, 1, C.YELLOW, 1); rect(r, x, top + 2, 1, 1, C.YELLOW, 1);
+      }
+    }
   }
 
   // Scoreboard: a small plate, top centre.
@@ -1079,10 +1103,10 @@ const PZ_W = 150, PZ_ROW = 12;
 
 // Messages of the SUBS row and panel (main.js): 1..6 a refusal, as sim/match.js SUB_WHY; then
 // the panel's own (SUB_MSG). SUB_TEXT[k] is drawn; 0 none.
-export const SUB_MSG = { QUEUED: 7, CANCELLED: 8, NO_KEEPER: 9, NO_ONE: 10 };
+export const SUB_MSG = { QUEUED: 7, CANCELLED: 8, NO_KEEPER: 9, NO_ONE: 10, OWN: 11 };
 const SUB_TEXT = ['', 'NO SUBS LEFT', 'A KEEPER ONLY FOR A KEEPER', 'HE HAS ALREADY PLAYED',
   'THE MANAGER MAKES THE SUBS', 'NOT POSSIBLE', 'ALREADY PICKED', 'ON AT THE NEXT STOPPAGE',
-  'SUB CANCELLED', 'NO KEEPER ON THE BENCH', 'NO ONE LEFT TO COME ON'];
+  'SUB CANCELLED', 'NO KEEPER ON THE BENCH', 'NO ONE LEFT TO COME ON', 'YOUR OWN PLAYER STAYS ON'];
 
 // The pause panel: PAUSED over the rows (pauseRows), the cursor on row `index`. The TACTIC row reads
 // TACTIC and the choice `tac` (0..2) in its colour, with '<' '>' round it when selected (a LEFT /

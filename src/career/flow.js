@@ -9,6 +9,9 @@
 //   closeWindow; buyPlayer, sellNow, acceptBid (+ checkBuy, checkSellNow,
 //   checkBid, buyPrice, sellNowPrice); swapLineup, setTactic, spendPoint
 //   setAutoRotate(state, 0|1), tiredStarters(state) -> count of user starters with fit < 70
+//   setControl(state, 0|1), teamControl(state): a pro's played matches, 0 only his own player (lock
+//     mode), 1 the whole team (state.pro.team; docs/specs/career-control.md). matchSpec follows it:
+//     spec.proSlot (his slot, both ways), spec.lock or spec.keep (createMatch `keep`)
 //   matchSpec, matchOpts, summarize, simulate, simulateAsPlayed, abandon, leftProfiles, leftTactics,
 //   playRound(state, played, opts?) (opts = { simFrom: minute } -> report.fixture.played 2;
 //     opts.pens = [h, a]: the shoot-out the user played, for a level cup tie),
@@ -547,7 +550,7 @@ export function newCareer(opts) {
       const pr = o.pro;
       const p = extraFields(state, makePro({ id: state.players.length, first: pr.first, name: pr.name, pos: pr.pos, look: pr.look, club: o.club }));
       state.proId = p.id;
-      state.pro = { xp: 0, points: 0, earned: 0, earnings: 0, wage: proWage(p, CLUBS[o.club].stars), target: null };
+      state.pro = { xp: 0, points: 0, earned: 0, earnings: 0, wage: proWage(p, CLUBS[o.club].stars), target: null, team: 0 };
       _add(state, p);
       if (state.clubs[o.club].squad.length > SQUAD.MAX) releaseForPro(state, o.club);
     }
@@ -833,6 +836,19 @@ export function spendPoint(state, attr) {
   return ok();
 }
 
+// The pro's played matches (docs/specs/career-control.md): 0 he controls only his own player (lock
+// mode), 1 the whole team, as a manager's match is played. Chosen on the pre-match screen and
+// kept (state.pro.team), so the next match opens on the last choice; a quick sim never reads it.
+export function teamControl(state) { return state.mode === 'player' && !!state.pro && state.pro.team === 1; }
+export function setControl(state, team) {
+  if (state.mode !== 'player') return no('PRO ONLY');
+  if (state.phase === 'done') return no('CAREER OVER');
+  if (state.live === 1) return no('MATCH UNDER WAY');
+  if (team !== 0 && team !== 1) return no('BAD CONTROL');
+  state.pro.team = team;
+  return ok();
+}
+
 // ---- fixtures and match specs ----------------------------------------------------------------
 export function fixturesOf(state, round) { return roundFixtures(state, round); }
 
@@ -865,6 +881,10 @@ function buildSpec(state, fi, fx, human) {
     seed: matchSeed(state.seed, state.season, state.round, fi), kind: ROUND_KIND[state.round],
     label: ROUND_LABELS[state.round], season: state.season, round: state.round, fi,
     home: h, away: a, human, difficulty: state.difficulty, lock: [-1, -1],
+    // a pro's played fixture: proSlot = his slot (1..4) on the human's side, -1 otherwise; keep =
+    // per side the slot the human may not sub (createMatch `keep`): his own when he plays the
+    // whole team (teamControl; with lock mode the engine keeps the locked player by itself)
+    proSlot: -1, keep: [-1, -1],
     info: [{ name: CLUBS[h].code, chip: kits.home.chip }, { name: CLUBS[a].code, chip: kits.away.chip }],
     names: [], pids: [], kits: [], players: [], profiles: [], aiProfiles: [],
     // a played fixture (human 0 / 1) only: in-match tactics (createMatch `tactics`, main.js):
@@ -880,6 +900,8 @@ function buildSpec(state, fi, fx, human) {
     out.tactics = []; out.tacSets = []; out.aiTacSets = [];
     out.bench = []; out.benchPids = []; out.benchKits = [null, null, null, null, null, null];
   }
+  // the human plays the whole side (a manager; a pro who chose THE WHOLE TEAM), or only his pro
+  const whole = state.mode === 'manager' || teamControl(state);
   for (let t = 0; t < 2; t++) {
     const c = t ? a : h, club = state.clubs[c], lu = lineupOf(state, c);
     const ps = lu.map(pid => P[pid]);
@@ -897,9 +919,10 @@ function buildSpec(state, fi, fx, human) {
     }
     out.players.push(row);
     out.aiProfiles.push(su.profile);
-    // manager: the human does the defending (humanProfile); pro: his four mates are fully AI
+    // the whole side: the human does the defending (humanProfile); only his pro: the four mates
+    // are fully AI
     const played = (pr) => (t !== human ? difficultyProfile(pr, state.difficulty)
-      : state.mode === 'manager' ? humanProfile(pr) : Object.assign({}, pr));
+      : whole ? humanProfile(pr) : Object.assign({}, pr));
     if (human < 0) out.profiles.push(Object.assign({}, su.profile));
     else out.profiles.push(played(su.profile));
     if (human >= 0) {
@@ -917,7 +940,10 @@ function buildSpec(state, fi, fx, human) {
       }
       out.bench.push(row); out.benchPids.push(bl);
     }
-    if (human === t && state.mode === 'player') out.lock[t] = lu.indexOf(state.proId);
+    if (human === t && state.mode === 'player') {
+      out.proSlot = lu.indexOf(state.proId);
+      if (whole) out.keep[t] = out.proSlot; else out.lock[t] = out.proSlot;
+    }
   }
   return out;
 }
@@ -959,7 +985,7 @@ export function matchOpts(spec, slot) {
   return {
     mode: 'career', difficulty: 'normal', seed: spec.seed,
     profiles: [spec.profiles[0], spec.profiles[1]], players: spec.players,
-    lock: [spec.lock[0], spec.lock[1]], info: spec.info, names: spec.names,
+    lock: [spec.lock[0], spec.lock[1]], keep: [spec.keep[0], spec.keep[1]], info: spec.info, names: spec.names,
     ctrl0: spec.human === 0 ? s : null, ctrl1: spec.human === 1 ? s : null,
   };
 }
@@ -1011,6 +1037,9 @@ function runToEnd(m) {
 export function simulate(spec) {
   const o = matchOpts(spec, null);
   o.profiles = [spec.aiProfiles[0], spec.aiProfiles[1]];
+  // a pro's fixture simulates the same whichever control he last chose (as it always has: his slot
+  // locked, nobody at the controls)
+  if (spec.proSlot >= 0) o.lock[spec.human] = spec.proSlot;
   return summarize(runToEnd(createMatch(o)));
 }
 
@@ -1167,7 +1196,9 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
       const loss = slot === 0 ? FITNESS.LOSS_GK : FITNESS.LOSS;
       if (!isProId(state, p.id)) p.fit = Math.max(0, p.fit - (per ? Math.round(loss * per.share[pi]) : loss));
       if (isProId(state, p.id)) {
-        const share = sp === spec && played ? sum.ctrlShare[t] : 0;
+        // the share of the match he was at the controls: lock mode counts it in the engine
+        // (ctrlShare: not idle); with the whole team it is the part played before SIM TO FULL TIME
+        const share = !(sp === spec && played) ? 0 : spec.lock[t] >= 0 ? sum.ctrlShare[t] : simFrom >= 0 ? simFrom / 90 : 1;
         const xp = proXp(rat, Math.sign(gf - ga), share);
         const pr = state.pro;
         pr.xp += xp;

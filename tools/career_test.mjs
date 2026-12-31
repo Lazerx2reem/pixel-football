@@ -1,7 +1,8 @@
 // Career logic checks (spec section 8): world, schedule, kits, model, economy, save
 // round trip + fuzz, determinism with save interleaving, two-copy identity, whole 5-season
 // careers in both modes with random valid user actions and played (scripted-pad) matches.
-//   node tools/career_test.mjs            (--extras: only the Phase 4 checks)
+//   node tools/career_test.mjs            (--extras: only the Phase 4 checks; --control: only the
+//                                          pro's CONTROL choice)
 // Deterministic (fixed seeds). One PASS/FAIL line per check; exits non-zero on any failure.
 
 import { createMatch, stepMatch, makeInputSlot, queueSub, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from '../src/sim/match.js';
@@ -414,8 +415,9 @@ function economyChecks() {
 // ---- careers ----------------------------------------------------------------------------------
 const ABANDON_KINDS = ['tick1', 'goal', 'halftime', 'charging'];
 
-// As main.js plays it: fatigue, tactics and the bench (vsCpu); a manager queues one sub (the SUBS
-// panel) a quarter of the way in, on the first outfield slot with a man of its role on the bench.
+// As main.js plays it: fatigue, tactics and the bench (vsCpu); a manager (and a pro playing the
+// whole team) queues one sub (the SUBS panel) a quarter of the way in, on the first outfield slot
+// with a man of its role on the bench (never the pro's own: refused).
 function careerOpts(spec, slot) {
   const o = F.matchOpts(spec, slot);
   o.stamina = true; o.tactics = spec.tacSets; o.tactic = spec.tactics; o.bench = spec.bench;
@@ -444,7 +446,7 @@ function playUserMatch(state, spec, pad, abandonKind, stats) {
       if (m.half === 2 && m.time < 5) { cut = true; break; }       // condition never met: abandon late
     }
     if (m.state === ST.HALFTIME) m.skip = true;
-    if (m.tick === qAt && state.mode === 'manager') queueOne(m, h);
+    if (m.tick === qAt && (state.mode === 'manager' || F.teamControl(state))) queueOne(m, h);
     drive(pad);
     stepMatch(m);
   }
@@ -518,7 +520,7 @@ function runCareer(seed, mode, opts) {
   const stats = {
     errs: [], rounds: 0, played: 0, abandoned: [], home: 0, away: 0, buys: 0, sells: 0, bidsAccepted: 0, swaps: 0,
     tactics: 0, points: 0, refused: 0, offersTaken: 0, nextSeason: 0, roundMs: 0, live: 0, copies: 0, specChecks: 0,
-    renewed: 0, released: 0, promoted: 0, upgrades: 0,
+    renewed: 0, released: 0, promoted: 0, upgrades: 0, whole: 0,
   };
   const arng = new Rng(seed * 13 + 5);
   const clubPick = mode === 'player' ? 5 + (seed % 3) : seed % 8;
@@ -597,6 +599,11 @@ function runCareer(seed, mode, opts) {
       if (JSON.stringify(a) !== JSON.stringify(b)) stats.errs.push('two copies differ');
       stats.copies++;
     }
+    // a pro's CONTROL row: every other round only his own player, else the whole team
+    if (state.mode === 'player') {
+      if (!F.setControl(state, stats.rounds % 2).ok || state.pro.team !== stats.rounds % 2) stats.errs.push('setControl refused');
+      state = after(state, 'setControl');
+    }
     // the user chooses PLAY MATCH / QUICK SIM / ADVANCE: window closes first
     F.closeWindow(state);
     state = after(state, 'closeWindow');
@@ -619,6 +626,7 @@ function runCareer(seed, mode, opts) {
         if (abandonKind) { abandonsLeft--; simFrom = 10 + 7 * abandonsLeft; }
         played = playUserMatch(state, spec, pad, abandonKind, stats);
         stats.played++;
+        if (F.teamControl(state)) stats.whole++;
       }
     }
     const t0 = performance.now();
@@ -689,9 +697,13 @@ function specErrors(state, spec) {
   const uc = state.userClub;
   if ((spec.human === 0 ? spec.home : spec.away) !== uc) return 'spec human side';
   if (state.mode === 'player') {
-    const l = spec.lock[spec.human];
-    if (spec.pids[spec.human * 5 + l] !== state.proId || spec.lock[1 - spec.human] !== -1) return 'pro lock';
-  } else if (spec.lock[0] !== -1 || spec.lock[1] !== -1) return 'manager lock';
+    // the pro's slot; only him (lock mode) or the whole team (no lock, his slot kept on: `keep`)
+    const l = spec.proSlot, hm = spec.human;
+    if (!(l >= 1 && l <= 4) || spec.pids[hm * 5 + l] !== state.proId) return 'pro slot';
+    if (F.teamControl(state)) {
+      if (spec.lock[0] !== -1 || spec.lock[1] !== -1 || spec.keep[hm] !== l || spec.keep[1 - hm] !== -1) return 'pro whole-team spec';
+    } else if (spec.lock[hm] !== l || spec.lock[1 - hm] !== -1 || spec.keep[0] !== -1 || spec.keep[1] !== -1) return 'pro lock';
+  } else if (spec.lock[0] !== -1 || spec.lock[1] !== -1 || spec.keep[0] !== -1 || spec.keep[1] !== -1 || spec.proSlot !== -1) return 'manager lock';
   if (spec.aiProfiles.length !== 2 || spec.profiles.length !== 2) return 'profiles';
   // substitutions: up to 3 a side, available, not the pro, not in the line-up, own sheets and kits
   if (!Array.isArray(spec.bench) || spec.bench.length !== 2 || spec.benchPids.length !== 2 || spec.benchKits.length !== 6) return 'bench shape';
@@ -1742,6 +1754,11 @@ function subsChecks() {
 
 // ---- main ---------------------------------------------------------------------------------------
 const ONLY_EXTRAS = process.argv.includes('--extras');
+if (process.argv.includes('--control')) {
+  controlChecks();
+  console.log(`${failed ? 'FAILED' : 'OK'}: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
 if (ONLY_EXTRAS) {
   injuryBanChecks(); extrasHookChecks(); availabilityChecks(); contractChecks(); academyChecks(); v1Checks(); subsChecks();
   console.log(`${failed ? 'FAILED' : 'OK'}: ${passed} passed, ${failed} failed`);
@@ -1763,10 +1780,11 @@ for (const mode of ['manager', 'player']) {
     const st = runCareer(seed, mode, { invariants: true, abandons: 3, live: true, copies: seed === SEEDS[0] });
     totalRounds += st.rounds; totalMs += st.roundMs;
     const lab = `${mode}/${seed}`;
-    const ok = st.errs.length === 0 && st.played >= 20 && st.abandoned.length === 3 && st.live === 1 && st.home > 0 && st.away > 0;
+    const ok = st.errs.length === 0 && st.played >= 20 && st.abandoned.length === 3 && st.live === 1 && st.home > 0 && st.away > 0 &&
+      (mode === 'manager' ? st.whole === 0 : st.whole >= 5 && st.whole <= st.played - 5);
     check(`career ${lab}`, ok, `${st.rounds} rounds, ${st.played} played (${st.home} home / ${st.away} away), abandoned ${st.abandoned.join('/')}, ` +
       (mode === 'manager' ? `buys ${st.buys} sells ${st.sells} bids ${st.bidsAccepted} swaps ${st.swaps} tactics ${st.tactics} ` +
-        `renewed ${st.renewed} released ${st.released} promoted ${st.promoted} academy upgrades ${st.upgrades}` : `points spent ${st.points}`) +
+        `renewed ${st.renewed} released ${st.released} promoted ${st.promoted} academy upgrades ${st.upgrades}` : `points spent ${st.points}, ${st.whole} played with the whole team`) +
       `, offers taken ${st.offersTaken}, refused ${st.refused}, live ${st.live}, specs ${st.specChecks}, grade ${st.grade} (${st.score})` +
       `${st.errs.length ? ' ERR: ' + [...new Set(st.errs)].slice(0, 4).join(' | ') : ''}`);
     careerRows.push({ lab, st });
@@ -1801,6 +1819,177 @@ contractChecks();
 academyChecks();
 v1Checks();
 subsChecks();
+
+// ---- the pro's pre-match control choice (docs/specs/career-control.md) ---------------------------
+// state.pro.team 0 only his own player (lock mode), 1 the whole team: the spec, the engine wiring,
+// subs (the human's, never the pro himself), XP, quick sims, abandoning, recovery and the save.
+function controlChecks() {
+  const errs = [], notes = [];
+  const fresh = (seed, pos) => {
+    const st = F.newCareer({ seed, mode: 'player', difficulty: 1, club: 5, pro: { first: 'ELI', name: 'NASH', pos, look: 1 } });
+    F.closeWindow(st);
+    while (!F.matchSpec(st)) F.playRound(st, null);
+    return st;
+  };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // -- the writer
+  {
+    const st = fresh(301, 2);
+    if (st.pro.team !== 0 || F.teamControl(st)) errs.push('a new pro does not start on his own player');
+    for (const bad of [2, -1, '1', null, undefined, 0.5, true]) {
+      const before = JSON.stringify(st), r = F.setControl(st, bad);
+      if (r.ok || JSON.stringify(st) !== before) errs.push(`setControl accepted ${String(bad)}`);
+    }
+    st.live = 1;
+    if (F.setControl(st, 1).ok || st.pro.team !== 0) errs.push('setControl accepted during a live match');
+    st.live = 0;
+    if (!F.setControl(st, 1).ok || st.pro.team !== 1 || !F.teamControl(st)) errs.push('setControl(1) refused');
+    if (!F.setControl(st, 0).ok || st.pro.team !== 0) errs.push('setControl(0) refused');
+    const mg = mgrCareer(302, 2), before = JSON.stringify(mg);
+    if (F.setControl(mg, 1).ok || JSON.stringify(mg) !== before || F.teamControl(mg)) errs.push('setControl accepted for a manager');
+  }
+  // -- the spec: same fixture, same players, kits and bench; only who the human plays differs
+  let specs = 0;
+  for (const [seed, pos] of [[303, 2], [304, 1]]) {
+    const st = fresh(seed, pos);
+    const lockSp = F.matchSpec(st);
+    F.setControl(st, 1);
+    const sp = F.matchSpec(st), h = sp.human, slot = pos === 2 ? 3 : 2;
+    const e = specErrors(st, sp);
+    if (e) errs.push(`team spec: ${e}`);
+    if (lockSp.lock[h] !== slot || lockSp.proSlot !== slot || !same(lockSp.keep, [-1, -1])) errs.push('lock spec: lock / proSlot / keep');
+    if (!same(sp.lock, [-1, -1]) || sp.proSlot !== slot || sp.keep[h] !== slot || sp.keep[1 - h] !== -1) errs.push('team spec: lock / proSlot / keep');
+    if (sp.pids[h * 5 + slot] !== st.proId) errs.push('team spec: proSlot is not the pro');
+    for (const k of ['seed', 'pids', 'names', 'kits', 'players', 'aiProfiles', 'bench', 'benchPids', 'benchKits', 'tactics', 'aiTacSets', 'info']) {
+      if (!same(sp[k], lockSp[k])) errs.push(`team spec: ${k} differs from the lock spec`);
+    }
+    if (!same(sp.profiles[h], humanProfile(sp.aiProfiles[h]))) errs.push('team spec: the human side is not humanProfile');
+    if (!same(lockSp.profiles[h], sp.aiProfiles[h])) errs.push('lock spec: the human side is not the plain profile');
+    if (!same(sp.profiles[1 - h], difficultyProfile(sp.aiProfiles[1 - h], st.difficulty)) || !same(sp.profiles[1 - h], lockSp.profiles[1 - h])) errs.push('team spec: the CPU side');
+    for (let k = 0; k < 3; k++) if (!same(sp.tacSets[h][k], humanProfile(sp.aiTacSets[h][k]))) errs.push(`team spec: tactic ${k} of the human side is not humanProfile`);
+    // quick sims never read the choice
+    if (!same(F.simulate(sp), F.simulate(lockSp))) errs.push('a quick sim differs with the choice');
+    const a = clone(st), b = clone(st);
+    b.pro.team = 0;
+    F.playRound(a, null); F.playRound(b, null);
+    b.pro.team = 1;
+    if (!same(a, b)) errs.push('a quick-simmed round differs with the choice');
+    specs++;
+  }
+  // -- the engine: the human plays the whole side and makes the subs, but never takes the pro off
+  let played = 0, subs = 0, kept = 0, xpOk = 0;
+  for (const seed of [305, 306, 307]) {
+    const st = fresh(seed, 2);
+    F.setControl(st, 1);
+    const sp = F.matchSpec(st), h = sp.human, l = sp.proSlot, pad = makePad(seed);
+    const m = createMatch(careerOpts(sp, pad.slot));
+    const tm = m.teams[h];
+    if (tm.ctrl !== pad.slot || tm.lock !== -1 || m.teams[1 - h].ctrl !== null || m.teams[1 - h].lock !== -1) errs.push('team match: wiring');
+    if (m.bench.cpu[h] !== 0 || m.bench.cpu[1 - h] !== 1 || m.bench.keep[h] !== l || m.bench.keep[1 - h] !== -1) errs.push('team match: bench cpu / keep');
+    if (m.tactics.cpu[h] !== 0 || m.tactics.cpu[1 - h] !== 1) errs.push('team match: tactics side');
+    // his own slot is refused for every bench player (LOCK for an outfielder; a keeper is refused
+    // as a keeper first); a mate's is not
+    let own = 0, locked = 0;
+    for (let j = 0; j < m.bench.n[h]; j++) {
+      const w = subWhy(m, h, h * 5 + l, benchPerson(h, j)), q = queueSub(m, h, h * 5 + l, benchPerson(h, j));
+      if (w !== SUB_WHY.OK && q === w) own++;
+      if (w === SUB_WHY.LOCK) locked++;
+    }
+    if (own !== m.bench.n[h] || locked < 1 || m.bench.qn[h] !== 0) errs.push(`team match: the pro could be subbed (${own}/${m.bench.n[h]} refused, ${locked} as his own)`);
+    else kept++;
+    const mate = l === 3 ? 4 : 3;
+    let q = -1;
+    for (let j = 0; j < m.bench.n[h] && q < 0; j++) if (queueSub(m, h, h * 5 + mate, benchPerson(h, j)) === SUB_WHY.OK) q = j;
+    let switched = false;
+    while (m.state !== ST.FULLTIME) {
+      if (m.state === ST.HALFTIME) m.skip = true;
+      drive(pad); stepMatch(m);
+      if (tm.selected !== l) switched = true;
+    }
+    if (!switched) errs.push('team match: the selection never left the pro');
+    if (q >= 0 && m.bench.made[h] < 1) errs.push('team match: the queued sub never came on');
+    subs += m.bench.made[h];
+    for (let L = 0; L < m.bench.ln; L++) if (m.bench.lt[L] === h && m.bench.lgi[L] === h * 5 + l) errs.push('team match: the pro went off');
+    if (m.ctrlTicks[h] !== 0) errs.push('team match: lock-mode control ticks counted');
+    const xp0 = st.pro.xp, pts0 = st.pro.earned;
+    const rep = F.playRound(st, m);
+    const f = rep.fixture, mine = h === 0 ? f.hg : f.ag, theirs = h === 0 ? f.ag : f.hg;
+    const want = proXp(f.ratings[h * 5 + l], Math.sign(mine - theirs), 1);
+    if (rep.xp !== want || (st.pro.earned - pts0) * XP_PER_POINT + st.pro.xp - xp0 !== want) errs.push(`team match: xp ${rep.xp}, wanted the full share ${want}`);
+    else xpOk++;
+    if (f.played !== 1 || st.players[st.proId].fit !== 100 || st.live !== 0 || st.pro.team !== 1) errs.push('team match: the committed round');
+    if (!decode(encode(st))) errs.push('team match: the save after it does not load');
+    played++;
+  }
+  // -- SIM TO FULL TIME with the whole team: the XP share is the part he played
+  {
+    const st = fresh(308, 2);
+    F.setControl(st, 1);
+    const sp = F.matchSpec(st), h = sp.human, pad = makePad(308);
+    const m = createMatch(careerOpts(sp, pad.slot));
+    for (let i = 0; i < 2000; i++) { drive(pad); stepMatch(m); }
+    const rep = F.playRound(st, m, { simFrom: 30 });
+    const f = rep.fixture, mine = h === 0 ? f.hg : f.ag, theirs = h === 0 ? f.ag : f.hg;
+    const want = proXp(f.ratings[h * 5 + sp.proSlot], Math.sign(mine - theirs), 30 / 90);
+    if (f.played !== 2 || f.simFrom !== 30 || rep.xp !== want) errs.push(`abandoned team match: xp ${rep.xp}, wanted ${want} (a third of the match played)`);
+    // (the round builds its own spec: compare by value, at the tactic the side ended on)
+    if (m.teams[h].ctrl !== null || !same(m.teams[h].skill, sp.tacSets[h][m.tactics.cur[h]]) || F.leftProfiles(sp)[h] !== sp.profiles[h] ||
+        !same(sp.tacSets[h][m.tactics.cur[h]], humanProfile(sp.aiTacSets[h][m.tactics.cur[h]]))) errs.push('abandoned team match: the side did not keep its played profile');
+  }
+  // -- the page closed mid-match: simulated as played (the human side humanProfile, nobody on it)
+  {
+    const st = fresh(309, 2);
+    F.setControl(st, 1);
+    const sp = F.matchSpec(st), a = clone(st);
+    a.live = 1;
+    const want = F.simulateAsPlayed(sp);
+    if (!F.recoverLive(a)) errs.push('recoverLive refused');
+    const f = a.report && a.report.fixture;
+    if (!f || f.hg !== want.score[0] || f.ag !== want.score[1] || f.played !== 0) errs.push('recovered team match is not the as-played simulation');
+    const h = sp.human, pro = a.report ? a.report.xp : -1;
+    const wantXp = f ? proXp(f.ratings[h * 5 + sp.proSlot], Math.sign((h === 0 ? f.hg : f.ag) - (h === 0 ? f.ag : f.hg)), 0) : -2;
+    if (pro !== wantXp) errs.push(`recovered team match: xp ${pro}, wanted the unplayed share ${wantXp}`);
+  }
+  // -- the save: the choice round-trips; a save from before it loads on his own player; junk is refused
+  {
+    const st = fresh(310, 1);
+    F.setControl(st, 1);
+    const got = decode(encode(st));
+    if (!got || got.pro.team !== 1) errs.push('save: the choice did not round-trip');
+    const old = clone(st);
+    delete old.pro.team;
+    const up = decode(JSON.stringify(old));
+    if (!up || up.pro.team !== 0 || !Object.prototype.hasOwnProperty.call(up.pro, 'team')) errs.push('save: a save without the choice did not load on his own player');
+    else { F.setControl(up, 1); if (!decode(encode(up))) errs.push('save: an upgraded save does not re-save'); }
+    let refused = 0;
+    const bad = [2, -1, '1', null, 0.5, true];
+    for (const v of bad) { const x = clone(st); x.pro.team = v; if (decode(JSON.stringify(x)) === null) refused++; }
+    if (refused !== bad.length) errs.push(`save: bad choices refused ${refused}/${bad.length}`);
+    const mg = mgrCareer(311, 2);
+    if (mg.pro !== null || !decode(encode(mg))) errs.push('save: a manager has no choice');
+  }
+  // -- the engine option on its own: junk is refused, and without a bench it is ignored
+  {
+    const st = fresh(312, 2);
+    F.setControl(st, 1);
+    const sp = F.matchSpec(st);
+    let threw = 0;
+    for (const k of [0, 5, 1.5, '2']) {
+      const o = careerOpts(sp, makeInputSlot());
+      o.keep = sp.human === 0 ? [k, -1] : [-1, k];
+      try { createMatch(o); } catch (e) { threw++; }
+    }
+    if (threw !== 4) errs.push(`createMatch accepted a bad keep (${threw}/4 refused)`);
+    try { if (createMatch(F.matchOpts(sp, null)).bench !== null) errs.push('matchOpts has a bench'); } catch (e) { errs.push('keep without a bench threw'); }
+  }
+  notes.push(`${specs} specs, ${played} whole-team matches (${subs} subs by the human, the pro kept on in ${kept}, full XP in ${xpOk})`);
+  check('control', errs.length === 0 && specs === 2 && played === 3 && subs >= 1 && kept === 3 && xpOk === 3,
+    `a pro's CONTROL choice: setControl (player careers, 0 / 1, not during a live match); THE WHOLE TEAM gives a spec with no lock, ` +
+    `humanProfile for his side and keep = his slot (players, kits, bench as the lock spec); the human makes the subs but never his own; ` +
+    `full XP for a played match, the played part after SIM TO FULL TIME, the unplayed share after a closed page; quick sims never read it; ` +
+    `the save keeps it and an older save loads on his own player (${notes.join('; ')})${errs.length ? ': ' + errs.slice(0, 4).join('; ') : ''}`);
+}
+controlChecks();
 
 // save round trip + fuzz on states from many phases
 {

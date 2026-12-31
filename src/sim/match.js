@@ -193,6 +193,9 @@ function makeTeam(idx, side, skill, ctrl) {
 //   profiles [skill0, skill1]  per-team skill objects (keys: PROFILE_KEYS); beat skills/difficulty
 //   players  [[e x5], [e x5]]  e = { spd, aim, pow, pas, tak, sheet } copied onto the players
 //   lock     [l0, l1]          1..4 = the only player that side's human controls, -1 = none
+//   keep     [k0, k1]          1..4 = a slot that side's subs never take off (a career pro who plays
+//                              the whole team: the human makes the subs, but not his own player's);
+//                              -1 = none. Only read with `bench`; a lock side keeps its locked player
 //   info     [{ name, chip }, { name, chip }] -> m.info (default TEAM_INFO)
 //   names    string[10]        -> m.pname, indexed by player gi (default null)
 // Opt-in options (any mode; off by default, and with them off nothing changes):
@@ -398,6 +401,12 @@ export function createMatch(opts) {
       const tm = m.teams[t];
       m.bench.cpu[t] = (tm.ctrl === null && tm.h2.ctrl === null) || tm.lock >= 0 ? 1 : 0;
       m.bench.keep[t] = tm.lock;
+      // `keep`: the slot a side without lock mode never subs either (subWhy refuses it; cpuSubs skips it)
+      if (tm.lock < 0 && opts.keep) {
+        const k = opts.keep[t];
+        if (k !== -1 && !(k >= 1 && k <= 4 && (k | 0) === k)) throw new Error(`createMatch: bad keep ${k}`);
+        m.bench.keep[t] = k;
+      }
     }
   }
   if (m.pens || m.fouls !== null) m.pk = makePens(m);     // (fouls: a penalty uses it too)

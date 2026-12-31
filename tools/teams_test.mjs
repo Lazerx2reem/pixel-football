@@ -614,7 +614,7 @@ function drive(pad) {
   // career keeps humanProfile (aggression 0, slide 0) and its options gain neither new key
   const hp = humanProfile(base(5));
   if (hp.aggression !== 0 || hp.slide !== 0) errs.push('career humanProfile changed');
-  const fakeSpec = { seed: 1, profiles: [hp, base(9)], players: [[], []], lock: [-1, -1], info: [], names: [], human: 0 };
+  const fakeSpec = { seed: 1, profiles: [hp, base(9)], players: [[], []], lock: [-1, -1], keep: [-1, -1], info: [], names: [], human: 0 };
   const co = F.matchOpts(fakeSpec, makeInputSlot());
   if ('mateDefend' in co || 'autoSwitch' in co) errs.push('career matchOpts has new keys');
   check('mate-profile', errs.length === 0, `club matches: mateProfile on human sides only (1p at all levels, 2p), levelProfile on CPU sides, ` +

@@ -362,7 +362,11 @@ function check(s) {
   // pro
   if (manager) need(s.pro === null);
   else {
-    const pr = obj(s.pro, ['xp', 'points', 'earned', 'earnings', 'wage', 'target']);
+    // the pre-match control choice (docs/specs/career-control.md): a save from before it has
+    // none - only the pro himself, as every match was played then
+    if (isObj(s.pro) && !Object.prototype.hasOwnProperty.call(s.pro, 'team')) s.pro.team = 0;
+    const pr = obj(s.pro, ['xp', 'points', 'earned', 'earnings', 'wage', 'target', 'team']);
+    int(pr.team, 0, 1);
     int(pr.xp, 0, XP_PER_POINT - 1); int(pr.points, 0, COUNT); int(pr.earned, 0, COUNT);
     int(pr.earnings, 0, MONEY_MAX); int(pr.wage, 0, MONEY_MAX);
     obj(pr.target, ['kind', 'value']);
