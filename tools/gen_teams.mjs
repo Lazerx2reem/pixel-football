@@ -62,7 +62,7 @@ function acceptable(ps, base) {
 
 let next = 0;
 const out = [];
-for (const club of TEAM_CLUBS) {
+for (const club of TEAM_CLUBS.slice(0, 16)) {      // the clubs (the countries: gen_nations.mjs)
   let ps = null;
   for (let tries = 0; tries < 500 && !ps; tries++) {
     const t = attempt(club.base);

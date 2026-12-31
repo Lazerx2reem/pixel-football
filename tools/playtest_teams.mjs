@@ -174,10 +174,11 @@ function makeRun(page, tag) {
   R.extrasOut = async () => {
     if (await page.evaluate(() => __pf.app.screen === 4)) await R.press('Escape');
   };
-  // In a picker: move the cursor to club id (league tab, then row).
+  // In a picker: move the cursor to team id (page, then row): TEAMS has the two leagues, the
+  // match pickers four pages (the leagues, NATIONS 1/2, NATIONS 2/2), RIGHT wrapping.
   R.pickTo = async (id) => {
-    const u = await R.ui();
-    if (u.league !== id >> 3) await R.press('ArrowRight');
+    const u = await R.ui(), pages = u.kind === 'teams' ? 2 : 4;
+    if (u.league !== id >> 3) await R.press('ArrowRight', ((id >> 3) - u.league + pages) % pages);
     const u2 = await R.ui();
     await R.press('ArrowDown', ((id & 7) - u2.row + 8) % 8);
     const u3 = await R.ui();
@@ -680,6 +681,58 @@ async function runSuite(browser, run) {
     await R.press('KeyQ');
     await R.frames(4);
     R.check('2P: pause, Q -> title with the default kits back', (await page.evaluate(() => __pf.app.screen === 0 && !__pf.input.twoPlayer)) && (await R.kitHash()) === bootKits);
+  }
+
+  // ---- the NATIONS pages (phase 8.3): a country v a club, a country's squad to look at only ----
+  {
+    const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
+    const saved0 = JSON.stringify(await R.saved());
+    await R.title(ROW.ONE);
+    await R.press('ArrowRight', 2);
+    const n1 = await R.ui();
+    const t1 = await texts();
+    await R.pal('pick-nations-1');
+    await R.press('ArrowRight');
+    const n2 = await R.ui();
+    const t2 = await texts();
+    await R.pal('pick-nations-2');
+    await R.press('ArrowRight');
+    const n0 = await R.ui();
+    R.check('NATIONS: RIGHT from COAST LEAGUE -> NATIONS 1/2 (SPAIN first, COUNTRY) -> NATIONS 2/2 (NIGERIA last) -> wraps to COUNTY LEAGUE',
+      n1.league === 2 && /NATIONS 1\/2/.test(t1) && /COUNTRY/.test(t1) && /SPAIN/.test(t1) && n2.league === 3 && /NATIONS 2\/2/.test(t2) && /NIGERIA/.test(t2) && n0.league === 0,
+      `${n1.league} ${n2.league} ${n0.league}`);
+    await R.pickTo(25);                                        // MOROCCO
+    await R.press('Enter');
+    await R.pickTo(1);                                         // v a club
+    await R.press('Enter');
+    const v = await R.ui();
+    const vs = await page.evaluate(() => { const s = __pf.teams.ui.vs.spec; return { home: s.home, away: s.away, info: s.info.map((i) => i.name).join() }; });
+    await R.pal('vs-country-club');
+    await R.press('ArrowLeft');                                // your squad: a country's
+    const sq = await R.ui();
+    const st = await texts();
+    await R.pal('squad-country');
+    await R.press('ArrowDown'); await R.press('Enter');
+    const no = await R.ui();
+    await R.press('Escape');
+    const back = await R.ui();
+    R.check('a country v a club: MOROCCO (25) v the club 1, codes MOR / CAS; the country\'s squad is 8 players to look at (no options), ENTER says COUNTRIES CANNOT BE EDITED, the TEAMS save unchanged',
+      v.screen === 'vs' && vs.home === 25 && vs.away === 1 && vs.info === 'MOR,CAS' && sq.screen === 'squad' && sq.club === 25 && sq.rows.length === 8 &&
+      /COUNTRIES CANNOT BE EDITED/.test(st) && no.msg === 'COUNTRIES CANNOT BE EDITED' && back.screen === 'vs' && JSON.stringify(await R.saved()) === saved0,
+      JSON.stringify({ vs, rows: sq.rows, msg: no.msg }));
+    await R.press('Escape');                                   // the opponent's pick
+    await R.pickTo(31);                                        // NIGERIA
+    await R.press('Enter');
+    const v2 = await page.evaluate(() => { const s = __pf.teams.ui.vs.spec; return { home: s.home, away: s.away, info: s.info.map((i) => i.name).join() }; });
+    await R.pal('vs-country-country');
+    await R.press('Enter');
+    await R.frames(10);
+    const mi = await R.matchInfo();
+    R.check('a country v a country (MOROCCO v NIGERIA) kicks off with both teams\' kits painted',
+      v2.home === 25 && v2.away === 31 && v2.info === 'MOR,NGA' && mi.ok && mi.screen === 1 && mi.home === 25 && mi.away === 31 && mi.sheets.every((n) => n > 20),
+      JSON.stringify(v2));
+    await page.evaluate(() => { __pf.title(); __pf.app.menu = 0; });
+    await R.frames(4);
   }
 
   // ---- 2 PLAYERS -> TOGETHER VS CPU (co-op, phase 3.2): pick, pick, match-up, kick-off -------

@@ -193,7 +193,7 @@ see each player's address. Through the relay alone neither is true. The README s
 the Online section. A switch to stay on the relay, or relayed media (TURN), is possible later.
 
 ## Messages
-- `PROTOCOL` 7 (6 is the countries build's). The input message's layout is unchanged; `start`
+- `PROTOCOL` 7 (6 was the countries build's number while it waited and never went out; the countries were released as 8). The input message's layout is unchanged; `start`
   gains `dl`; `{ t: 'rtc' }` and `K_PING` 5 / `K_PONG` 6 are new. The relay passes all of them
   on as it passes anything: `relay/` and `server/` are unchanged and need no deploy.
 

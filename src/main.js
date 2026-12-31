@@ -21,7 +21,7 @@ import { tacticProfiles, tacticOf } from './career/model.js';
 import { CLUBS } from './career/data.js';
 import { createTeamsUi } from './teams/ui.js';
 import * as Teams from './teams/teams.js';
-import { TEAM_CLUBS } from './teams/data.js';
+import { TEAM_CLUBS, TEAM_N } from './teams/data.js';
 import { createExtrasUi } from './extras/ui.js';
 import { createFiles } from './extras/files.js';
 import { createTournamentUi } from './tournament/ui.js';
@@ -875,7 +875,7 @@ async function boot() {
     }
     const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
     const bool = (v) => v === true || v === false;
-    const ok = s && int(s.home, 0, 15) && int(s.away, 0, 15) && int(s.diff, 0, Teams.LEVELS.length - 1) &&
+    const ok = s && int(s.home, 0, TEAM_N - 1) && int(s.away, 0, TEAM_N - 1) && int(s.diff, 0, Teams.LEVELS.length - 1) &&
       int(s.seed, 1, 0x7fffffff) && int(s.mid, 1, 1e9) &&
       bool(s.cage) && bool(s.coop) && bool(s.pens) && bool(s.fouls) && bool(s.rb) && bool(s.auto) && bool(s.replays) && int(s.dl, 0, DELAY_LIMIT) &&
       (s.cage ? s.weather === 'CLEAR' && s.time === INDOOR : WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0) &&

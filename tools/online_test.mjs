@@ -236,10 +236,10 @@ function makeRun(page, tag) {
   // on the ONLINE menu: the cursor to row (0 HOST, 1 JOIN, 2 BACK)
   R.onlineRow = async (row) => { const sel = (await R.ui()).sel; await R.press('ArrowDown', (row - sel + 3) % 3); };
   R.waitFor = (fn, arg, ms = 8000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true).catch(() => false);
-  // the club under the cursor -> id (league tab, then row), on a pick screen
+  // the team under the cursor -> id (page: the two leagues, the countries' two; then row), on a pick screen
   R.pickTo = async (id) => {
     let u = await R.ui();
-    if (u.league !== id >> 3) await R.press('ArrowRight');
+    if (u.league !== id >> 3) await R.press('ArrowRight', ((id >> 3) - u.league + 4) % 4);
     u = await R.ui();
     await R.press('ArrowDown', ((id & 7) - u.row + 8) % 8);
     u = await R.ui();
@@ -596,8 +596,8 @@ try {
     await RH.pal('host-pick');
     await RG.pal('guest-wait');
     const tg = await RG.texts();
-    check('the host picks first (HOST - PICK YOUR TEAM); the guest waits (THE HOST IS PICKING A CLUB)',
-      ok && uh.role === 0 && /HOST - PICK YOUR TEAM/.test(await RH.texts()) && /THE HOST IS PICKING A CLUB/.test(tg), `${uh.screen} ${uh.role}`);
+    check('the host picks first (HOST - PICK YOUR TEAM); the guest waits (THE HOST IS PICKING A TEAM)',
+      ok && uh.role === 0 && /HOST - PICK YOUR TEAM/.test(await RH.texts()) && /THE HOST IS PICKING A TEAM/.test(tg), `${uh.screen} ${uh.role}`);
     const at = await RH.pickTo(3);
     await RH.press('Enter');
     const okG = await RG.waitFor(() => __pf.online.screen === 'pick');
@@ -607,7 +607,7 @@ try {
     await RH.pal('host-wait');
     check('then the guest picks (GUEST - PICK YOUR TEAM, the host\'s club tagged HOST, the host\'s clubs); the host waits',
       at && okG && ug.role === 1 && ug.picks[0] === 3 && /GUEST - PICK YOUR TEAM/.test(tg2) && /HOST/.test(tg2) &&
-      (await RH.ui()).screen === 'wait' && /YOUR FRIEND IS PICKING A CLUB/.test(await RH.texts()), `${ug.screen} ${ug.picks}`);
+      (await RH.ui()).screen === 'wait' && /YOUR FRIEND IS PICKING A TEAM/.test(await RH.texts()), `${ug.screen} ${ug.picks}`);
     const atG = await RG.pickTo(10);
     await RG.press('Enter');
     const okV = await RH.waitFor(() => __pf.online.screen === 'vs') && await RG.waitFor(() => __pf.online.screen === 'vs');
@@ -1185,8 +1185,8 @@ try {
     const th0 = await RH.texts(), tg0 = await RG.litTexts();
     await RH.pal('together-pick');
     await RG.pal('together-wait');
-    check('TOGETHER VS CPU: the host chooses it (the guest\'s screen follows) and picks your club first (TOGETHER - PICK YOUR TEAM); the guest waits (THE HOST IS PICKING YOUR CLUB)',
-      okM && okC && okP && okW && /TOGETHER - PICK YOUR TEAM/.test(th0) && /TOGETHER VS CPU/.test(tg0) && /YOUR CLUB/.test(tg0) && /THE HOST IS PICKING/.test(tg0),
+    check('TOGETHER VS CPU: the host chooses it (the guest\'s screen follows) and picks your club first (TOGETHER - PICK YOUR TEAM); the guest waits (THE HOST IS PICKING YOUR TEAM)',
+      okM && okC && okP && okW && /TOGETHER - PICK YOUR TEAM/.test(th0) && /TOGETHER VS CPU/.test(tg0) && /YOUR TEAM/.test(tg0) && /THE HOST IS PICKING/.test(tg0),
       `${okM} ${okC} ${okP} ${okW}`);
     const at5 = await RH.pickTo(5);
     await RH.press('Enter');
@@ -1393,11 +1393,11 @@ try {
     await RG.waitFor(() => __pf.online.screen === 'mode' && __pf.online.ui.coop === false, null, 3000);
     await RH.press('Enter');
     await RH.waitFor(() => __pf.online.screen === 'pick');
-    await RH.pickTo(3);                                       // the host's cursor starts on its last club
+    await RH.pickTo(20);                                      // a country (BRAZIL, NATIONS 1/2)
     await RH.press('Enter');
     await RG.waitFor(() => __pf.online.screen === 'pick');
     const sameAsHost = await RG.ui();
-    await RG.pickTo(3);
+    await RG.pickTo(20);
     await RG.press('Enter');
     await RH.waitFor(() => __pf.online.screen === 'vs');
     await RG.waitFor(() => __pf.online.screen === 'vs');
@@ -1405,13 +1405,14 @@ try {
     const inMatch = await RG.waitFor(() => __pf.app.screen === 1 && __pf.app.online === 2, null, 5000);
     await RG.frames(30);
     const mirror = await gp.evaluate(() => __pf.match.info.map((x) => x.name).join('-'));
+    const spec2 = await gp.evaluate(() => [__pf.app.teamSpec.home, __pf.app.teamSpec.away]);
     await hp.close();
     const ok = await RG.waitFor(() => __pf.app.screen === 7 && __pf.online.screen === 'left', null, 5000);
     const t = await RG.texts();
     await RG.pal('opponent-left');
     const okT = await RG.waitFor(() => __pf.app.screen === 0, null, 7000);
-    check('a second match (the JOIN code typed fresh; the guest may pick the host\'s club too: a mirror match)',
-      u0.screen === 'join' && u0.code === '' && inMatch && sameAsHost.picks[0] === 3 && /^(\w+)-\1$/.test(mirror), `${u0.screen} ${mirror}`);
+    check('a second match with a country each (the JOIN code typed fresh; the guest may pick the host\'s team too: BRAZIL v BRAZIL, ids 20 on both, PROTOCOL 8)',
+      u0.screen === 'join' && u0.code === '' && inMatch && sameAsHost.picks[0] === 20 && mirror === 'BRA-BRA' && spec2.join() === '20,20', `${u0.screen} ${mirror} ${spec2}`);
     check('the host\'s tab closes mid-match: the guest sees OPPONENT LEFT, then the title', ok && /OPPONENT LEFT/.test(t) && okT, `left ${ok} title ${okT}`);
   }
 

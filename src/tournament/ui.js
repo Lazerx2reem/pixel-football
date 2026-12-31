@@ -1,9 +1,16 @@
-// SUMMER CUP UI (docs/specs/phase3-1-tournament.md section 4): every tournament screen, its
-// navigation and the hand-off to main.js. Drawing is in screens.js, the rules in logic.js.
+// TOURNAMENT UI (docs/specs/phase3-1-tournament.md section 4; the NATIONS CUP,
+// docs/specs/phase8-3-countries.md): every tournament screen, its navigation and the hand-off
+// to main.js. Drawing is in screens.js, the rules in logic.js.
+//
+// Two cups (logic CUPS): the SUMMER CUP with the 16 clubs and the NATIONS CUP with the 16
+// countries, each saved under its own key. TOURNAMENT opens on the choice of cup ('cups': each
+// with its saved cup in a line); ENTER opens that cup's hub (its own CONTINUE / NEW CUP), whose
+// BACK returns to the choice. The cup counts its teams 0..15 (picks, the cup's ids); the team id
+// is u.base + that (0 for the clubs, 16 for the countries), passed to the logic as `base`.
 //
 //   createTournamentUi({ input, sfx, storage }) -> {
-//     open(diff)        enter the hub (loads the cup and the TEAMS edits); diff 0..4 is the
-//                       title's DIFFICULTY row, used by NEW CUP
+//     open(diff)        enter the choice of cup (loads both cups and the TEAMS edits); diff 0..4
+//                       is the title's DIFFICULTY row, used by NEW CUP
 //     update()          once per frame on SCREEN.TOURNAMENT -> null | 'title' | { match: x }
 //                       x = logic.matchFor(...) (spec, mode '1p' | '2p' | 'coop', p2, p1Side,
 //                       swap, ko, round, fi); the cup is saved with `live` set before it returns
@@ -15,8 +22,9 @@
 //                       match is (a shoot-out under way or to come: simulated), saved. -> ids
 //     afterMatch()      the result panel's OK: the next human match of the round, or the rest of
 //                       the round simulated and its results shown
-//     state             the cup (or null)
-//     screen            'hub' | 'players' | 'pick' | 'cup' | 'prematch' | 'champion' | 'match'
+//     state             the cup chosen (or null)
+//     screen            'cups' | 'hub' | 'players' | 'pick' | 'cup' | 'prematch' | 'champion' |
+//                       'match'
 //     ui                the UI context (cursors, pages, messages, confirm) for drawing and tests
 //   }
 //
@@ -44,11 +52,14 @@ export function createTournamentUi(opts) {
   const input = opts.input, sfx = opts.sfx, storage = opts.storage || null;
 
   const u = {
-    screen: 'hub', cup: null, edits: null, diff: Teams.DEFAULT_LEVEL,
+    screen: 'cups', cup: null, edits: null, diff: Teams.DEFAULT_LEVEL,
+    cups: [null, null], cupSel: 0,               // both saved cups; the choice's cursor
+    which: 0, base: 0, name: L.CUPS[0].name,     // the cup chosen: CUPS index, team id base
     hubItems: [], hubSel: 0,
     players: 0,                                  // PLAYER_ROWS index (kept this session)
     kind: '1p', role: 0, picks: [-1, -1], league: 0, row: 0,
-    last: [0, 9],                                // the pick cursors (this session)
+    last: [0, 9],                                // the pick cursors (this session; the cup's
+    lasts: [[0, 9], [0, 9]],                     // own pair, the cup's ids)
     page: 0, shown: 0, after: false,             // cup screen: PAGES index, round on FIXTURES,
                                                  // a round just completed (its results shown)
     pre: null,                                   // the prematch: logic.matchFor(...)
@@ -65,7 +76,8 @@ export function createTournamentUi(opts) {
   function keepMsg() { u.msgSticky = true; }
   function save() {
     if (!u.cup) return false;
-    const ok = L.storeCup(storage, u.cup);
+    u.cups[u.which] = u.cup;
+    const ok = L.storeCup(storage, u.cup, L.CUPS[u.which].key);
     if (!ok) { say('COULD NOT SAVE (STORAGE BLOCKED)', C.SALMON); keepMsg(); }
     return ok;
   }
@@ -89,7 +101,7 @@ export function createTournamentUi(opts) {
     return sel;
   }
 
-  // TOURNAMENT WINNERS once a human club has won the final (idempotent). -> new ids
+  // TOURNAMENT WINNERS once a human team has won the final of either cup (idempotent). -> new ids
   function award() {
     const c = u.cup;
     if (!c || L.champion(c) < 0 || L.humanOf(c, L.champion(c)) < 0) return [];
@@ -99,6 +111,28 @@ export function createTournamentUi(opts) {
       if (res.newAchievements.length) Records.storeRecords(storage, rec);
       return res.newAchievements;
     } catch (e) { return []; }
+  }
+
+  // ---- the choice of cup ---------------------------------------------------------------------
+  // rows: the cups (CUPS order), then BACK
+  function toCups() { u.cupSel = u.which; go('cups'); }
+  function updCups(k) {
+    u.cupSel = step(u.cupSel, L.CUPS.length + 1, k);
+    if (k.back) { blip(false); return 'title'; }
+    if (!k.ok) return null;
+    blip(true);
+    if (u.cupSel >= L.CUPS.length) return 'title';
+    choose(u.cupSel);
+    u.hubSel = 0;
+    toHub();
+    return null;
+  }
+  function choose(k) {
+    u.which = k;
+    u.base = L.CUPS[k].base;
+    u.name = L.CUPS[k].name;
+    u.cup = u.cups[k];
+    u.last = u.lasts[k];
   }
 
   // ---- hub ----------------------------------------------------------------------------------
@@ -112,18 +146,18 @@ export function createTournamentUi(opts) {
   function toHub() { buildHub(); go('hub'); }
   function updHub(k) {
     u.hubSel = step(u.hubSel, u.hubItems.length, k);
-    if (k.back) { blip(false); return 'title'; }
+    if (k.back) { blip(false); toCups(); return null; }
     if (!k.ok) return null;
     blip(true);
     const id = u.hubItems[u.hubSel].id;
-    if (id === 'back') return 'title';
+    if (id === 'back') { toCups(); return null; }
     if (id === 'new') {
       if (u.cup) ask(['START A NEW CUP?', 'THE SAVED CUP WILL BE LOST.'], toPlayers);
       else toPlayers();
     } else if (id === 'continue') {
       if (u.cup.live >= 0) {
         busy('PLAYING THE MATCH...', () => {
-          L.recoverLive(u.cup, u.edits);
+          L.recoverLive(u.cup, u.edits, u.base);
           const ok = save();
           award();
           toCup(1);
@@ -134,7 +168,7 @@ export function createTournamentUi(opts) {
     return null;
   }
 
-  // ---- setup: players, then the club pick(s) ----------------------------------------------------
+  // ---- setup: players, then the team pick(s) (the cup's ids: two pages of 8) -------------------
   function toPlayers() { go('players'); }
   function updPlayers(k) {
     u.players = step(u.players, PLAYER_ROWS.length, k);
@@ -163,7 +197,7 @@ export function createTournamentUi(opts) {
     }
     if (!k.ok) return null;
     const id = u.league * 8 + u.row;
-    if (u.role === 1 && id === u.picks[0]) { bad('P1 HAS THAT CLUB - PICK ANOTHER'); return null; }
+    if (u.role === 1 && id === u.picks[0]) { bad(u.base ? 'P1 HAS THAT COUNTRY - PICK ANOTHER' : 'P1 HAS THAT CLUB - PICK ANOTHER'); return null; }
     blip(true);
     u.last[u.role] = id;
     u.picks[u.role] = id;
@@ -176,7 +210,7 @@ export function createTournamentUi(opts) {
     const cup = L.newCup({ seed, kind: u.kind, clubs: [u.picks[0], u.kind === 'vs' ? u.picks[1] : -1], diff: u.diff });
     if (!cup) { bad('COULD NOT START THE CUP'); return; }
     u.cup = cup;
-    const ok = save();
+    const ok = save();                           // (u.cups too)
     u.hubSel = 0;
     toCup(0);
     // said on the cup screen itself (a save error, sticky, stays instead)
@@ -200,7 +234,7 @@ export function createTournamentUi(opts) {
   function simRound() {
     busy('PLAYING THE ROUND...', () => {
       const done = u.cup.round;
-      if (L.completeRound(u.cup, u.edits)) {
+      if (L.completeRound(u.cup, u.edits, null, u.base)) {
         save();
         award();
         u.after = true;
@@ -224,7 +258,7 @@ export function createTournamentUi(opts) {
     if (a === 'champion') { go('champion'); return null; }
     if (a === 'next') { u.after = false; u.shown = c.round; u.page = 1; return null; }
     if (a === 'sim') { simRound(); return null; }
-    const fi = L.nextHuman(c), x = L.matchFor(c, u.edits, fi);
+    const fi = L.nextHuman(c), x = L.matchFor(c, u.edits, fi, u.base);
     if (!x) { bad('NO MATCH TO PLAY'); return null; }
     u.pre = x;
     go('prematch');
@@ -250,7 +284,7 @@ export function createTournamentUi(opts) {
     const c = u.cup;
     if (!c || c.live < 0 || !u.live) return [];
     const r0 = c.round;
-    L.commitPlayed(c, u.edits, m, abandon);
+    L.commitPlayed(c, u.edits, m, abandon, u.base);
     u.doneRound = c.round > r0 ? r0 : -1;
     u.live = null;
     save();
@@ -293,14 +327,15 @@ export function createTournamentUi(opts) {
   function open(diff) {
     u.diff = Number.isInteger(diff) && diff >= 0 && diff < Teams.LEVELS.length ? diff : Teams.DEFAULT_LEVEL;
     u.edits = Teams.loadEdits(storage);
-    u.cup = L.loadCup(storage);
+    for (let k = 0; k < L.CUPS.length; k++) u.cups[k] = L.loadCup(storage, L.CUPS[k].key);
+    choose(u.which);
     u.confirm = null; u.pending = null; u.pre = null; u.live = null;
     u.msg = ''; u.msgSticky = false;
     u.hubSel = 0;
-    toHub();
+    toCups();
   }
 
-  const UPD = { hub: updHub, players: updPlayers, pick: updPick, cup: updCup, prematch: updPrematch, champion: updChampion };
+  const UPD = { cups: updCups, hub: updHub, players: updPlayers, pick: updPick, cup: updCup, prematch: updPrematch, champion: updChampion };
 
   function update() {
     u.now = now();

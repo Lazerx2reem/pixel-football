@@ -33,10 +33,10 @@ function humanPlayed(cup, fn) {
   L.fixtures(cup, cup.round).forEach((f, fi) => { if (L.isHumanFixture(cup, f)) out[fi] = fn(f, fi); });
   return out;
 }
-function runCup(cup, sim, played) {
+function runCup(cup, sim, played, base) {
   let guard = 0;
   while (cup.round < L.ROUNDS && guard++ < 10) {
-    if (!L.playRound(cup, E, { played: humanPlayed(cup, played || (() => ({ hg: 2, ag: 1, pens: null }))), sim })) return false;
+    if (!L.playRound(cup, E, { played: humanPlayed(cup, played || (() => ({ hg: 2, ag: 1, pens: null }))), sim, base })) return false;
   }
   return cup.round === L.ROUNDS;
 }
@@ -511,14 +511,102 @@ function playTo(m, cond) {
     errs.length === 0 && threw === 0 && rejected === applied && st, errs.slice(0, 5).join('; ') + (threw ? ` threw ${threw}` : ''));
 }
 
+// ---- the NATIONS CUP (docs/specs/phase8-3-countries.md) ------------------------------------------
+{
+  // the cups: two, the same format, a base each and their own keys
+  const errs = [];
+  if (L.CUPS.length !== 2 || L.CUPS[0].name !== 'SUMMER CUP' || L.CUPS[0].key !== L.TOURNAMENT_KEY || L.CUPS[0].base !== 0) errs.push('summer');
+  if (L.CUPS[1].name !== 'NATIONS CUP' || L.CUPS[1].key !== 'floodlight-fives.nations.v1' || L.NATIONS_KEY !== L.CUPS[1].key || L.CUPS[1].base !== 16) errs.push('nations');
+  if (L.TOURNAMENT_KEY !== 'floodlight-fives.tournament.v1') errs.push('summer key moved');
+  // storage: each cup under its own key, one never touches the other
+  const m = new Map(), st = { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
+  const a = L.newCup({ seed: 5, kind: '1p', clubs: [3, -1], diff: 2 }), b = L.newCup({ seed: 6, kind: 'vs', clubs: [0, 9], diff: 1 });
+  L.storeCup(st, a); L.storeCup(st, b, L.NATIONS_KEY);
+  if (m.size !== 2 || m.get(L.TOURNAMENT_KEY) !== L.encodeCup(a) || m.get(L.NATIONS_KEY) !== L.encodeCup(b)) errs.push('store keys');
+  if (!same(L.loadCup(st), a) || !same(L.loadCup(st, L.TOURNAMENT_KEY), a) || !same(L.loadCup(st, L.NATIONS_KEY), b)) errs.push('load keys');
+  if (L.loadCup({ getItem: () => null }, L.NATIONS_KEY) !== null || L.loadCup(null, L.NATIONS_KEY) !== null) errs.push('none');
+  check('NATIONS CUP: CUPS = SUMMER CUP (base 0, its old key) and NATIONS CUP (base 16, floodlight-fives.nations.v1); each saved and loaded under its own key only',
+    errs.length === 0, errs.join('; '));
+}
+{
+  // the cup's ids stay 0..15; the teams are base + id: specs, simulated shoot-outs from the
+  // countries' squads, and the same JSON shape as a SUMMER CUP
+  const errs = [];
+  for (const kind of L.KINDS) {
+    const c = L.newCup({ seed: 77, kind, clubs: [4, kind === 'vs' ? 11 : -1], diff: 3 });
+    const fi = L.nextHuman(c), x = L.matchFor(c, E, fi, 16), y = L.matchFor(c, E, fi);
+    if (!x || !y) { errs.push(`${kind} no match`); continue; }
+    if (!same(x.fixture, y.fixture) || x.swap !== y.swap || x.mode !== y.mode || x.seed !== y.seed) errs.push(`${kind} shape`);
+    if (x.spec.home !== y.spec.home + 16 || x.spec.away !== y.spec.away + 16) errs.push(`${kind} spec ids ${x.spec.home} ${x.spec.away}`);
+    if (x.spec.info[0].name !== Tm.club(E, x.spec.home).code) errs.push(`${kind} codes`);
+  }
+  // a level knockout simulated: the shoot-out from the countries' takers
+  const c = L.newCup({ seed: 9, kind: '1p', clubs: [0, -1], diff: 2 }), d = clone(c);
+  runCup(c, levelSim, () => ({ hg: 1, ag: 1, pens: null }), 16);
+  runCup(d, levelSim, () => ({ hg: 1, ag: 1, pens: null }));
+  const pc = c.results[3].map(x => x.pens).join(), pd = d.results[3].map(x => x.pens).join();
+  if (pc === pd) errs.push('shoot-outs did not use the countries');
+  if (!L.decodeCup(L.encodeCup(c)) || Object.keys(c).join() !== Object.keys(d).join()) errs.push('format');
+  check('NATIONS CUP: the cup counts 0..15, matchFor\'s spec plays base + id (16..31: the countries\' codes), simulated shoot-outs take the countries\' squads; the same JSON shape',
+    errs.length === 0, errs.join('; '));
+}
+{
+  // whole NATIONS CUPS on the engine, every mode, deterministic
+  const errs = [];
+  const t0 = Date.now();
+  let goals = 0, games = 0;
+  for (let seed = 1; seed <= 3; seed++) {
+    const kind = L.KINDS[seed % 3];
+    const c = L.newCup({ seed: seed * 313, kind, clubs: [seed * 2, kind === 'vs' ? seed * 2 + 7 : -1], diff: (seed * 2) % 5 });
+    const snap = clone(c);
+    if (!runCup(c, undefined, () => ({ hg: 0, ag: 0, pens: null }), 16)) { errs.push(`seed ${seed} stuck`); continue; }
+    if (L.champion(c) < 0) errs.push(`no champion ${seed}`);
+    for (let r = 0; r < 6; r++) for (const x of c.results[r]) if (x.how === 0) { goals += x.hg + x.ag; games++; }
+    const dec = L.decodeCup(L.encodeCup(c));
+    if (!dec || !same(dec, c)) errs.push(`decode ${seed}`);
+    if (seed === 1) { runCup(snap, undefined, () => ({ hg: 0, ag: 0, pens: null }), 16); if (!same(snap, c)) errs.push('not deterministic'); }
+  }
+  // a NATIONS CUP's engine results differ from a SUMMER CUP's on the same seed (other teams)
+  const s1 = L.newCup({ seed: 4242, kind: '1p', clubs: [0, -1], diff: 2 }), s2 = clone(s1);
+  L.playRound(s1, E, { played: humanPlayed(s1, () => ({ hg: 1, ag: 0 })), base: 16 });
+  L.playRound(s2, E, { played: humanPlayed(s2, () => ({ hg: 1, ag: 0 })) });
+  if (same(s1.results, s2.results)) errs.push('same results as the clubs');
+  check(`NATIONS CUP: 3 whole cups on the engine (1P, VERSUS, co-op), ${games} CPU v CPU matches, ${(goals / Math.max(1, games)).toFixed(2)} goals a match, one champion each, decode, deterministic (${((Date.now() - t0) / 1000).toFixed(1)} s)`,
+    errs.length === 0, errs.slice(0, 4).join('; '));
+}
+{
+  // a SUMMER CUP saved before the NATIONS CUP existed loads as it is, under its old key; both
+  // keys use the one strict decoder
+  const errs = [];
+  const OLD_SAVE = '{"v":1,"seed":123457,"kind":"vs","clubs":[3,12],"diff":2,"groups":[[2,12,0,11],[7,3,8,4],[5,14,10,15],[13,6,9,1]],"coin":[15,6,14,11,12,1,13,4,7,5,3,10,2,8,9,0],"round":2,"results":[[{"h":2,"a":12,"hg":2,"ag":1,"pens":null,"how":1},{"h":0,"a":11,"hg":1,"ag":1,"pens":null,"how":0},{"h":7,"a":3,"hg":2,"ag":1,"pens":null,"how":1},{"h":8,"a":4,"hg":7,"ag":0,"pens":null,"how":0},{"h":5,"a":14,"hg":1,"ag":1,"pens":null,"how":0},{"h":10,"a":15,"hg":2,"ag":3,"pens":null,"how":0},{"h":13,"a":6,"hg":3,"ag":0,"pens":null,"how":0},{"h":9,"a":1,"hg":1,"ag":2,"pens":null,"how":0}],[{"h":2,"a":0,"hg":0,"ag":2,"pens":null,"how":0},{"h":11,"a":12,"hg":2,"ag":1,"pens":null,"how":1},{"h":7,"a":8,"hg":0,"ag":4,"pens":null,"how":0},{"h":4,"a":3,"hg":2,"ag":1,"pens":null,"how":1},{"h":5,"a":10,"hg":1,"ag":4,"pens":null,"how":0},{"h":15,"a":14,"hg":1,"ag":1,"pens":null,"how":0},{"h":13,"a":9,"hg":0,"ag":5,"pens":null,"how":0},{"h":1,"a":6,"hg":4,"ag":1,"pens":null,"how":0}]],"cur":[null,null,null,null,null,null,null,null],"live":3}';   // a mid-cup VERSUS save (round 2, a match live) written by the code before 8.3
+  const old = L.decodeCup(OLD_SAVE);
+  if (!old || L.encodeCup(old) !== OLD_SAVE) errs.push('old save does not round-trip byte for byte');
+  const m = new Map([[L.TOURNAMENT_KEY, OLD_SAVE]]), st = { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v) };
+  if (!same(L.loadCup(st), old) || L.loadCup(st, L.NATIONS_KEY) !== null) errs.push('old save under the wrong key');
+  // fuzz: the NATIONS CUP saves go through the same decoder (a few mutations of a finished one)
+  const c = L.newCup({ seed: 31, kind: 'coop', clubs: [7, -1], diff: 4 });
+  runCup(c, fakeSim, null, 16);
+  const text = L.encodeCup(c), rng = new Rng(808);
+  let threw = 0, acc = 0;
+  for (let k = 0; k < 2000; k++) {
+    const a = text.split(''), p = Math.floor(rng.next() * a.length);
+    a[p] = String.fromCharCode(32 + Math.floor(rng.next() * 95));
+    m.set(L.NATIONS_KEY, a.join(''));
+    try { if (L.loadCup(st, L.NATIONS_KEY)) acc++; } catch (e) { threw++; }
+  }
+  if (threw) errs.push(`${threw} threw`);
+  check(`NATIONS CUP: an old SUMMER CUP save loads byte for byte under its own key; 2000 mutated NATIONS CUP saves: ${acc} accepted, none threw`,
+    errs.length === 0, errs.join('; '));
+}
+
 // ---- records: TOURNAMENT WINNERS -----------------------------------------------------------------
 {
   const rec = Records.defaultRecords();
   const a = Records.recordTournament(rec, { won: false }), b = Records.recordTournament(rec, { won: true }), c = Records.recordTournament(rec, { won: true });
   const ach = Records.achievement('tournament-winners');
-  check('records: TOURNAMENT WINNERS (WIN THE SUMMER CUP) unlocks once, only for a win; the save still decodes',
+  check('records: TOURNAMENT WINNERS (WIN THE SUMMER OR NATIONS CUP) unlocks once, only for a win; the save still decodes',
     a.newAchievements.length === 0 && same(b.newAchievements, ['tournament-winners']) && c.newAchievements.length === 0 &&
-    ach && ach.name === 'TOURNAMENT WINNERS' && ach.desc === 'WIN THE SUMMER CUP' && Records.decodeRecords(Records.encodeRecords(rec)) !== null);
+    ach && ach.name === 'TOURNAMENT WINNERS' && ach.desc === 'WIN THE SUMMER OR NATIONS CUP' && Records.decodeRecords(Records.encodeRecords(rec)) !== null);
 }
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} checks passed`);

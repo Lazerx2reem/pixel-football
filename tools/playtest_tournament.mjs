@@ -1,11 +1,14 @@
-// Headless playtest of the SUMMER CUP (docs/specs/phase3-1-tournament.md section 6): serves the
-// folder with `python3 -m http.server` on port 8151, drives the title's TOURNAMENT row, the hub,
+// Headless playtest of the SUMMER CUP (docs/specs/phase3-1-tournament.md section 6) and the
+// NATIONS CUP (docs/specs/phase8-3-countries.md): serves the
+// folder with `python3 -m http.server` on port 8151, drives the title's TOURNAMENT row, the
+// choice of cup, the hub,
 // the setup (all three player choices), the GROUPS / FIXTURES / BRACKET pages, the prematch and
 // played cup matches (short halves via the __pf.app.cupHalf test hook) in Chromium via
 // Playwright, and checks the wiring: live flag, commit at match over, the round's other results,
 // pause -> SIM TO FULL TIME, a reload mid-match (pagehide commit, and a live save recovered), a
 // knockout draw going to a played shoot-out, VERSUS (P2's match, P1 v P2), co-op, the champion
-// screen and TOURNAMENT WINNERS. Goal replays and weather are off (init scripts).
+// screen and TOURNAMENT WINNERS; then a NATIONS CUP (a country picked, its own key, a final
+// won). Goal replays and weather are off (init scripts).
 //
 //   node tools/playtest_tournament.mjs [outDir]        (default .playtest/tournament)
 //
@@ -67,7 +70,7 @@ function makeRun(page) {
     const u = __pf.tournament.ui, c = u.cup;
     return {
       app: __pf.app.screen, screen: u.screen, page: u.page, shown: u.shown, after: u.after, kind: u.kind, role: u.role,
-      players: u.players, hubSel: u.hubSel, hub: u.hubItems.map((x) => x.id), picks: u.picks.slice(), league: u.league, row: u.row,
+      players: u.players, hubSel: u.hubSel, cupSel: u.cupSel, which: u.which, base: u.base, hub: u.hubItems.map((x) => x.id), picks: u.picks.slice(), league: u.league, row: u.row,
       msg: u.msg && u.now < u.msgUntil ? u.msg : '', confirm: u.confirm ? { lines: u.confirm.lines.slice(), sel: u.confirm.sel } : null,
       pending: !!u.pending, pre: u.pre ? { fi: u.pre.fi, mode: u.pre.mode, p2: u.pre.p2, ko: u.pre.ko, swap: u.pre.swap, p1Side: u.pre.p1Side } : null,
       round: c ? c.round : -1, live: c ? c.live : -2,
@@ -104,6 +107,14 @@ function makeRun(page) {
     const at = await toTitleRow(page, R.press, row);
     await R.press('Enter');
     return at === row;
+  };
+  // Title TOURNAMENT -> the choice of cup -> cup k's hub (0 SUMMER CUP, 1 NATIONS CUP).
+  R.cup = async (k = 0) => {
+    const at = await R.title(ROW.CUP);
+    const sel = await page.evaluate(() => __pf.tournament.ui.cupSel);
+    await R.press('ArrowDown', (k - sel + 3) % 3);
+    await R.press('Enter');
+    return at;
   };
   // In a picker: move the cursor to club id (league tab, then row).
   R.pickTo = async (id) => {
@@ -167,7 +178,8 @@ function makeRun(page) {
     return Object.assign(r, after);
   };
   // Put a cup in storage: a seeded cup played (humans win every match, a fast stand-in for the
-  // rest) up to `round`, the first seed from seed0 on which want(cup) holds.
+  // rest) up to `round`, the first seed from seed0 on which want(cup) holds. o.base 16: a
+  // NATIONS CUP (stored under its key).
   R.inject = (o) => page.evaluate(async (o) => {
     const L = await import('./src/tournament/logic.js');
     const T = await import('./src/teams/teams.js');
@@ -189,11 +201,11 @@ function makeRun(page) {
       if (!ok || c.round !== o.round) continue;
       const fx = L.fixtures(c, c.round), fi = L.nextHuman(c);
       if (fi < 0) continue;
-      const x = L.matchFor(c, E, fi);
+      const x = L.matchFor(c, E, fi, o.base || 0);
       if (o.want === 'meet' && x.mode !== '2p') continue;
       if (o.want === 'swap' && !x.swap) continue;
       if (o.want === 'home' && x.swap) continue;
-      localStorage.setItem(L.TOURNAMENT_KEY, L.encodeCup(c));
+      localStorage.setItem(o.base ? L.NATIONS_KEY : L.TOURNAMENT_KEY, L.encodeCup(c));
       return { seed, fi, fixture: fx[fi], swap: x.swap, mode: x.mode, p1Side: x.p1Side };
     }
     return null;
@@ -212,7 +224,7 @@ async function main(browser) {
   page.on('response', (r) => { if (r.status() >= 400) badRequests.push(r.url() + ' ' + r.status()); });
   const R = makeRun(page);
   const reload = async () => { await page.goto(URL); await R.boot(); await page.evaluate((h) => { __pf.app.cupHalf = h; }, HALF); };
-  const toHub = async () => { await page.evaluate(() => { __pf.title(); __pf.app.menu = 0; }); await R.frames(2); return R.title(ROW.CUP); };
+  const toHub = async () => { await page.evaluate(() => { __pf.title(); __pf.app.menu = 0; }); await R.frames(2); return R.cup(0); };
 
   // ---- boot + the title --------------------------------------------------------------------
   await page.goto(URL);
@@ -237,24 +249,37 @@ async function main(browser) {
     await R.pal('title');
   }
 
-  // ---- hub ---------------------------------------------------------------------------------
+  // ---- the choice of cup, then the hub ------------------------------------------------------
   {
     await R.press('Enter');
+    const c0 = await R.ui();
+    const ct = await R.texts();
+    await R.pal('cups-empty');
+    R.check('title TOURNAMENT -> the choice: SUMMER CUP / NATIONS CUP / BACK, each NO SAVED CUP, the cursor on SUMMER CUP',
+      c0.app === 5 && c0.screen === 'cups' && c0.cupSel === 0 && /WHICH CUP\?/.test(ct) && /SUMMER CUP/.test(ct) && /NATIONS CUP/.test(ct) &&
+      /THE 16 COUNTRIES/.test(ct) && (ct.match(/NO SAVED CUP/g) || []).length === 2, ct.slice(0, 200));
+    await R.press('Enter');
     const u = await R.ui();
-    R.check('title TOURNAMENT -> the SUMMER CUP hub (NEW CUP / BACK, no cup); nothing written',
-      u.app === 5 && u.screen === 'hub' && u.hub.join() === 'new,back' && (await page.evaluate(() => localStorage.length)) === 0, JSON.stringify(u.hub));
+    R.check('SUMMER CUP -> its hub (NEW CUP / BACK, no cup); nothing written',
+      u.app === 5 && u.screen === 'hub' && u.which === 0 && u.base === 0 && u.hub.join() === 'new,back' && (await page.evaluate(() => localStorage.length)) === 0, JSON.stringify(u.hub));
     await R.pal('hub-empty');
+    await R.press('Escape');
+    const h1 = await R.ui();
+    await R.press('Enter');
+    await R.press('ArrowDown'); await R.press('Enter');
+    const h2 = await R.ui();
     await R.press('Escape');
     const t1 = await page.evaluate(() => __pf.app.screen);
     await R.title(ROW.CUP);
-    await R.press('ArrowDown'); await R.press('Enter');
+    await R.press('ArrowDown', 2); await R.press('Enter');
     const t2 = await page.evaluate(() => __pf.app.screen);
-    R.check('hub: ESC and BACK go to the title', t1 === 0 && t2 === 0, `${t1} ${t2}`);
+    R.check('hub: ESC and BACK go to the choice of cup; there ESC and BACK go to the title',
+      h1.screen === 'cups' && h2.screen === 'cups' && t1 === 0 && t2 === 0, `${h1.screen} ${h2.screen} ${t1} ${t2}`);
   }
 
   // ---- setup: the three player choices -------------------------------------------------------
   {
-    await R.title(ROW.CUP);
+    await R.cup(0);
     await R.press('Enter');                       // NEW CUP
     const u0 = await R.ui();
     await R.pal('setup-1-player');
@@ -400,7 +425,7 @@ async function main(browser) {
     // a save still live (the page died without pagehide): CONTINUE simulates that match as played
     await page.evaluate(([k, t]) => localStorage.setItem(k, t), [KEY, liveText]);
     await reload();
-    await R.title(ROW.CUP);
+    await R.cup(0);
     const hub = await R.ui();
     await R.pal('hub-live');
     await R.press('Enter');                       // CONTINUE
@@ -428,7 +453,7 @@ async function main(browser) {
     // a semi-final with the human club away (a group winner is the home side in a quarter-final)
     const inj = await R.inject({ seed0: 100, kind: '1p', clubs: [3, -1], round: 4, want: 'swap' });
     await reload();
-    await R.title(ROW.CUP);
+    await R.cup(0);
     await R.press('Enter');                       // CONTINUE
     await R.waitIdle();
     await R.press('Enter');                       // prematch
@@ -524,7 +549,7 @@ async function main(browser) {
     // P1 v P2 in a knockout: a 2 PLAYERS match, P1's marker white whichever side he is
     const inj = await R.inject({ seed0: 1, kind: 'vs', clubs: [5, 13], round: 4, want: 'meet' });
     await reload();
-    await R.title(ROW.CUP);
+    await R.cup(0);
     await R.press('Enter');
     await R.waitIdle();
     const t = await R.texts();
@@ -587,7 +612,7 @@ async function main(browser) {
     const inj = await R.inject({ seed0: 200, kind: '1p', clubs: [11, -1], round: 5, want: 'home' });
     await reload();
     const ach0 = await page.evaluate(() => __pf.records().ach.includes('tournament-winners'));
-    await R.title(ROW.CUP);
+    await R.cup(0);
     await R.press('Enter');
     await R.waitIdle();
     await R.press('Enter'); await R.press('Enter');
@@ -638,7 +663,7 @@ async function main(browser) {
       return L.finishOf(c, 0).out;
     });
     await reload();
-    await R.title(ROW.CUP);
+    await R.cup(0);
     await R.press('Enter');
     await R.waitIdle();
     const t = await R.texts();
@@ -654,10 +679,70 @@ async function main(browser) {
   {
     await page.evaluate((k) => localStorage.setItem(k, '{"v":1,"seed":5,"kind":"1p"'), KEY);
     await reload();
-    await R.title(ROW.CUP);
+    await R.cup(0);
     const u = await R.ui();
     await R.pal('hub-corrupt');
     R.check('a corrupt cup save: the hub shows NO SAVED CUP (NEW CUP / BACK), no errors', u.screen === 'hub' && u.hub.join() === 'new,back');
+  }
+
+  // ---- the NATIONS CUP: a country picked, its own key; a final won ---------------------------------
+  {
+    await page.evaluate(() => localStorage.clear());
+    await page.evaluate((k) => localStorage.setItem(k, 'SUMMER'), KEY);   // the SUMMER CUP's key: never touched
+    await reload();
+    await R.cup(1);
+    const h = await R.ui();
+    const ht = await R.texts();
+    await R.pal('nations-hub');
+    await R.press('Enter');                       // NEW CUP
+    const pt = await R.texts();
+    await R.press('Enter');                       // 1 PLAYER
+    const at = await R.pickTo(10);                // the cup's 10: ITALY (team 26)
+    const pk = await R.texts();
+    await R.pal('nations-pick');
+    await R.press('Enter');
+    const u = await R.waitIdle();
+    const sv = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), L.NATIONS_KEY);
+    R.check('NATIONS CUP: its hub (16 COUNTRIES), the help says COUNTRY, the pick NATIONS 1/2 and 2/2 with the countries; a cup saved under its own key (the cup\'s ids, ITALY 10), the SUMMER CUP\'s key untouched',
+      h.screen === 'hub' && h.which === 1 && h.base === 16 && /NATIONS CUP/.test(ht) && /16 COUNTRIES/.test(ht) && /YOUR COUNTRY AGAINST 15 CPU COUNTRIES/.test(pt) &&
+      at && /PICK YOUR COUNTRY/.test(pk) && /NATIONS 1\/2/.test(pk) && /NATIONS 2\/2/.test(pk) && /ITALY/.test(pk) && u.screen === 'cup' &&
+      !!L.decodeCup(JSON.stringify(sv)) && sv.clubs[0] === 10 && (await page.evaluate((k) => localStorage.getItem(k), KEY)) === 'SUMMER', pk.slice(0, 200));
+    await R.pal('nations-groups');
+    await R.press('Enter');                       // prematch
+    const pre = await R.texts();
+    await R.pal('nations-prematch');
+    await R.press('Enter');
+    await R.frames(3);
+    const mi = await R.match();
+    R.check('NATIONS CUP: the prematch (ITALY, NATIONS CUP), then the match with team 26 at home',
+      /ITALY/.test(pre) && /NATIONS CUP/.test(pre) && mi.screen === 1 && mi.cup && mi.home === 26 && mi.away >= 16 && mi.away < 32, `${mi.home} ${mi.away}`);
+    // a final won: the champion screen says NATIONS CUP CHAMPIONS
+    // (leaving the page with ITALY's match on saves that match into the cup, so the final is
+    // planted from the title, after a reload, not over a live match)
+    await reload();
+    const inj = await R.inject({ seed0: 300, kind: '1p', clubs: [2, -1], round: 5, want: 'home', base: 16 });
+    await reload();
+    await R.cup(1);
+    await R.press('Enter');                       // CONTINUE
+    await R.waitIdle();
+    await R.press('Enter'); await R.press('Enter');
+    const r = await R.playOut([3, 0]);
+    const sv2 = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), L.NATIONS_KEY);
+    await page.evaluate(() => { __pf.match.stateT = 2.1; });
+    await R.frames(2);
+    await R.press('Enter');
+    await R.waitIdle();
+    await R.press('Enter');
+    const c = await R.ui();
+    const ct = await R.texts();
+    await R.pal('nations-champion');
+    await R.press('Escape');
+    await R.press('Escape');
+    const cups = await R.texts();
+    await R.pal('cups-saved');
+    R.check('NATIONS CUP final won: champion FRANCE (the cup\'s 2), NATIONS CUP CHAMPIONS; the choice shows FINISHED - FRA WON THE CUP',
+      !!inj && r.committed && sv2.round === 6 && L.champion(sv2) === 2 && c.screen === 'champion' && /NATIONS CUP CHAMPIONS/.test(ct) && /FRANCE/.test(ct) &&
+      /FINISHED - FRA WON THE CUP/.test(cups) && (await page.evaluate((k) => localStorage.getItem(k), KEY)) === 'SUMMER', ct.slice(0, 200));
   }
 
   // ---- palette + errors -----------------------------------------------------------------------------

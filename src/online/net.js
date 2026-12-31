@@ -98,9 +98,11 @@ export const ROLE = { NONE: 0, HOST: 1, GUEST: 2 };
 // itself plays differently (both computers run it under rollback) (Phase 5's build was 1; 6.9
 // added the check, co-op, shoot-outs and fouls; 7.2 rollback, its messages; v32 keepers that save
 // long shots, docs/specs/keeper-long-shots.md; v32.1 the clubs' aim and the attacking tactic,
-// src/career/model.js MAP; 6 is the countries build's; 7 the input delay, the wider window and
-// the direct link, docs/specs/phase8-5-online-direct.md).
-export const PROTOCOL = 7;
+// src/career/model.js MAP; 6 was the countries build's before its release and never went out; 7 the
+// input delay, the wider window and the direct link, docs/specs/phase8-5-online-direct.md; 8 the
+// stamina bar that drains more slowly (v34.2: the match plays differently) and the countries
+// (v35, docs/specs/phase8-3-countries.md: team ids 0..31 in 'pick' and 'start')).
+export const PROTOCOL = 8;
 
 // The cloud relay's WebSocket URL, ending in /ws (wss://<worker>.workers.dev/ws), filled in
 // after the relay is deployed (README: relay/). Empty: no cloud relay.

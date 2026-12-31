@@ -111,9 +111,9 @@ function memStore(init, failAt) {
 // ---- the pure module (Node) ----------------------------------------------------------------------
 {
   const keys = S.SAVE_ITEMS.map((i) => i.key);
-  check('registry: the eight storage keys (settings, keys, records, teams, cup, career, career report flag, moments), each with a label and its decoder; the flag follows the career',
-    keys.length === 8 && new Set(keys).size === 8 &&
-    same([...keys].sort(), ['floodlight-fives.career.unseen', 'floodlight-fives.career.v1', 'floodlight-fives.keys.v1', 'floodlight-fives.moments.v1', 'floodlight-fives.records.v1',
+  check('registry: the nine storage keys (settings, keys, records, teams, the two cups, career, career report flag, moments), each with a label and its decoder; the flag follows the career',
+    keys.length === 9 && new Set(keys).size === 9 &&
+    same([...keys].sort(), ['floodlight-fives.career.unseen', 'floodlight-fives.career.v1', 'floodlight-fives.keys.v1', 'floodlight-fives.moments.v1', 'floodlight-fives.nations.v1', 'floodlight-fives.records.v1',
       'floodlight-fives.settings.v1', 'floodlight-fives.teams.v1', 'floodlight-fives.tournament.v1']) &&
     S.SAVE_ITEMS.every((i) => typeof i.check === 'function' && typeof i.label === 'string' && i.label.length > 0 && i.label.length <= 13) &&
     S.SAVE_ITEMS.filter((i) => i.follows).length === 1 && S.SAVE_ITEMS.find((i) => i.follows).key === UNSEEN_KEY && S.SAVE_ITEMS.find((i) => i.follows).follows === CAREER_KEY,
@@ -160,9 +160,9 @@ function memStore(init, failAt) {
   const st8 = (r, label) => (r.items.find((i) => i.item.label === label) || {}).state;
   check('readSave: a damaged key (fails its decoder, or not a string) is DAMAGED and skipped while the rest imports; unknown keys ignored; items in registry order with a summary',
     dam.ok && dam.n === 4 && st8(dam, 'RECORDS') === 'damaged' && st8(dam, 'CONTROLS') === 'damaged' && st8(dam, 'CAREER') === 'replace' &&
-    dam.items.length === 7 && same(dam.items.map((i) => i.item.label), ['CAREER', 'SUMMER CUP', 'RECORDS', 'TEAMS', 'SETTINGS', 'CONTROLS', 'MOMENTS']) &&
+    dam.items.length === 8 && same(dam.items.map((i) => i.item.label), ['CAREER', 'SUMMER CUP', 'NATIONS CUP', 'RECORDS', 'TEAMS', 'SETTINGS', 'CONTROLS', 'MOMENTS']) &&
     !dam.write.some((w) => w[0] === R.RECORDS_KEY || w[0] === K.KEYS_KEY || w[0].includes('unknown')) &&
-    dam.items[0].sum === 'FENWICK ATHLETIC - SEASON 1' && dam.items[1].sum === 'NEXT: MATCHDAY 2' && dam.items[3].sum === '1 CLUB EDITED' && dam.items[4].sum === '3 SETTINGS CHANGED',
+    dam.items[0].sum === 'FENWICK ATHLETIC - SEASON 1' && dam.items[1].sum === 'NEXT: MATCHDAY 2' && dam.items[2].state === 'absent' && dam.items[4].sum === '1 CLUB EDITED' && dam.items[5].sum === '3 SETTINGS CHANGED',
     JSON.stringify(dam.items.map((i) => [i.item.label, i.state, i.sum])));
   const flag = (data) => { const r = S.readSave(fileOf(data)); return r.ok ? r.write.filter((w) => w[0] === UNSEEN_KEY) : 'refused'; };
   const car = FX.seeded[CAREER_KEY], set = FX.seeded[SETTINGS_KEY];
@@ -205,8 +205,8 @@ function memStore(init, failAt) {
   // what is stored now
   const ob = S.onBrowser(memStore(Object.assign({}, FX.seeded, { [T.TEAMS_KEY]: 'broken' })));
   check('onBrowser: one line per item (not the flag): what is stored, NONE-style words when absent, DAMAGED when it fails its decoder; blocked or no storage -> blocked',
-    !ob.blocked && ob.lines.length === 7 && ob.lines[0].sum === 'FENWICK ATHLETIC - SEASON 1' && ob.lines[2].sum === '2 MATCHES, 1 ACHIEVEMENT' && ob.lines[3].state === 'damaged' &&
-    ob.lines[5].sum === '1 KEY CHANGED' && S.onBrowser(memStore({})).lines.every((l) => l.state === 'absent') &&
+    !ob.blocked && ob.lines.length === 8 && ob.lines[0].sum === 'FENWICK ATHLETIC - SEASON 1' && ob.lines[2].state === 'absent' && ob.lines[3].sum === '2 MATCHES, 1 ACHIEVEMENT' && ob.lines[4].state === 'damaged' &&
+    ob.lines[6].sum === '1 KEY CHANGED' && S.onBrowser(memStore({})).lines.every((l) => l.state === 'absent') &&
     S.onBrowser(thrower).blocked === true && S.onBrowser(null).blocked === true, JSON.stringify(ob.lines.map((l) => l.sum)));
 
   // fuzz: never throws, never lets a bad value through
@@ -363,7 +363,7 @@ async function runSuite(browser) {
       texts.includes('EXPORT SAVE FILE') && texts.includes('IMPORT SAVE FILE') && texts.includes('DOWNLOAD EVERYTHING BELOW AS ONE .JSON FILE') && texts.includes('ON THIS BROWSER') && s.hook,
       `${s.screen} ${help}`);
     check('ON THIS BROWSER: the career (club, season), the cup under way, the records\' matches, the edited club, the settings and the custom keys',
-      same(s.lines, [['CAREER', 'saved', 'FENWICK ATHLETIC - SEASON 1'], ['SUMMER CUP', 'saved', 'NEXT: MATCHDAY 2'], ['RECORDS', 'saved', '2 MATCHES, 1 ACHIEVEMENT'],
+      same(s.lines, [['CAREER', 'saved', 'FENWICK ATHLETIC - SEASON 1'], ['SUMMER CUP', 'saved', 'NEXT: MATCHDAY 2'], ['NATIONS CUP', 'absent', 'NO CUP UNDER WAY'], ['RECORDS', 'saved', '2 MATCHES, 1 ACHIEVEMENT'],
         ['TEAMS', 'saved', '1 CLUB EDITED'], ['SETTINGS', 'saved', '3 SETTINGS CHANGED'], ['CONTROLS', 'saved', '1 KEY CHANGED'], ['MOMENTS', 'absent', 'NONE PLAYED YET']]), JSON.stringify(s.lines));
     // EXPORT: a download
     const expName = await page.evaluate(() => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `floodlight-fives-save-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`; });
@@ -395,7 +395,7 @@ async function runSuite(browser) {
     const f2 = JSON.parse(readFileSync(p2, 'utf8'));
     const d2 = await A.sv();
     check('a damaged stored key shows DAMAGED on SAVES and is left out of the export (SAVED 5 ITEMS)',
-      d1.lines[2][1] === 'damaged' && !(R.RECORDS_KEY in f2.data) && Object.keys(f2.data).length === 6 && d2.msg === 'SAVED 5 ITEMS TO YOUR DOWNLOADS', `${d1.lines[2]} / ${d2.msg}`);
+      d1.lines[3][1] === 'damaged' && !(R.RECORDS_KEY in f2.data) && Object.keys(f2.data).length === 6 && d2.msg === 'SAVED 5 ITEMS TO YOUR DOWNLOADS', `${d1.lines[3]} / ${d2.msg}`);
     // ESC back to EXTRAS (on SAVES); the hook goes with the screen
     await A.press('Escape');
     const back = await page.evaluate(() => ({ s: __pf.extras.screen, sel: __pf.extras.ui.sel, hook: __pf.input.onActivate !== null }));
@@ -416,8 +416,8 @@ async function runSuite(browser) {
     const s0 = await B.toSaves();
     await B.pal('saves-empty');
     check('nothing stored: ON THIS BROWSER says so for every item',
-      s0.screen === 'saves' && same(s0.lines.map((l) => l[1]), ['absent', 'absent', 'absent', 'absent', 'absent', 'absent', 'absent']) &&
-      same(s0.lines.map((l) => l[2]), ['NO CAREER', 'NO CUP UNDER WAY', 'NONE YET', 'NO CLUB EDITED', 'ALL AT THE DEFAULTS', 'THE DEFAULT KEYS', 'NONE PLAYED YET']), JSON.stringify(s0.lines));
+      s0.screen === 'saves' && same(s0.lines.map((l) => l[1]), ['absent', 'absent', 'absent', 'absent', 'absent', 'absent', 'absent', 'absent']) &&
+      same(s0.lines.map((l) => l[2]), ['NO CAREER', 'NO CUP UNDER WAY', 'NO CUP UNDER WAY', 'NONE YET', 'NO CLUB EDITED', 'ALL AT THE DEFAULTS', 'THE DEFAULT KEYS', 'NONE PLAYED YET']), JSON.stringify(s0.lines));
     const dlP = page.waitForEvent('download', { timeout: 15000 });
     await B.press('Enter');
     const dl = await dlP;
@@ -446,7 +446,7 @@ async function runSuite(browser) {
       B.choosers === c0 + 1 && !ch.isMultiple() && acc.accept === '.json,application/json' && acc.type === 'file' && acc.display !== 'none', JSON.stringify(acc));
     check('the confirm screen: the file named in the header, when it was made, one line per item (REPLACE, with what it holds), CANCEL selected first; nothing written yet',
       c1.screen === 'import' && c1.planSel === 1 && c1.name === 'EXPORTED-SAVE.JSON' && c1.when.startsWith('THIS SAVE FILE WAS MADE ON ') && c1.plan.n === 6 &&
-      same(c1.plan.items.map((i) => i[1]), ['replace', 'replace', 'replace', 'replace', 'replace', 'replace', 'absent']) && c1.plan.items[0][2] === 'FENWICK ATHLETIC - SEASON 1' &&   // (MOMENTS: not in this file, kept)
+      same(c1.plan.items.map((i) => i[1]), ['replace', 'replace', 'absent', 'replace', 'replace', 'replace', 'replace', 'absent']) && c1.plan.items[0][2] === 'FENWICK ATHLETIC - SEASON 1' &&   // (NATIONS CUP and MOMENTS: not in this file, kept)
       c1.plan.keys.length === 7 && same(await B.store(), {}), JSON.stringify(c1.plan));
     // CANCEL (selected first): nothing changes
     await B.press('Enter');
@@ -540,7 +540,7 @@ async function runSuite(browser) {
     await B.pal('import-confirm-damaged');
     const texts = await page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s));
     check('a file with one damaged key: the confirm screen says DAMAGED - SKIPPED for it (and what this browser keeps), REPLACE for the rest',
-      dm.screen === 'import' && dm.plan.n === 5 && dm.plan.items[2][0] === 'RECORDS' && dm.plan.items[2][1] === 'damaged' && texts.includes('DAMAGED - SKIPPED') &&
+      dm.screen === 'import' && dm.plan.n === 5 && dm.plan.items[3][0] === 'RECORDS' && dm.plan.items[3][1] === 'damaged' && texts.includes('DAMAGED - SKIPPED') &&
       texts.includes('2 MATCHES, 1 ACHIEVEMENT') && texts.includes('5 ITEMS WILL BE REPLACED, THEN THE GAME RESTARTS'), JSON.stringify(dm.plan.items));
     await B.press('ArrowUp');
     await B.reloadBy(() => page.keyboard.press('Enter'));

@@ -11,7 +11,7 @@
 // FILES is exactly the game's files (index.html, src/**/*.js, the atlas, manifest, icons). The
 // online server (server/) is not a game file and is not cached.
 
-const VERSION = 'v34.2';
+const VERSION = 'v35';
 const CACHE = 'floodlight-fives-' + VERSION;
 
 const FILES = [
@@ -98,6 +98,8 @@ const FILES = [
   'src/sim/rng.js',
   'src/stats.js',
   'src/teams/data.js',
+  'src/teams/flags.js',
+  'src/teams/nations.js',
   'src/teams/screens.js',
   'src/teams/teams.js',
   'src/teams/ui.js',

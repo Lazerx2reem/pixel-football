@@ -38,7 +38,7 @@
 //   storeRecords(storage, rec) -> boolean
 //   recordMatch(rec, summary) -> { newAchievements: [id] }   (mutates rec; never throws)
 //   recordSeason(rec, { wonLeague, wonCup }) -> { newAchievements: [id] }   (career review)
-//   recordTournament(rec, { won }) -> { newAchievements: [id] }   (SUMMER CUP: a human club
+//   recordTournament(rec, { won }) -> { newAchievements: [id] }   (SUMMER or NATIONS CUP: a human team
 //                  won the final; VERSUS: either human)
 //   recordDrill(rec, id, score) -> { best: bool (a new best), newAchievements: [] }   (TRAINING:
 //                  id 'gallery' | 'gates' | 'slalom' | 'pens'; slalom: tenths, 0 = not finished)
@@ -75,7 +75,7 @@
 // is won, drawn or lost on its score; a cup shoot-out does not change that. A played shoot-out
 // against the CPU counts in `shootouts` and can unlock SHOOT-OUT WIN (2 PLAYERS: not counted).
 // SCORE A CHIP: a chip-shot goal (not an own goal) by any human side, in any mode (like HAT-TRICK).
-// TEAM PLAYERS: a co-op win. TOURNAMENT WINNERS: a human club wins the SUMMER CUP (its played
+// TEAM PLAYERS: a co-op win. TOURNAMENT WINNERS: a human team wins the SUMMER CUP or the NATIONS CUP (its played
 // matches count in the usual modes as played: 1p / 2p / coop). Training never counts in the
 // match records: only its bests (drills) and GRADUATE. Nor does a challenge: only its best stars
 // (challenges) and CHALLENGER.
@@ -106,7 +106,7 @@ export const ACHIEVEMENTS = [
   { id: 'shoot-out-win', name: 'SHOOT-OUT WIN', desc: 'WIN A SHOOT-OUT AGAINST THE CPU' },
   { id: 'score-a-chip', name: 'SCORE A CHIP', desc: 'SCORE A GOAL WITH A CHIP SHOT' },
   { id: 'team-players', name: 'TEAM PLAYERS', desc: 'WIN A CO-OP MATCH' },
-  { id: 'tournament-winners', name: 'TOURNAMENT WINNERS', desc: 'WIN THE SUMMER CUP' },
+  { id: 'tournament-winners', name: 'TOURNAMENT WINNERS', desc: 'WIN THE SUMMER OR NATIONS CUP' },
   { id: 'graduate', name: 'GRADUATE', desc: 'FINISH THE TUTORIAL' },
   { id: 'challenger', name: 'CHALLENGER', desc: '3 STARS IN ANY CHALLENGE' },
 ];

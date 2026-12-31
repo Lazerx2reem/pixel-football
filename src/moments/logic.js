@@ -76,7 +76,7 @@ import { drillLive } from '../sim/match.js';
 import { startPenalty } from '../sim/pens.js';
 import { place, allOff, giveTo } from '../training/logic.js';
 import { matchSpec, matchOpts, defaultEdits } from '../teams/teams.js';
-import { TEAM_CLUBS } from '../teams/data.js';
+import { TEAM_CLUBS, CLUB_N } from '../teams/data.js';
 import { TIMES } from '../weather.js';
 import { Rng } from '../sim/rng.js';
 import { utcDate, validDate, dailyName } from '../challenge/logic.js';
@@ -421,9 +421,11 @@ export function dayBefore(date) { return validDate(date) ? utcDate((dayNumber(da
 export function dailyMoment(date) {
   if (!validDate(date)) return null;
   const day = dayNumber(date), t = dayTemplate(day), r = dice(Math.imul(day + 3571, 0x5bd1e995) ^ 0x4d0e7);
-  let away = r.int(0, TEAM_CLUBS.length - 1);
-  while (TEAM_CLUBS[away].stars > t.max) away = r.int(0, TEAM_CLUBS.length - 1);
-  let home = r.int(0, TEAM_CLUBS.length - 2);
+  // the 16 clubs only (ids 0..CLUB_N - 1), never a country: the day's scene is the same on every
+  // version of the game, and you are on loan at a club
+  let away = r.int(0, CLUB_N - 1);
+  while (TEAM_CLUBS[away].stars > t.max) away = r.int(0, CLUB_N - 1);
+  let home = r.int(0, CLUB_N - 2);
   if (home >= away) home++;
   const x = { id: DAILY_ID, name: dailyName(date), title: t.title, date, chapter: -1, home, away, light: TIMES[r.int(0, TIMES.length - 1)], ball: [0, 3] };
   x.level = r.int(t.levels[0], t.levels[1]);

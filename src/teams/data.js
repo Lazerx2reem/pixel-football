@@ -1,25 +1,34 @@
-// Club teams for the 1-player / 2-player modes: 16 clubs in two leagues, their kits and
-// their fixed squads. Pure data plus one pure helper; no DOM, no randomness.
+// Teams for the 1-player / 2-player modes: 16 clubs in two leagues and 16 countries (NATIONS,
+// src/teams/nations.js), their kits and their fixed squads. Pure data plus pure helpers; no DOM,
+// no randomness.
 //
 // API (stable; src/teams/teams.js and the team screens import exactly these):
-//   LEAGUES: [2] league names (<= 16 chars)
-//   TEAM_CLUBS: [16] { id, name, code, stars, league, base, kit, alt }
+//   LEAGUES: [3] league names (<= 16 chars): the two club leagues, then NATIONS
+//   CLUB_N = 16 (the clubs, ids 0..15: the ones the TEAMS edits hold), TEAM_N = 32,
+//   NATION_BASE = 16 (the first country's id); isNation(id) -> bool (16..31)
+//   TEAM_CLUBS: [32] { id, name, code, stars, league, base, kit, alt }
 //     ids 0..7 are the career clubs (src/career/data.js CLUBS: same name, code, stars, base and
-//     the same kit / alt objects), league 0; ids 8..15 are the second league, league 1.
+//     the same kit / alt objects), league 0; ids 8..15 are the second league, league 1; ids
+//     16..31 the countries, league 2 (strongest first). 32 different codes.
 //     kit / alt = { shirt, shirtD, shorts, shortsD, socks, trim, fam, chip } (career kit shape)
 //   EXTRA_SURNAMES: string[] invented surnames (A-Z, <= 9 letters), on top of career SURNAMES
-//   ROSTERS: [16][8] { first, name, pos, age, pac, sho, pas, def, gk, look } (all ints but the
+//   ROSTERS: [32][8] { first, name, pos, age, pac, sho, pas, def, gk, look } (all ints but the
 //     names). Squad order [GK, DF, DF, FW, FW, GK, DF, FW]: 0..4 the default five, 5..7 bench.
 //     Generated once by tools/gen_teams.mjs (fixed seed) and pasted here, so the squads never
-//     change when the career model changes.
+//     change when the career model changes; the countries' (16..31) by tools/gen_nations.mjs.
 //   teamKits(homeId, awayId) -> { home, away, homeGk, awayGk }   (kit objects as worn)
 //     The away side wears its alt when its kit has the same family OR the same chip as the
 //     home kit (so also in a mirror match); keepers as career fixtureKits.
 
 import { C } from '../palette.js';
 import { CLUBS, GK_KITS } from '../career/data.js';
+import { NATIONS, NATION_ROSTERS } from './nations.js';
 
-export const LEAGUES = ['COUNTY LEAGUE', 'COAST LEAGUE'];
+export const LEAGUES = ['COUNTY LEAGUE', 'COAST LEAGUE', 'NATIONS'];
+export const CLUB_N = 16;
+export const NATION_BASE = 16;
+export const TEAM_N = 32;
+export function isNation(id) { return Number.isInteger(id) && id >= NATION_BASE && id < TEAM_N; }
 
 function kit(shirt, shirtD, shorts, shortsD, socks, trim, fam, chip) {
   return { shirt, shirtD, shorts, shortsD, socks, trim, fam, chip };
@@ -62,6 +71,10 @@ for (let i = 0; i < CLUBS.length; i++) {
 for (let i = 0; i < COAST.length; i++) {
   const c = COAST[i];
   TEAM_CLUBS.push({ id: 8 + i, name: c.name, code: c.code, stars: c.stars, league: 1, base: c.base, kit: c.kit, alt: c.alt });
+}
+for (let i = 0; i < NATIONS.length; i++) {
+  const c = NATIONS[i];
+  TEAM_CLUBS.push({ id: NATION_BASE + i, name: c.name, code: c.code, stars: c.stars, league: 2, base: c.base, kit: c.kit, alt: c.alt });
 }
 
 // Invented surnames for the squads (career SURNAMES has fewer than the 128 needed).
@@ -269,3 +282,4 @@ export const ROSTERS = [
     { first: 'HUGO', name: 'FOXLEY', pos: 2, age: 21, pac: 58, sho: 55, pas: 57, def: 38, gk: 10, look: 3 },
   ],
 ];
+for (let i = 0; i < NATION_ROSTERS.length; i++) ROSTERS.push(NATION_ROSTERS[i]);

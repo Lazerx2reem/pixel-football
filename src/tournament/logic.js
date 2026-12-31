@@ -1,8 +1,17 @@
-// Club tournament "SUMMER CUP" (docs/specs/phase3-1-tournament.md): the draw, the fixtures,
-// the group tables, the knockout bracket, playing a round and the save. Pure and
-// deterministic, no DOM; runs under Node. Randomness only from the cup's seed.
+// The tournaments, "SUMMER CUP" (docs/specs/phase3-1-tournament.md) and "NATIONS CUP"
+// (docs/specs/phase8-3-countries.md): the draw, the fixtures, the group tables, the knockout
+// bracket, playing a round and the save. Pure and deterministic, no DOM; runs under Node.
+// Randomness only from the cup's seed.
 //
-// Format: the 16 clubs (TEAM_CLUBS with the user's TEAMS edits) in 4 groups of 4 (A-D), a
+// Two cups, one format (CUPS): the SUMMER CUP with the 16 clubs (TEAM_CLUBS 0..15 with the
+// user's TEAMS edits), the NATIONS CUP with the 16 countries (16..31). The cup itself always
+// counts its teams 0..15 (club ids in a cup are these: groups, coin, results, clubs); the team
+// id is the cup's `base` + that. The functions that reach the teams (matchFor, recordPlayed,
+// commitPlayed, recoverLive, simScore, completeRound, playRound) take the base as their last
+// argument (0 when left out: the SUMMER CUP), so a saved cup is the same JSON in either cup.
+// Each cup has its own key (CUPS[k].key), with the same strict decoder.
+//
+// Format: 16 teams in 4 groups of 4 (A-D), a
 // single round robin per group (3 matchdays x 2 matches per group), win 3 / draw 1. The top 2
 // of each group go to the quarter-finals A1-B2, B1-A2, C1-D2, D1-C2; semi-finals W(QF1) v
 // W(QF3), W(QF2) v W(QF4); then the final. A level knockout match goes to a shoot-out: played
@@ -28,31 +37,35 @@
 // always stored in fixture order.
 //
 // API:
-//   TOURNAMENT_KEY, ROUNDS (6), ROUND_SHORT, ROUND_NAME, GROUP_NAMES, GROUP_DAYS, KINDS, HOW
+//   TOURNAMENT_KEY (the SUMMER CUP's), NATIONS_KEY, CUPS: [2] { id: 'summer' | 'nations', name,
+//     key, base (0 | 16), teams: 'CLUBS' | 'COUNTRIES' }
+//   ROUNDS (6), ROUND_SHORT, ROUND_NAME, GROUP_NAMES, GROUP_DAYS, KINDS, HOW
 //   newCup({ seed, kind, clubs, diff }) -> cup | null
 //   fixtures(cup, round) -> [[h, a], ...] (8 / 8 / 8 / 4 / 2 / 1; [] when not drawn yet)
 //   isKo(round), humanOf(cup, club) -> 0 P1 / 1 P2 / -1, isHumanFixture(cup, [h, a])
 //   groupTable(cup, g, withCur) -> { [club]: { p, w, d, l, gf, ga, pts } } (16 rows, the
 //     group's filled), groupOrder(cup, g, withCur) -> [4] club ids
 //   nextHuman(cup) -> fixture index of the next human match to play this round, or -1
-//   matchFor(cup, e, fi) -> { fi, round, seed, ko, fixture, mode: '1p' | '2p' | 'coop', p2,
-//     p1Side, swap, spec } | null   (spec: Teams.matchSpec, the engine's sides)
+//   matchFor(cup, e, fi, base?) -> { fi, round, seed, ko, fixture, mode: '1p' | '2p' | 'coop', p2,
+//     p1Side, swap, spec } | null   (fixture: the cup's ids; spec: Teams.matchSpec, the engine's
+//     sides, team ids: base + the cup's)
 //   kickOff(cup, fi) -> bool        sets live (the UI saves it before the match starts)
-//   commitPlayed(cup, e, m, abandon) -> result | null   the live match is over (matchOver) or
+//   commitPlayed(cup, e, m, abandon, base?) -> result | null   the live match is over (matchOver) or
 //     abandoned (the rest simulated from where it is; a shoot-out under way or to come is
 //     simulated instead); the round completes at once when nothing is left to simulate
-//   recordPlayed(cup, e, fi, hg, ag, pens, how) -> result   a human fixture's result (fixture
+//   recordPlayed(cup, e, fi, hg, ag, pens, how, base?) -> result   a human fixture's result (fixture
 //     order; pens used verbatim when valid on a level knockout, else simulated)
-//   recoverLive(cup, e) -> bool     a saved live match: simulated as played (how 3)
-//   completeRound(cup, e, sim?) -> bool   every other fixture simulated, the round stored and
-//     the next one drawn (false while a human match is still to play). sim(e, cup, h, a, seed)
-//     -> [hg, ag] replaces the engine (tests)
-//   playRound(cup, e, { played: { [fi]: { hg, ag, pens } }, sim }) -> bool   tests: the human
-//     results injected, then completeRound
+//   recoverLive(cup, e, base?) -> bool     a saved live match: simulated as played (how 3)
+//   completeRound(cup, e, sim?, base?) -> bool   every other fixture simulated, the round stored
+//     and the next one drawn (false while a human match is still to play). sim(e, cup, h, a,
+//     seed, base) -> [hg, ag] replaces the engine (tests; h, a the cup's ids)
+//   playRound(cup, e, { played: { [fi]: { hg, ag, pens } }, sim, base }) -> bool   tests: the
+//     human results injected, then completeRound
 //   champion(cup) -> club | -1, finishOf(cup, club) -> { stage 0 groups .. 3 final, 4 winner,
 //     out, text }
-//   simScore(e, cup, h, a, seed) -> [hg, ag]   one CPU v CPU match on the engine (CLEAR NIGHT)
-//   encodeCup / decodeCup (strict; never throws) / loadCup / storeCup
+//   simScore(e, cup, h, a, seed, base?) -> [hg, ag]   one CPU v CPU match on the engine (CLEAR NIGHT)
+//   encodeCup / decodeCup (strict; never throws) / loadCup(storage, key?) / storeCup(storage, cup,
+//     key?)   (key: a CUPS key, TOURNAMENT_KEY when left out)
 
 import { Rng } from '../sim/rng.js';
 import { ST } from '../sim/defs.js';
@@ -60,9 +73,14 @@ import { createMatch, stepMatch } from '../sim/match.js';
 import { PEN_ORDER, skipPens } from '../sim/pens.js';
 import { shootout, tieWinner, matchSeed, addToTable } from '../career/schedule.js';
 import * as Teams from '../teams/teams.js';
-import { ROSTERS } from '../teams/data.js';
+import { ROSTERS, NATION_BASE } from '../teams/data.js';
 
 export const TOURNAMENT_KEY = 'floodlight-fives.tournament.v1';
+export const NATIONS_KEY = 'floodlight-fives.nations.v1';
+export const CUPS = [
+  { id: 'summer', name: 'SUMMER CUP', key: TOURNAMENT_KEY, base: 0, teams: 'CLUBS' },
+  { id: 'nations', name: 'NATIONS CUP', key: NATIONS_KEY, base: NATION_BASE, teams: 'COUNTRIES' },
+];
 export const N_CLUBS = 16;
 export const ROUNDS = 6;
 export const ROUND_SHORT = ['MD1', 'MD2', 'MD3', 'QF', 'SF', 'F'];
@@ -212,8 +230,12 @@ export function nextHuman(cup) {
   return best;
 }
 
-export function matchFor(cup, e, fi) {
+// A cup's base: 0 (SUMMER CUP, left out) or NATION_BASE.
+const baseOf = (b) => (b === NATION_BASE ? NATION_BASE : 0);
+
+export function matchFor(cup, e, fi, base) {
   if (cup.round >= ROUNDS) return null;
+  const b = baseOf(base);
   const fx = fixtures(cup, cup.round)[fi];
   if (!fx || !isHumanFixture(cup, fx)) return null;
   const round = cup.round, seed = matchSeed(cup.seed, 0, round, fi), ko = isKo(round);
@@ -222,13 +244,13 @@ export function matchFor(cup, e, fi) {
   if (hh >= 0 && ha >= 0) {
     out.mode = '2p';
     out.p1Side = hh === 0 ? 0 : 1;
-    out.spec = Teams.matchSpec(e, fx[0], fx[1], [true, true], cup.diff, seed);
+    out.spec = Teams.matchSpec(e, b + fx[0], b + fx[1], [true, true], cup.diff, seed);
   } else {
     const hc = hh >= 0 ? fx[0] : fx[1], cc = hh >= 0 ? fx[1] : fx[0];
     out.swap = hh < 0;
     out.mode = cup.kind === 'coop' ? 'coop' : '1p';
     out.p2 = humanOf(cup, hc) === 1;
-    out.spec = Teams.matchSpec(e, hc, cc, [cup.kind === 'coop' ? 2 : true, false], cup.diff, seed);
+    out.spec = Teams.matchSpec(e, b + hc, b + cc, [cup.kind === 'coop' ? 2 : true, false], cup.diff, seed);
   }
   return out.spec ? out : null;
 }
@@ -262,67 +284,70 @@ function leave(m) {
   return m;
 }
 
-function simPens(e, h, a, seed) {
-  const lh = e.clubs[h].lineup, la = e.clubs[a].lineup, RH = ROSTERS[h], RA = ROSTERS[a];
+function simPens(e, h, a, seed, base) {
+  const H = base + h, A = base + a;
+  const lh = Teams.clubEdit(e, H).lineup, la = Teams.clubEdit(e, A).lineup, RH = ROSTERS[H], RA = ROSTERS[A];
   return shootout(seed, PEN_ORDER.map(s => RH[lh[s]].sho), RH[lh[0]].gk, PEN_ORDER.map(s => RA[la[s]].sho), RA[la[0]].gk);
 }
 const clampG = v => (Number.isInteger(v) ? (v < 0 ? 0 : v > 99 ? 99 : v) : 0);
 const goodPens = p => Array.isArray(p) && p.length === 2 && Number.isInteger(p[0]) && Number.isInteger(p[1]) &&
   p[0] >= 0 && p[0] <= 99 && p[1] >= 0 && p[1] <= 99 && p[0] !== p[1];
 
-export function recordPlayed(cup, e, fi, hg, ag, pens, how) {
+export function recordPlayed(cup, e, fi, hg, ag, pens, how, base) {
   const round = cup.round, fx = fixtures(cup, round)[fi];
   const h = clampG(hg), a = clampG(ag);
   let p = null;
-  if (isKo(round) && h === a) p = goodPens(pens) ? [pens[0], pens[1]] : simPens(e, fx[0], fx[1], matchSeed(cup.seed, 0, round, fi));
+  if (isKo(round) && h === a) p = goodPens(pens) ? [pens[0], pens[1]] : simPens(e, fx[0], fx[1], matchSeed(cup.seed, 0, round, fi), baseOf(base));
   const res = { h: fx[0], a: fx[1], hg: h, ag: a, pens: p, how };
   cup.cur[fi] = res;
   if (cup.live === fi) cup.live = -1;
   return res;
 }
 
-export function commitPlayed(cup, e, m, abandon) {
+export function commitPlayed(cup, e, m, abandon, base) {
   if (cup.live < 0 || !m) return null;
-  const fi = cup.live, info = matchFor(cup, e, fi);
+  const fi = cup.live, info = matchFor(cup, e, fi, base);
   if (!info) { cup.live = -1; return null; }
   if (abandon) leave(m);
   const s0 = m.score[0], s1 = m.score[1];
   let pens = null;
   if (!abandon && m.pensDone) pens = [m.pensScore[0], m.pensScore[1]];
   if (info.swap && pens) pens = [pens[1], pens[0]];
-  const res = recordPlayed(cup, e, fi, info.swap ? s1 : s0, info.swap ? s0 : s1, pens, abandon ? HOW.ABANDONED : HOW.PLAYED);
-  if (cup.cur.every(x => x)) completeRound(cup, e);
+  const res = recordPlayed(cup, e, fi, info.swap ? s1 : s0, info.swap ? s0 : s1, pens, abandon ? HOW.ABANDONED : HOW.PLAYED, base);
+  if (cup.cur.every(x => x)) completeRound(cup, e, null, base);
   return res;
 }
 
-export function recoverLive(cup, e) {
+export function recoverLive(cup, e, base) {
   if (cup.live < 0) return false;
-  const fi = cup.live, info = matchFor(cup, e, fi);
+  const fi = cup.live, info = matchFor(cup, e, fi, base);
   if (!info) { cup.live = -1; return true; }
   const m = runToEnd(createMatch(Teams.matchOpts(info.spec, null, null)));
   const s0 = m.score[0], s1 = m.score[1];
-  recordPlayed(cup, e, fi, info.swap ? s1 : s0, info.swap ? s0 : s1, null, HOW.RECOVERED);
+  recordPlayed(cup, e, fi, info.swap ? s1 : s0, info.swap ? s0 : s1, null, HOW.RECOVERED, base);
   return true;
 }
 
 // ---- simulation and rounds -------------------------------------------------------------------
-export function simScore(e, cup, h, a, seed) {
-  const spec = Teams.matchSpec(e, h, a, [false, false], cup.diff, seed);
+export function simScore(e, cup, h, a, seed, base) {
+  const b = baseOf(base);
+  const spec = Teams.matchSpec(e, b + h, b + a, [false, false], cup.diff, seed);
   const m = runToEnd(createMatch(Teams.matchOpts(spec, null, null)));
   return [m.score[0], m.score[1]];
 }
 
-export function completeRound(cup, e, sim) {
+export function completeRound(cup, e, sim, base) {
   if (cup.round >= ROUNDS || cup.live >= 0) return false;
+  const b = baseOf(base);
   const round = cup.round, fx = fixtures(cup, round);
   for (let fi = 0; fi < fx.length; fi++) if (!cup.cur[fi] && isHumanFixture(cup, fx[fi])) return false;
   const run = typeof sim === 'function' ? sim : simScore;
   for (let fi = 0; fi < fx.length; fi++) {
     if (cup.cur[fi]) continue;
     const [h, a] = fx[fi], seed = matchSeed(cup.seed, 0, round, fi);
-    const sc = run(e, cup, h, a, seed);
+    const sc = run(e, cup, h, a, seed, b);
     const hg = clampG(sc[0]), ag = clampG(sc[1]);
-    cup.cur[fi] = { h, a, hg, ag, pens: isKo(round) && hg === ag ? simPens(e, h, a, seed) : null, how: HOW.SIM };
+    cup.cur[fi] = { h, a, hg, ag, pens: isKo(round) && hg === ag ? simPens(e, h, a, seed, b) : null, how: HOW.SIM };
   }
   cup.results.push(cup.cur);
   cup.round++;
@@ -338,9 +363,9 @@ export function playRound(cup, e, opts) {
     if (cup.cur[fi] || !isHumanFixture(cup, fx[fi])) continue;
     const p = played[fi];
     if (!p) return false;
-    recordPlayed(cup, e, fi, p.hg, p.ag, p.pens, HOW.PLAYED);
+    recordPlayed(cup, e, fi, p.hg, p.ag, p.pens, HOW.PLAYED, o.base);
   }
-  return completeRound(cup, e, o.sim);
+  return completeRound(cup, e, o.sim, o.base);
 }
 
 export function champion(cup) {
@@ -446,20 +471,22 @@ export function decodeCup(text) {
   }
 }
 
-export function loadCup(storage) {
+function cupKey(key) { return key === NATIONS_KEY ? NATIONS_KEY : TOURNAMENT_KEY; }
+
+export function loadCup(storage, key) {
   try {
     if (storage) {
-      const s = storage.getItem(TOURNAMENT_KEY);
+      const s = storage.getItem(cupKey(key));
       if (typeof s === 'string') return decodeCup(s);
     }
   } catch (err) { /* no cup */ }
   return null;
 }
 
-export function storeCup(storage, cup) {
+export function storeCup(storage, cup, key) {
   try {
     if (!storage) return false;
-    storage.setItem(TOURNAMENT_KEY, encodeCup(cup));
+    storage.setItem(cupKey(key), encodeCup(cup));
     return true;
   } catch (err) { return false; }
 }

@@ -40,7 +40,7 @@ import { SETTINGS_KEY, decodeSettings, defaultSettings } from './settings.js';
 import { KEYS_KEY, decodeKeys, defaultKeys } from './keys.js';
 import { RECORDS_KEY, decodeRecords, MODES } from './records.js';
 import { TEAMS_KEY, decodeEdits, defaultEdits } from './teams/teams.js';
-import { TOURNAMENT_KEY, decodeCup, ROUNDS as CUP_ROUNDS, ROUND_NAME } from './tournament/logic.js';
+import { TOURNAMENT_KEY, NATIONS_KEY, decodeCup, ROUNDS as CUP_ROUNDS, ROUND_NAME } from './tournament/logic.js';
 import { SAVE_KEY as CAREER_KEY, UNSEEN_KEY, decode as decodeCareer } from './career/save.js';
 import { CLUBS } from './career/data.js';
 import { MOMENTS_KEY, decodeMoments, momentsSum } from './moments/save.js';
@@ -95,6 +95,7 @@ export const SAVE_ITEMS = [
   // a played career match whose report has not been shown yet (src/career/ui.js)
   { key: UNSEEN_KEY, label: 'CAREER REPORT', check: (t) => (t === '1' ? true : null), sum: () => '', none: '', follows: CAREER_KEY },
   { key: TOURNAMENT_KEY, label: 'SUMMER CUP', check: decodeCup, sum: cupSum, none: 'NO CUP UNDER WAY' },
+  { key: NATIONS_KEY, label: 'NATIONS CUP', check: decodeCup, sum: cupSum, none: 'NO CUP UNDER WAY' },
   { key: RECORDS_KEY, label: 'RECORDS', check: decodeRecords, sum: recordsSum, none: 'NONE YET' },
   { key: TEAMS_KEY, label: 'TEAMS', check: decodeEdits, sum: teamsSum, none: 'NO CLUB EDITED' },
   { key: SETTINGS_KEY, label: 'SETTINGS', check: decodeSettings, sum: settingsSum, none: 'ALL AT THE DEFAULTS' },

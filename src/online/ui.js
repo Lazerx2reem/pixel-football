@@ -29,6 +29,8 @@
 //                  { t: 'start', v, mid, home, away, diff, seed, weather, time, half, cage, coop,
 //                    pens, fouls }                  (main.js; cage true: weather CLEAR, time INDOOR)
 //   guest -> host  { t: 'pick', id, role: 1 }       VERSUS: the guest's club
+// A pick's id (and start's home / away) is a team 0..31: a club (the host's edits) or a country
+// (src/teams/nations.js; the same on both sides); each side checks the range (since PROTOCOL 8).
 // After the guest joins the host chooses the mode (the guest's screen follows the choice). VERSUS:
 // the host picks first (the guest waits), then the guest. TOGETHER VS CPU: the host picks both
 // clubs, theirs and the CPU's (the guest sees each pick). Then both see the match-up; only the
@@ -42,7 +44,8 @@
 import { UI } from '../input.js';
 import { C } from '../palette.js';
 import * as T from '../teams/teams.js';
-import { WX_CHOICES, TIME_CHOICES, PITCH_CHOICES, VS_ROWS, vsStep } from '../teams/screens.js';
+import { WX_CHOICES, TIME_CHOICES, PITCH_CHOICES, VS_ROWS, vsStep, pickPages, pickPage } from '../teams/screens.js';
+import { TEAM_N } from '../teams/data.js';
 import { ROLE } from './net.js';
 import { drawOnline } from './screens.js';
 
@@ -185,7 +188,7 @@ export function createOnlineUi(opts) {
     go('pick');
   }
   function updPick(k) {
-    if (k.left || k.right) { u.league ^= 1; blip(false); }
+    if (k.left || k.right) { u.league = pickPage(u.league, k, pickPages(u.kind)); blip(false); }
     u.row = step(u.row, 8, k);
     if (k.back) { blip(false); leave(); return null; }
     if (!k.ok) return null;
@@ -233,7 +236,8 @@ export function createOnlineUi(opts) {
     }
     return null;
   }
-  function validId(id) { return Number.isInteger(id) && id >= 0 && id < 16; }
+  // a team: the 16 clubs (the host's edits) or the 16 countries (since PROTOCOL 8)
+  function validId(id) { return Number.isInteger(id) && id >= 0 && id < TEAM_N; }
 
   // ---- match-up -----------------------------------------------------------------------------
   function toVs() {

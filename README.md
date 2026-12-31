@@ -411,7 +411,7 @@ FIFTY GOALS, PLAYMAKER (3 assists), DERBY DAY (a 2-player match), MIRROR MATCH (
 against itself), TOP OF THE CLUB (win with a 5-star club), CAREER DEBUT, LEAGUE CHAMPIONS
 and CUP WINNERS (a career season won), SHOOT-OUT WIN (win a played shoot-out against
 the CPU), SCORE A CHIP (a goal from a chip shot), TEAM PLAYERS (win a co-op match), TOURNAMENT
-WINNERS (win the SUMMER CUP), GRADUATE (finish the tutorial, every step done), CHALLENGER
+WINNERS (win the SUMMER CUP or the NATIONS CUP), GRADUATE (finish the tutorial, every step done), CHALLENGER
 (3 stars in any challenge). Wins count
 against the CPU only. A new one shows as
 **ACHIEVEMENT!** under the result panel.
@@ -456,8 +456,8 @@ Everything the game keeps lives in the browser (localStorage), and each address 
 clearing a site's data deletes them. **EXTRAS → SAVES** moves them in one file:
 
 - **EXPORT SAVE FILE** downloads `floodlight-fives-save-YYYY-MM-DD.json`: the career (and its
-  unseen match report), the SUMMER CUP under way, the records and achievements, the edited
-  clubs, the settings and the keys. Under the two rows, ON THIS BROWSER lists what is stored
+  unseen match report), the SUMMER CUP and the NATIONS CUP under way, the records and achievements, the edited
+  clubs, the settings, the keys and your Moments stars. Under the two rows, ON THIS BROWSER lists what is stored
   now, which is what an export holds. Keep the file as a backup, or carry it to another
   browser or computer.
 - **IMPORT SAVE FILE** opens the file chooser (`Enter` or a tap; a gamepad's A cannot open
@@ -496,12 +496,18 @@ development.
 leagues of eight, the County League (the eight career clubs) and the Coast League, rated
 from 1 to 5 stars. Each club has its own kits and a fixed squad of eight.
 
+**NATIONS**, the third tab, holds 16 countries (two pages of eight: Spain, Argentina, France,
+England, Brazil, Portugal, the Netherlands, Germany, Croatia, Morocco, Italy, Mexico, the
+USA, Japan, South Korea, Nigeria), each with a flag, a home and a change kit and a squad of
+invented players. A country can play a club or another country. A country's squad opens from
+the match-up to look at, but countries cannot be edited, and EXTRAS → TEAMS lists the clubs only.
+
 - **2 PLAYERS** first asks how you want to play: **VERSUS** (player 1 against player 2) or
   **TOGETHER VS CPU** (both of you on one club against the CPU). The choice is remembered
   until you close the game; `Esc` on the first pick comes back to it.
 - **1 PLAYER**: pick your team, then the opponent. **VERSUS**: player 1 picks, then
   player 2. **TOGETHER**: pick your team, then the CPU's (the title screen's difficulty sets
-  the CPU's level, as in 1-player). `←` `→` switch league, `↑` `↓` choose, `Enter` picks, `Esc` goes back a step.
+  the CPU's level, as in 1-player). `←` `→` switch page (the two leagues, then NATIONS 1/2 and 2/2), `↑` `↓` choose, `Enter` picks, `Esc` goes back a step.
   Picking the same club twice is allowed: the away side wears its second kit.
 - **Match-up**: both line-ups as they will play, with strength and tactic (and the
   difficulty from the title screen in 1-player and together), and the WEATHER and TIME rows (see Weather
@@ -748,9 +754,12 @@ Stars are kept with the records (`challenges`). A challenge never counts as a ma
 played, won or lost, no runs, clean sheets, scorers or match achievements, only its stars
 and CHALLENGER. Your club edits (names, codes, line-ups) are used in the challenge matches.
 
-## SUMMER CUP
+## SUMMER CUP and NATIONS CUP
 
-Pick **TOURNAMENT** on the title screen (between CAREER and EXTRAS). The SUMMER CUP is the
+Pick **TOURNAMENT** on the title screen (between CAREER and EXTRAS), then the cup: the SUMMER
+CUP with the clubs or the NATIONS CUP with the 16 countries. Each has its own saved cup and
+its own CONTINUE; the NATIONS CUP plays exactly as the SUMMER CUP below, saved under
+`floodlight-fives.nations.v1`. The SUMMER CUP is the
 16 clubs of 1 player / 2 players (with your TEAMS edits) in four groups of four, then
 quarter-finals, semi-finals and a final. One cup is saved in the browser (localStorage,
 `floodlight-fives.tournament.v1`) after every match and every round; CONTINUE picks it up,
@@ -791,7 +800,7 @@ where your two networks allow it, connect straight to each other for the match (
 2. The friend opens the same game on their own device, picks **ONLINE → JOIN A
    MATCH** and types the code.
 3. The host chooses the mode, and the friend's screen follows the choice:
-   - **VERSUS**: the host picks a club, then the friend picks one, and you play each other.
+   - **VERSUS**: the host picks a team (a club or a country), then the friend picks one, and you play each other.
    - **TOGETHER VS CPU**: you play on one club against the CPU. The host picks your club and
      the CPU's (the friend sees each pick); the CPU plays at the host's DIFFICULTY.
 4. Both see the match-up; the host chooses the weather, the time of day and the pitch (grass
@@ -1019,8 +1028,10 @@ src/
     awards.js, night_draw.js   the awards night: its speeches and titles, and its drawing
     story_ui.js, story_screens.js   the phone, a message, a front page, a scene and the
                  awards night: input and drawing
-  teams/         club teams for 1 player / 2 players
-    data.js      the 16 clubs, two leagues, kits and fixed squads
+  teams/         club teams (and the countries) for 1 player / 2 players
+    data.js      the 16 clubs, two leagues, kits and fixed squads; the countries appended (ids 16-31)
+    nations.js   the 16 countries: names, codes, stars, kits, squads (from tools/gen_nations.mjs)
+    flags.js     the countries' 12x9 flags, drawn in code
     teams.js     the user's edits (names, codes, line-ups, tactics), saving, match setup
     ui.js        team screens' input and navigation
     screens.js   team screens' drawing
@@ -1031,7 +1042,7 @@ src/
                  file, the restart
     ui.js        input and navigation
     screens.js   drawing
-  tournament/    the SUMMER CUP
+  tournament/    the SUMMER CUP and the NATIONS CUP
     logic.js     the draw, fixtures, tables, knockouts, results and the save (pure, runs under Node)
     ui.js        input and navigation
     screens.js   drawing
@@ -1085,6 +1096,7 @@ tools/
   menu_rows.mjs        shared by the browser suites: the title's and EXTRAS' rows found by id, never by number
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
+  gen_nations.mjs      made the countries' squads in src/teams/nations.js (run once, fixed seed)
   teams_test.mjs       club teams logic: data rules, kits, edits, saves, match setup
   playtest_teams.mjs   headless browser run through the team screens and club matches
   records_test.mjs     records, achievements and settings logic, decoder fuzz
@@ -1094,8 +1106,8 @@ tools/
   playtest_controls.mjs the CONTROLS screen and key bindings: rebinding, refusals, swaps, hints, matches, rumble
   playtest_saves.mjs   save files: the pure module under Node, then export, import, refusals and taps in Chromium
   playtest_music.mjs   the title and menu music: the scores, rendering, which piece plays where, fades, MUSIC OFF
-  tournament_test.mjs  SUMMER CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
-  playtest_tournament.mjs headless browser run through the SUMMER CUP screens and its matches
+  tournament_test.mjs  SUMMER CUP and NATIONS CUP logic: draw, tables, tie-breaks, knockouts, whole cups, save decoder fuzz
+  playtest_tournament.mjs headless browser run through both cups' screens and their matches
   training_test.mjs    training logic: tutorial step rules, drill scoring, gate geometry, slalom timing
   playtest_training.mjs headless browser run through TRAINING: the tutorial, every drill, results
   challenge_test.mjs   challenge logic: the scenarios' options and stars, the daily's seed, records, the engine's start, the CPU bot's star rates
