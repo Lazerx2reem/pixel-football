@@ -256,7 +256,7 @@ function drawControls(r, u, t) {
 // ---- saves ----------------------------------------------------------------------------------
 // EXPORT SAVE FILE and IMPORT SAVE FILE at 32 and 50 (centred rows 200 wide), the rule at 70 and
 // the selected row's help at 78, then the ON THIS BROWSER box (92..200): one line per item, 14 px
-// apart from 112 (more than six items: 11 px apart from 108; eight fit), its name and what is stored (green: there, slate: nothing, salmon: damaged).
+// apart from 112 (more than six items: 11 px apart from 108), its name and what is stored (green: there, slate: nothing, salmon: damaged).
 const SAVES_Y0 = 32, SAVES_PITCH = 18, SAVES_W = 200;
 const SAVES_N = 2;
 
@@ -297,7 +297,7 @@ function drawSaves(r, u) {
 
 // ---- import: the confirm screen ---------------------------------------------------------------
 // The file's name in the header, when it was saved at 24, the rule at 34, column heads at 40,
-// one line per item 12 px apart from 54 (more than six items: 10 px apart from 50, eight fit; its name, what happens to it, what it holds after the
+// one line per item 12 px apart from 54 (more than six items: 10 px apart from 50; its name, what happens to it, what it holds after the
 // import), the count at 130, the rule at 144, IMPORT AND RESTART at 156 and CANCEL at 174.
 const IMP_Y0 = 54, IMP_PITCH = 12, IMP_ROW_Y = [156, 174];
 const IMP_DO = { replace: ['REPLACE', C.YELLOW], damaged: ['DAMAGED - SKIPPED', C.SALMON], absent: ['NOT IN FILE - KEPT', C.STEEL] };

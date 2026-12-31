@@ -12,7 +12,7 @@
 
 import { makeInputSlot, stepMatch } from '../src/sim/match.js';
 import { DT } from '../src/config.js';
-import { CLUB_N } from '../src/teams/data.js';
+import { TEAM_CLUBS } from '../src/teams/data.js';
 import { LEVELS } from '../src/teams/teams.js';
 import { WEATHER, TIMES } from '../src/weather.js';
 import * as L from '../src/moments/logic.js';
@@ -41,7 +41,7 @@ const M = L.MOMENTS;
     if (sc.brief.length !== 2 || sc.brief.some((s) => s.length > 60 || !FONT.test(s))) why.push('brief');
     if (sc.goals.length !== 3 || sc.goals.some((g) => g[0].length > 31 || g[1].length > 10 || !FONT.test(g[0]) || !FONT.test(g[1]))) why.push('goals');
     if (sc.rules.length !== 3) why.push('rules');
-    if (!(sc.home >= 0 && sc.home < CLUB_N && sc.away >= 0 && sc.away < CLUB_N && sc.home !== sc.away)) why.push('clubs');   // (clubs, never a country)
+    if (!(sc.home >= 0 && sc.home < TEAM_CLUBS.length && sc.away >= 0 && sc.away < TEAM_CLUBS.length && sc.home !== sc.away)) why.push('clubs');
     if (!(sc.level >= 0 && sc.level < LEVELS.length)) why.push('level');
     if (!WEATHER.includes(sc.weather) || !TIMES.includes(sc.time)) why.push('weather');
     if (!(sc.secs >= 10 && sc.secs <= 20)) why.push('secs');
@@ -262,7 +262,7 @@ const dates = (n) => Array.from({ length: n }, (_, i) => L.utcDate(FROM + i * DA
     if (sc.brief.length !== 2 || sc.brief.some((s) => s.length < 1 || s.length > 60 || !FONT.test(s))) why.push('brief');
     if (sc.goals.length !== 3 || sc.goals.some((g) => g[0].length > 31 || g[1].length > 10 || !FONT.test(g[0]) || !FONT.test(g[1]))) why.push('goals');
     if (sc.scoreText.length > 9 || !FONT.test(sc.scoreText)) why.push('scoreText');
-    if (![sc.home, sc.away].every((c) => Number.isInteger(c) && c >= 0 && c < CLUB_N) || sc.home === sc.away) why.push('clubs');   // (the 16 clubs, never a country: the day's scene is the same on every version)
+    if (![sc.home, sc.away].every((c) => Number.isInteger(c) && c >= 0 && c < TEAM_CLUBS.length) || sc.home === sc.away) why.push('clubs');
     if (!(sc.level >= 0 && sc.level < LEVELS.length)) why.push('level');
     if (sc.weather !== 'CLEAR' || !TIMES.includes(sc.time)) why.push('weather');
     if (!(sc.secs >= 10 && sc.secs <= 20)) why.push('secs');

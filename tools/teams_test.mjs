@@ -1,7 +1,6 @@
-// Club teams (1-player / 2-player) checks: data rules (the 16 clubs and the 16 countries), all
-// 1024 kit pairs, every action and its refusals (countries: none can be edited), edits round
-// trip + mutation fuzz, match setup -> full matches (clubs v countries too), strength, edits
-// reaching the match, and the non-career fingerprint.
+// Club teams (1-player / 2-player) checks: data rules, all 256 kit pairs, every action and
+// its refusals, edits round trip + mutation fuzz, match setup -> full matches, strength,
+// edits reaching the match, and the non-career fingerprint.
 //   node tools/teams_test.mjs
 // Deterministic (fixed seeds). One PASS/FAIL line per check; exits non-zero on any failure.
 
@@ -18,11 +17,8 @@ import { CLUBS, GK_KITS, LOOKS, FIRST_NAMES, SURNAMES, kitSpec } from '../src/ca
 import { overall, slotOverall, teamSetup, humanProfile, difficultyProfile, slotMods } from '../src/career/model.js';
 import * as F from '../src/career/flow.js';
 import { bestFive, validSurname } from '../src/career/flow.js';
-import { LEAGUES, TEAM_CLUBS, ROSTERS, EXTRA_SURNAMES, teamKits, CLUB_N, TEAM_N, NATION_BASE, isNation } from '../src/teams/data.js';
-import { NATIONS, NATION_ROSTERS } from '../src/teams/nations.js';
-import { NAMES } from './gen_nations.mjs';
+import { LEAGUES, TEAM_CLUBS, ROSTERS, EXTRA_SURNAMES, teamKits } from '../src/teams/data.js';
 import * as T from '../src/teams/teams.js';
-import { FLAGS, FLAG_W, FLAG_H, flagRows, hasFlag } from '../src/teams/flags.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const T0 = Date.now();
@@ -35,12 +31,12 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const POS_ORDER = [0, 1, 1, 2, 2, 0, 1, 2];
 
 // ---- data -----------------------------------------------------------------------------------
-check('leagues', LEAGUES.length === 3 && LEAGUES[2] === 'NATIONS' && LEAGUES.every(s => typeof s === 'string' && s.length >= 1 && s.length <= 16),
-  `three leagues: ${LEAGUES.join(', ')}`);
+check('leagues', LEAGUES.length === 2 && LEAGUES.every(s => typeof s === 'string' && s.length >= 1 && s.length <= 16),
+  `two leagues: ${LEAGUES.join(', ')}`);
 
 {
   const errs = [];
-  if (TEAM_CLUBS.length !== 32 || CLUB_N !== 16 || TEAM_N !== 32 || NATION_BASE !== 16) errs.push('count');
+  if (TEAM_CLUBS.length !== 16) errs.push('count');
   const KEYS = ['id', 'name', 'code', 'stars', 'league', 'base', 'kit', 'alt'];
   const codes = new Set();
   for (let id = 0; id < TEAM_CLUBS.length; id++) {
@@ -54,49 +50,17 @@ check('leagues', LEAGUES.length === 3 && LEAGUES[2] === 'NATIONS' && LEAGUES.eve
       const k = CLUBS[id];
       if (c.league !== 0 || c.name !== k.name || c.code !== k.code || c.stars !== k.stars || c.base !== k.base ||
         c.kit !== k.kit || c.alt !== k.alt) errs.push(`${id} not the career club`);
-    } else if (c.league !== (id < 16 ? 1 : 2)) errs.push(`${id} league`);
-    if (isNation(id) !== (id >= 16)) errs.push(`${id} isNation`);
+    } else if (c.league !== 1) errs.push(`${id} league`);
   }
-  if (codes.size !== 32) errs.push('codes not unique');
-  if (isNation(32) || isNation(-1) || isNation(16.5) || isNation('16')) errs.push('isNation bad ids');
-  const st = TEAM_CLUBS.slice(8, 16).map(c => c.stars), bs = TEAM_CLUBS.slice(8, 16).map(c => c.base);
+  if (codes.size !== 16) errs.push('codes not unique');
+  const st = TEAM_CLUBS.slice(8).map(c => c.stars), bs = TEAM_CLUBS.slice(8).map(c => c.base);
   if (!same(st, [5, 4, 4, 3, 3, 2, 2, 1])) errs.push(`stars ${st}`);
   const want = [79, 74, 71, 68, 66, 64, 61, 58];
   if (bs.some((b, i) => Math.abs(b - want[i]) > 2)) errs.push(`bases ${bs}`);
   const careerNames = new Set(CLUBS.map(c => c.name));
-  if (TEAM_CLUBS.slice(8, 16).some(c => careerNames.has(c.name))) errs.push('new name repeats a career club');
-  const ns = TEAM_CLUBS.slice(16).map(c => c.stars), nb = TEAM_CLUBS.slice(16).map(c => c.base);
-  if (!same(ns, [5, 5, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1])) errs.push(`country stars ${ns}`);
-  if (nb.some((b, i) => b < 58 || b > 79 || (i > 0 && b >= nb[i - 1]))) errs.push(`country bases ${nb}`);
-  for (let i = 0; i < NATIONS.length; i++) {
-    const c = TEAM_CLUBS[16 + i], n = NATIONS[i];
-    if (c.name !== n.name || c.code !== n.code || c.kit !== n.kit || c.alt !== n.alt) errs.push(`${16 + i} not NATIONS[${i}]`);
-  }
-  const want16 = ['ARGENTINA', 'BRAZIL', 'ENGLAND', 'FRANCE', 'GERMANY', 'ITALY', 'SPAIN', 'PORTUGAL', 'NETHERLANDS', 'CROATIA', 'USA', 'MEXICO', 'JAPAN', 'SOUTH KOREA', 'MOROCCO', 'NIGERIA'];
-  if (!same(TEAM_CLUBS.slice(16).map(c => c.name).sort(), want16.sort())) errs.push('the sixteen countries');
-  const banned = /FIFA|WORLD CUP/;
-  if (TEAM_CLUBS.some(c => banned.test(c.name)) || banned.test(LEAGUES.join(' '))) errs.push('banned words');
-  check('clubs', errs.length === 0, `32 teams: 0..7 = career CLUBS (league 0), 8..15 new (league 1, stars ${st.join('')}), ` +
-    `16..31 the sixteen countries (league 2, stars ${ns.join('')}, bases ${nb.join(' ')} falling, 58..79), names <= 16 A-Z, 32 unique codes` +
-    `${errs.length ? ' :: ' + errs.join('; ') : ''}`);
-}
-
-{
-  // flags: one per country, 12 x 9, every pixel a known palette key, no two alike; clubs have none
-  const errs = [];
-  const seen = new Set();
-  if (FLAG_W !== 12 || FLAG_H !== 9 || Object.keys(FLAGS).length !== 16) errs.push('size / count');
-  for (let id = 0; id < 32; id++) {
-    const rows = flagRows(TEAM_CLUBS[id].code);
-    if (id < 16) { if (rows || hasFlag(id)) errs.push(`${id} club has a flag`); continue; }
-    if (!rows || !hasFlag(id) || rows.length !== 9 || rows.some(r => !/^[WRYBNSKGgdMb]{12}$/.test(r))) { errs.push(`${TEAM_CLUBS[id].code} rows`); continue; }
-    const k = rows.join('');
-    if (seen.has(k)) errs.push(`${TEAM_CLUBS[id].code} same as another`);
-    seen.add(k);
-    if (new Set(k).size < 2) errs.push(`${TEAM_CLUBS[id].code} one colour`);
-  }
-  if (hasFlag(32) || hasFlag(-1)) errs.push('bad ids');
-  check('flags', errs.length === 0, `16 flags, 12 x 9, palette keys only, all different, none for the clubs${errs.length ? ' :: ' + errs.join('; ') : ''}`);
+  if (TEAM_CLUBS.slice(8).some(c => careerNames.has(c.name))) errs.push('new name repeats a career club');
+  check('clubs', errs.length === 0, `16 clubs: 0..7 = career CLUBS (league 0), 8..15 new (league 1, stars ${st.join('')}), ` +
+    `names <= 16 A-Z, 16 unique codes${errs.length ? ' :: ' + errs.join('; ') : ''}`);
 }
 
 // Kit rules (career spec 5.1).
@@ -120,13 +84,13 @@ const KIT_KEYS = ['shirt', 'shirtD', 'shorts', 'shortsD', 'socks', 'trim', 'fam'
     }
     if (c.kit.fam === c.alt.fam || c.kit.chip === c.alt.chip) errs.push(`${c.code} alt too close to kit`);
   }
-  check('kit-rules', errs.length === 0, `64 kits: shirt in its family, no banned shirt colour, light chip, alt differs in fam and chip` +
+  check('kit-rules', errs.length === 0, `32 kits: shirt in its family, no banned shirt colour, light chip, alt differs in fam and chip` +
     (errs.length ? ' :: ' + errs.join('; ') : ''));
 }
 {
   const errs = [];
   let n = 0;
-  for (let h = 0; h < 32; h++) for (let a = 0; a < 32; a++) {
+  for (let h = 0; h < 16; h++) for (let a = 0; a < 16; a++) {
     n++;
     const k = teamKits(h, a), H = TEAM_CLUBS[h], A = TEAM_CLUBS[a];
     const fams = new Set([k.home.fam, k.away.fam, k.homeGk.fam, k.awayGk.fam]);
@@ -140,7 +104,7 @@ const KIT_KEYS = ['shirt', 'shirtD', 'shorts', 'shortsD', 'socks', 'trim', 'fam'
     const g1 = GK_KITS.find(g => g.fam !== k.home.fam && g.fam !== k.away.fam && g.fam !== g0.fam);
     if (k.homeGk !== g0 || k.awayGk !== g1) errs.push(`${h}-${a} keepers`);
   }
-  check('kit-pairs', errs.length === 0 && n === 1024, `${n} ordered pairs of all 32 (club v club, club v country, country v country) incl. mirror: outfield fams differ, chips differ, 4 distinct fams, ` +
+  check('kit-pairs', errs.length === 0 && n === 256, `${n} ordered pairs incl. mirror: outfield fams differ, chips differ, 4 distinct fams, ` +
     `alt exactly on a fam or chip clash, keepers as fixtureKits${errs.length ? ' :: ' + errs.slice(0, 8).join('; ') : ''}`);
 }
 
@@ -149,8 +113,8 @@ const KIT_KEYS = ['shirt', 'shirtD', 'shorts', 'shortsD', 'socks', 'trim', 'fam'
   const errs = [];
   const PKEYS = ['first', 'name', 'pos', 'age', 'pac', 'sho', 'pas', 'def', 'gk', 'look'];
   const names = new Set();
-  if (ROSTERS.length !== 32) errs.push('count');
-  for (let id = 0; id < 16; id++) {
+  if (ROSTERS.length !== 16) errs.push('count');
+  for (let id = 0; id < ROSTERS.length; id++) {
     const R = ROSTERS[id];
     if (R.length !== 8) { errs.push(`${id} size`); continue; }
     for (let i = 0; i < 8; i++) {
@@ -172,45 +136,6 @@ const KIT_KEYS = ['shirt', 'shirtD', 'shorts', 'shortsD', 'socks', 'trim', 'fam'
     `career first names, 128 unique surnames${errs.length ? ' :: ' + errs.slice(0, 8).join('; ') : ''}`);
 }
 {
-  // the countries' squads: the clubs' format and rules, names from each country's own lists
-  // (tools/gen_nations.mjs NAMES), every surname once in the whole game, looks mixed in every squad
-  const errs = [];
-  const PKEYS = ['first', 'name', 'pos', 'age', 'pac', 'sho', 'pas', 'def', 'gk', 'look'];
-  const all = new Set();
-  for (let id = 0; id < 16; id++) for (const p of ROSTERS[id]) all.add(p.name);
-  if (NATION_ROSTERS.length !== 16) errs.push('count');
-  for (let n = 0; n < 16; n++) {
-    const id = 16 + n, R = ROSTERS[id], code = TEAM_CLUBS[id].code, L = NAMES[code];
-    if (R !== NATION_ROSTERS[n]) errs.push(`${id} not NATION_ROSTERS[${n}]`);
-    if (!L || L[0].length !== 12 || L[1].length !== 8) { errs.push(`${code} name lists`); continue; }
-    if (R.length !== 8) { errs.push(`${id} size`); continue; }
-    const firsts = new Set(), skins = new Set(), hair = new Set();
-    for (let i = 0; i < 8; i++) {
-      const p = R[i], tag = `${code}.${i}`;
-      if (!same(Object.keys(p), PKEYS)) { errs.push(`${tag} keys`); continue; }
-      if (p.pos !== POS_ORDER[i]) errs.push(`${tag} pos`);
-      if (!Number.isInteger(p.age) || p.age < 18 || p.age > 34) errs.push(`${tag} age`);
-      for (const k of ['pac', 'sho', 'pas', 'def', 'gk']) if (!Number.isInteger(p[k]) || p[k] < 1 || p[k] > 99) errs.push(`${tag} ${k}`);
-      if (!Number.isInteger(p.look) || p.look < 0 || p.look >= LOOKS.length) { errs.push(`${tag} look`); continue; }
-      if (L[0].indexOf(p.first) < 0 || !/^[A-Z]{2,9}$/.test(p.first)) errs.push(`${tag} first ${p.first}`);
-      if (L[1].indexOf(p.name) < 0 || !/^[A-Z]{1,9}$/.test(p.name) || !validSurname(p.name)) errs.push(`${tag} surname ${p.name}`);
-      if (all.has(p.name)) errs.push(`${tag} surname ${p.name} used twice`);
-      all.add(p.name); firsts.add(p.first);
-      skins.add(LOOKS[p.look].skin); hair.add(LOOKS[p.look].hair);
-      if (p.pos === 0 && p.gk < 50) errs.push(`${tag} keeper gk ${p.gk}`);
-      if (p.pos !== 0 && (p.gk < 10 || p.gk > 25)) errs.push(`${tag} outfield gk ${p.gk}`);
-    }
-    if (firsts.size !== 8) errs.push(`${code} first names repeat`);
-    if (skins.size < 2 || hair.size < 3) errs.push(`${code} looks: ${skins.size} skin tones, ${hair.size} hair colours`);
-  }
-  if (all.size !== 256) errs.push(`${all.size} unique surnames in the game`);
-  const banned = /FIFA|WORLD|CUP/;
-  for (const c of Object.keys(NAMES)) for (const l of NAMES[c]) for (const x of l) if (banned.test(x)) errs.push(`${c} ${x}`);
-  check('country-rosters', errs.length === 0, `16 countries x 8 [GK DF DF FW FW | GK DF FW] as the clubs' rules; first names and surnames from the ` +
-    `country's own lists (8 different first names), 256 different surnames in the game, every squad with 2+ skin tones and 3+ hair colours` +
-    (errs.length ? ' :: ' + errs.slice(0, 8).join('; ') : ''));
-}
-{
   const errs = [];
   for (const s of EXTRA_SURNAMES) if (!/^[A-Z]{1,9}$/.test(s)) errs.push(s);
   const all = SURNAMES.concat(EXTRA_SURNAMES);
@@ -219,7 +144,7 @@ const KIT_KEYS = ['shirt', 'shirtD', 'shorts', 'shortsD', 'socks', 'trim', 'fam'
 }
 {
   const errs = [];
-  for (let id = 0; id < 32; id++) {
+  for (let id = 0; id < 16; id++) {
     const R = ROSTERS[id];
     const lu = bestFive({ proId: -1, players: R, clubs: [{ squad: [0, 1, 2, 3, 4, 5, 6, 7] }] }, 0);
     if (!same(lu, [0, 1, 2, 3, 4])) errs.push(`${id} best five ${lu}`);
@@ -227,7 +152,7 @@ const KIT_KEYS = ['shirt', 'shirtD', 'shorts', 'shortsD', 'socks', 'trim', 'fam'
       if (R[i].pos === R[b].pos && overall(R[b]) >= overall(R[i])) errs.push(`${id} bench ${b} >= starter ${i}`);
     }
   }
-  check('default-five', errs.length === 0, `every team's (32) default five is exactly the career best-five pick; bench weaker than the starters of its position` +
+  check('default-five', errs.length === 0, `every club's default five is exactly the career best-five pick; bench weaker than the starters of its position` +
     (errs.length ? ' :: ' + errs.slice(0, 6).join('; ') : ''));
 }
 const E0 = T.defaultEdits();
@@ -238,15 +163,14 @@ const STR = TEAM_CLUBS.map(c => T.strength(E0, c.id));
     const s = STR[c.id];
     if (c.stars === 5 && s < 74) errs.push(`${c.code} 5 star ${s}`);
     if (c.stars === 1 && s > 62) errs.push(`${c.code} 1 star ${s}`);
-    if (s < 58 || s > 79) errs.push(`${c.code} ${s} outside the clubs' range`);
-    if (c.id % 8 > 0 || c.id === 24) {
+    if (c.id % 8 > 0) {
       const p = TEAM_CLUBS[c.id - 1];
       if (s > STR[p.id]) errs.push(`${c.code} ${s} > ${p.code} ${STR[p.id]}`);
       if (c.stars < p.stars && s >= STR[p.id]) errs.push(`${c.code} not below ${p.code}`);
     }
   }
   check('strength-stars', errs.length === 0, `strengths ${TEAM_CLUBS.map(c => `${c.code}${c.stars}*${STR[c.id]}`).join(' ')}: ` +
-    `5 star >= 74, 1 star <= 62, all 58..79, non-increasing by id within a league (strictly at each star step)${errs.length ? ' :: ' + errs.join('; ') : ''}`);
+    `5 star >= 74, 1 star <= 62, non-increasing by id within a league (strictly at each star step)${errs.length ? ' :: ' + errs.join('; ') : ''}`);
 }
 {
   let okv = false, msg = '';
@@ -257,16 +181,6 @@ const STR = TEAM_CLUBS.map(c => T.strength(E0, c.id));
     msg = okv ? 'ROSTERS in data.js is exactly the generator output' : 'data.js ROSTERS differ from gen_teams.mjs output';
   } catch (err) { msg = `generator failed: ${err.message}`; }
   check('generator', okv, msg);
-}
-{
-  let okv = false, msg = '';
-  try {
-    const out = execFileSync(process.execPath, [resolve(ROOT, 'tools/gen_nations.mjs')], { encoding: 'utf8' }).trim();
-    const src = readFileSync(resolve(ROOT, 'src/teams/nations.js'), 'utf8');
-    okv = src.indexOf(out) >= 0;
-    msg = okv ? 'NATION_ROSTERS in nations.js is exactly the gen_nations.mjs output' : 'nations.js NATION_ROSTERS differ from gen_nations.mjs output';
-  } catch (err) { msg = `generator failed: ${err.message}`; }
-  check('generator-nations', okv, msg);
 }
 
 // ---- edits: defaults, encode/decode, storage --------------------------------------------------
@@ -326,7 +240,7 @@ function act(name, fn, e, wantOk, errs) {
   } else if (!T.decodeEdits(T.encodeEdits(e))) errs.push(`${name} produced an invalid state`);
   return r;
 }
-const BAD_IDS = [-1, 32, 1.5, '3', null, undefined, NaN];
+const BAD_IDS = [-1, 16, 1.5, '3', null, undefined, NaN];
 {
   const errs = [], e = T.defaultEdits();
   act('swap starters', x => T.swap(x, 2, 1, 3), e, true, errs);
@@ -438,41 +352,6 @@ const BAD_IDS = [-1, 32, 1.5, '3', null, undefined, NaN];
   if (T.strength(e, 0) !== want) errs.push('strength');
   check('club-read', errs.length === 0, `club() resolved with edited surnames as fresh copies, null for bad ids; strength follows the line-up` +
     (errs.length ? ' :: ' + errs.join('; ') : ''));
-}
-
-{
-  // the countries: every action refused (NO_EDIT) without touching the edits, reads give their
-  // defaults whatever the edits say, the edits stay the 16 clubs byte for byte, codes stay apart
-  const errs = [], e = T.defaultEdits();
-  T.renameClub(e, 2, 'MY CLUB'); T.swap(e, 2, 1, 6);
-  const before = T.encodeEdits(e);
-  for (let id = 16; id < 32; id++) {
-    const acts = [['swap', x => T.swap(x, id, 1, 6)], ['pickBest', x => T.pickBest(x, id)], ['setTactic', x => T.setTactic(x, id, 2)],
-      ['renameClub', x => T.renameClub(x, id, 'NEW')], ['setCode', x => T.setCode(x, id, 'QQQ')],
-      ['renamePlayer', x => T.renamePlayer(x, id, 0, 'NEW')], ['resetClub', x => T.resetClub(x, id)]];
-    for (const [nm, fn] of acts) {
-      const r = act(`${nm} ${id}`, fn, e, false, errs);
-      if (r && r.why !== T.NO_EDIT) errs.push(`${nm} ${id} why "${r.why}"`);
-    }
-    if (T.canEdit(id)) errs.push(`canEdit ${id}`);
-    const c = T.club(e, id), d = TEAM_CLUBS[id];
-    if (!c || c.name !== d.name || c.code !== d.code || c.league !== 2 || !same(c.lineup, [0, 1, 2, 3, 4]) || c.tactic !== 1 ||
-      !same(c.players.map(p => p.name), ROSTERS[id].map(p => p.name))) errs.push(`club ${id}`);
-    const ce = T.clubEdit(e, id);
-    if (!ce || !Object.isFrozen(ce) || !Object.isFrozen(ce.lineup) || ce.name !== d.name) errs.push(`clubEdit ${id}`);
-    const want = Math.round(ROSTERS[id].slice(0, 5).reduce((a, p, k) => a + slotOverall(p, k), 0) / 5);
-    if (T.strength(e, id) !== want) errs.push(`strength ${id}`);
-    // a club cannot take a country's code
-    const r = act(`setCode club -> ${d.code}`, x => T.setCode(x, 3, d.code), e, false, errs);
-    if (r && r.why !== 'A COUNTRY HAS THAT CODE') errs.push(`club takes ${d.code}: ${r && r.why}`);
-  }
-  for (let id = 0; id < 16; id++) if (!T.canEdit(id) || T.clubEdit(e, id) !== e.clubs[id]) errs.push(`club ${id} editable`);
-  if (T.clubEdit(e, 32) !== null || T.clubEdit(e, -1) !== null || T.canEdit(32) || T.canEdit('3')) errs.push('bad ids');
-  if (T.encodeEdits(e) !== before) errs.push('edits changed');
-  const d = T.encodeEdits(T.defaultEdits());
-  if (JSON.parse(d).clubs.length !== 16 || TEAM_CLUBS.slice(16).some(c => d.indexOf('"' + c.code + '"') >= 0 || d.indexOf('"' + c.name + '"') >= 0)) errs.push('countries in the save');
-  check('countries-fixed', errs.length === 0, `16 countries x 7 actions refused with "${T.NO_EDIT}", the edits untouched; club() / clubEdit() / strength() ` +
-    `give the defaults (frozen); no club may take a country's code; the saved edits hold the 16 clubs only` + (errs.length ? ' :: ' + errs.slice(0, 8).join('; ') : ''));
 }
 
 // ---- decode fuzz ----------------------------------------------------------------------------------
@@ -644,7 +523,7 @@ function drive(pad) {
     const engine = T.LEVELS.map((L, d) => T.matchOpts(T.matchSpec(e, 3, 12, [true, false], d, 5), null, null).difficulty).join();
     if (engine !== 'easy,easy,normal,hard,hard') errs.push(`engine difficulty ${engine}`);
   }
-  const badArgs = [[-1, 0, [true, false], 1, 1], [0, 32, [true, false], 1, 1], [32, 16, [true, false], 1, 1], [0, 1, [true], 1, 1], [0, 1, [3, 0], 1, 1],
+  const badArgs = [[-1, 0, [true, false], 1, 1], [0, 16, [true, false], 1, 1], [0, 1, [true], 1, 1], [0, 1, [3, 0], 1, 1],
     [0, 1, [2, 1], 1, 1], [0, 1, [0, 2], 1, 1], [0, 1, [2, true], 1, 1], [0, 1, [1.5, 0], 1, 1], [0, 1, ['1', 0], 1, 1], [0, 1, [-1, 0], 1, 1],
     [0, 1, [true, false], 5, 1], [0, 1, [true, false], -1, 1], [0, 1, [true, false], 1.5, 1], [0, 1, [true, false], 1, 1.5], [0, 1, null, 1, 1]];
   for (const a of badArgs) if (T.matchSpec(e, ...a) !== null) errs.push(`bad args ${JSON.stringify(a)}`);
@@ -753,12 +632,6 @@ function drive(pad) {
   // co-op: both humans on the home club
   cases.push({ humans: [2, 0], d: 2, h: 4, a: 10 });
   cases.push({ humans: [2, 0], d: 4, h: 7, a: 7 });
-  // the countries: a club v a country both ways, country v country (VERSUS, co-op), a mirror
-  cases.push({ humans: [true, false], d: 2, h: 3, a: 20 });
-  cases.push({ humans: [true, false], d: 3, h: 16, a: 13 });
-  cases.push({ humans: [true, true], d: 1, h: 17, a: 26 });
-  cases.push({ humans: [2, 0], d: 2, h: 31, a: 24 });
-  cases.push({ humans: [true, false], d: 0, h: 29, a: 29 });
   for (const c of cases) {
     try {
       const sp = T.matchSpec(e, c.h, c.a, c.humans, c.d, 900 + n);
@@ -777,7 +650,7 @@ function drive(pad) {
     } catch (err) { errs.push(`${c.h}-${c.a} threw ${err.message}`); }
   }
   check('full-matches', errs.length === 0 && n === cases.length, `${n} full matches through matchSpec -> matchOpts -> createMatch (1p at all 5 levels, 2p and co-op, autoSwitch on every other one, ` +
-    `three mirror matches, five with countries, scripted pads), ${goals} goals${errs.length ? ' :: ' + errs.join('; ') : ''}`);
+    `three mirror matches, scripted pads), ${goals} goals${errs.length ? ' :: ' + errs.join('; ') : ''}`);
 }
 {
   // 5 star v 1 star, both sides plain CPU profiles (no human, no difficulty), half with the

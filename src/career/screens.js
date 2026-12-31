@@ -22,7 +22,7 @@ import * as F from './flow.js';
 import { tieWinner } from './schedule.js';
 import { EXTRAS, ACADEMY_POT, potStars, academyCost } from './extras.js';
 import { keyLabel } from '../keys.js';
-import { drawPhone, drawMsg, drawPage, drawScene, drawNight } from './story_screens.js';
+import { drawPhone, drawMsg, drawPage, drawScene } from './story_screens.js';
 
 export const POS3 = ['GK', 'DF', 'FW'];
 export const SLOT3 = ['GK', 'DF', 'DF', 'FW', 'FW'];
@@ -1625,7 +1625,7 @@ export const DRAW = {
   hub: drawHub, prematch: drawPrematch, report: drawReport, squad: drawSquad, card: drawCard, pro: drawPro,
   table: drawTable, fixtures: drawFixtures, cup: drawCup, stats: drawStats, transfers: drawTransfers,
   review: drawReview, summary: drawSummary, match: drawBlank, academy: drawAcademy,
-  phone: drawPhone, msg: drawMsg, page: drawPage, scene: drawScene, night: drawNight,      // story_screens.js
+  phone: drawPhone, msg: drawMsg, page: drawPage, scene: drawScene,      // story_screens.js
 };
 
 export function drawScreen(r, u, t) {

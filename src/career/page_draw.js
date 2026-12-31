@@ -4,8 +4,7 @@
 //   drawPage(r, page, t, ctx)   page: a PageView (story.js); t: seconds since it opened (the page
 //                               drops onto the desk in ARRIVE s, then lies still); ctx: { kit (the
 //                               user's club kit), look (a LOOKS entry: the pro's, or the manager's
-//                               club's first player's), club (id),
-//                               rival: { look, kit, club } or null: the other one in a RIVALS photo }
+//                               club's first player's), club (id) }
 // The bottom 19 px (y >= 206) stay plain INK for the screen's own prompt.
 import { rect, text, logGfx } from '../ui.js';
 import { SPR } from '../procgen.js';
@@ -272,72 +271,12 @@ function photoCrowd(p, K) {
   for (let i = -1; i < 3; i++) spr(p, SPR.EMBLEM, 0, 0, 24, 16, i * 54 + 33, by + 3, 1, -1);
 }
 
-// Two of them, chin to chin: each on his own club's colour, a jagged seam between. A page's a[3] = 1:
-// two managers, in coats and scarves. No rival: a shape in the dark.
-function photoRivals(p, K, L, rival, coats) {
-  const none = !rival || !rival.look, home = rival && CLUBS[rival.club];
-  let Q = (rival && rival.kit) || (home ? home.kit : null);
-  if (home && Q && home.kit !== K && Q.fam === K.fam && home.kit.fam === K.fam) Q = home.alt;   // alike: the change shirt (one club now: the same)
-  if (!Q || none) Q = { shirt: C.NIGHT, shirtD: C.SLATE, trim: C.NIGHT, shorts: C.NIGHT, shortsD: C.NIGHT };
-  const mid = p.w >> 1, N = 8;
-  for (let y = 0; y < p.h; y += 2) {
-    const k = y % (2 * N), x = mid + (k < N ? k : 2 * N - k) - 4 + (((y / (2 * N)) | 0) % 2 ? 3 : -3), h = Math.min(2, p.h - y);
-    rect(p.r, p.x, p.y + y, x, h, K.shirtD, 1); rect(p.r, p.x + x, p.y + y, p.w - x, h, Q.shirtD, 1);
-    if (y % 12 < 4) { rect(p.r, p.x, p.y + y, x, h, K.shirt, 1); rect(p.r, p.x + x, p.y + y, p.w - x, h, Q.shirt, 1); }
-    rect(p.r, p.x + x - 3, p.y + y, 6, h, C.INK, 1); rect(p.r, p.x + x - 2, p.y + y, 4, h, C.WHITE, 1);
-  }
-  const body = (k, J, D) => (coats
-    ? [[-12, 2, 24, 40, J], [-12, 4, 3, 38, D], [-6, 1, 12, 4, k.shirt], [-3, 1, 3, 4, k.trim], [3, 1, 2, 4, k.trim], [1, 5, 5, 13, k.shirt], [1, 9, 5, 2, k.trim], [1, 14, 5, 2, k.trim]]
-    : [[-12, 3, 24, 40, k.shirt], [-12, 4, 3, 38, k.shirtD], [-4, 2, 8, 2, k.trim], [-3, 4, 6, 1, k.trim], [4, 9, 3, 3, k.trim]]);
-  figure(p, body(K, C.BROWN1, C.BROWN0).concat(stare(L)), -18, 19, false);
-  if (none) {
-    figure(p, body(Q, C.NIGHT, C.NIGHT).concat(stare(L)).map(q => [q[0], q[1], q[2], q[3], C.NIGHT]), 18, 19, true);
-    text(p.r, '?', p.x + p.w - 41, p.y + 14, C.WHITE, 3);
-  } else figure(p, body(Q, C.STEEL, C.SLATE).concat(stare(rival.look)), 18, 19, true);
-}
-// A head turned to the right, a hard look: the brows down, the mouth a line.
-function stare(L) {
-  return [
-    [-3, -1, 5, 3, L.skinD],
-    [-5, -11, 10, 10, L.skin], [-4, -1, 8, 1, L.skin], [5, -6, 1, 2, L.skin], [-4, -8, 2, 3, L.skinD],
-    [-5, -14, 10, 4, L.hair], [-4, -15, 8, 1, L.hair], [-6, -13, 2, 7, L.hair], [5, -13, 1, 3, L.hair],
-    [-4, -14, 5, 1, L.hairHi], [-5, -13, 2, 1, L.hairHi],
-    [-1, -9, 2, 1, L.hair], [1, -8, 1, 1, L.hair], [4, -8, 1, 1, L.hair], [0, -7, 1, 2, C.INK], [4, -7, 1, 2, C.INK],
-    [0, -3, 4, 1, C.INK], [-4, -3, 2, 2, L.skinD],
-  ];
-}
-
-// The awards night: a gold star on its stand, the spotlight on it, the curtain in the club's colour.
-function photoAward(p, K) {
-  rect(p.r, p.x, p.y, p.w, p.h, K.shirtD, 1);
-  for (let i = 0; i < p.w; i += 16) { rect(p.r, p.x + i, p.y, 5, p.h, C.INK, 1); rect(p.r, p.x + i + 9, p.y, Math.min(3, p.w - i - 9), p.h, K.shirt, 1); }
-  const floor = p.h - 20, mid = p.w >> 1;
-  rect(p.r, p.x, p.y + floor, p.w, p.h - floor, C.BROWN0, 1); rect(p.r, p.x, p.y + floor, p.w, 1, C.TAN, 1);
-  for (let y = 0; y < floor + 8; y += 2) {                        // the beam, from above
-    const w = 14 + Math.round(y * 0.42);
-    rect(p.r, p.x + mid - w, p.y + y, w * 2, 2, C.SLATE, 1); rect(p.r, p.x + mid - w + 8, p.y + y, w * 2 - 16, 2, C.STEEL, 1);
-  }
-  const pool = (w, y, h, c) => rect(p.r, p.x + mid - w, p.y + floor + y, w * 2, h, c, 1);
-  pool(56, 6, 8, C.STEEL); pool(48, 4, 12, C.STEEL); pool(40, 6, 8, C.PALE);
-  const Y = C.YELLOW, O = C.ORANGE, H = C.CREAM, star = [];
-  // the star's rows: half widths, two cells a row at its foot
-  const half = [1, 1, 2, 2, 3, 3, 12, 11, 9, 7, 6, 6, 7, 7];
-  half.forEach((w, i) => star.push([-w, i, 2 * w, 1, Y], [w > 6 ? w - 3 : w - 1, i, w > 6 ? 3 : 1, 1, O]));
-  star.push([-8, 14, 6, 1, Y], [2, 14, 6, 1, O], [-8, 15, 4, 1, Y], [4, 15, 4, 1, O], [-1, 1, 1, 6, H], [-8, 7, 7, 1, H], [-5, 9, 2, 3, H]);
-  const by = Math.floor((floor + 10) / 2) - 13, sy = by - 21;
-  figure(p, [[-9, 0, 18, 13, C.BROWN1], [-9, 0, 18, 1, C.TAN], [6, 1, 3, 12, C.BROWN0], [-6, 4, 11, 5, C.YELLOW], [-4, 6, 7, 1, C.BROWN0]], 0, by, false);
-  figure(p, [[-1, 13, 3, 6, O], [-5, 19, 10, 2, Y], [2, 19, 3, 2, O]], 0, sy, false);
-  figure(p, star, 0, sy, false);
-  figure(p, [[-3, 17, 6, 2, K.shirt], [-6, 18, 3, 6, K.shirt], [3, 18, 3, 5, K.trim]], 0, sy, false);
-  for (const [x, y] of [[26, 16], [112, 22], [100, 58], [36, 54]]) { rect(p.r, p.x + x - 3, p.y + y, 7, 1, C.WHITE, 1); rect(p.r, p.x + x, p.y + y - 3, 1, 7, C.WHITE, 1); }
-}
-
 function photoNone(p, K) {
   rect(p.r, p.x, p.y, p.w, p.h, K.shirtD, 1);
   spr(p, SPR.EMBLEM, 0, 0, 24, 24, (p.w >> 1) - 36, (p.h >> 1) - 36, 3, -1);
 }
 
-function picture(r, kind, x, y, w, h, K, L, rival, coats) {
+function picture(r, kind, x, y, w, h, K, L) {
   rect(r, x, y, w, h, C.INK, 1);
   const p = { r, x: x + 2, y: y + 2, w: w - 4, h: h - 4, s: 2, ox: x + (w >> 1), oy: y + 2 };
   if (kind === PHOTO.CELEBRATE) photoCelebrate(p, K, L);
@@ -347,8 +286,6 @@ function picture(r, kind, x, y, w, h, K, L, rival, coats) {
   else if (kind === PHOTO.BALL) photoBall(p, K);
   else if (kind === PHOTO.HANDSHAKE) photoHandshake(p, K, L);
   else if (kind === PHOTO.CROWD) photoCrowd(p, K);
-  else if (kind === PHOTO.RIVALS) photoRivals(p, K, L, rival, coats);
-  else if (kind === PHOTO.AWARD) photoAward(p, K);
   else photoNone(p, K);
 }
 
@@ -406,7 +343,7 @@ export function drawPage(r, page, t, ctx) {
 
   // the picture on the left, a line of small print under it; the story on the right
   const end = py + PH - 7;
-  picture(r, page.photo, IX, y, PICW, end - y - 5, K, L, (ctx && ctx.rival) || null, !!page.a && page.a[3] === 1);
+  picture(r, page.photo, IX, y, PICW, end - y - 5, K, L);
   rect(r, IX, end - 2, 96, 2, C.SILVER, 1);
   const lines = wrap((page.body || []).join(' '), Math.floor(COLW / 6)).slice(0, 7);
   let ty = y;

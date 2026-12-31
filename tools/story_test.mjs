@@ -1,10 +1,7 @@
-// The career's story engine (src/career/story.js; docs/specs/career-story.md,
-// career-rival-awards.md) in Node.
+// The career's story engine (src/career/story.js; docs/specs/career-story.md) in Node.
 //   node tools/story_test.mjs
 // - with small catalogues of its own and made-up rounds: what arrives and when, bets, follow-ups,
 //   effects, the caps, scenes, front pages, the views;
-// - whole careers with a listening catalogue: the rival, the months, the milestones, the shelf and
-//   the awards night against the reports and the season's record;
 // - with the real catalogues: whole simulated careers in both modes, the same results as without
 //   the story, the same story twice, the save;
 // - the catalogues' lint (tools/story_lint.mjs).
@@ -12,16 +9,13 @@
 import * as F from '../src/career/flow.js';
 import * as S from '../src/career/story.js';
 import { encode, decode } from '../src/career/save.js';
-import { FACTS0, FX, BET, SCENE, SCENE_N, SENDER, TEXT, XP_CAP, INBOX_MAX, BOOK_MAX, QUEUE_MAX, AWARD, BOSS, MONTH_END, NIGHT_CATS, SHELF_MAX } from '../src/career/story_defs.js';
-import { SPEECH, awardLine } from '../src/career/awards.js';
-import { CLUBS } from '../src/career/data.js';
+import { FACTS0, FX, BET, SCENE, SENDER, TEXT, XP_CAP, INBOX_MAX, BOOK_MAX, QUEUE_MAX } from '../src/career/story_defs.js';
 import { lintAll } from './story_lint.mjs';
 
 let failed = 0, n = 0;
 const check = (name, ok, d) => { n++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${d ? '  - ' + d : ''}`); };
 const clone = o => JSON.parse(JSON.stringify(o));
 const J = JSON.stringify;
-const okText = (t, max) => typeof t === 'string' && t.length > 0 && t.length <= max && !/[^ -_]/.test(t);
 S.setStoryLoud(true);                  // an error in a hook ends the test
 
 // ---- made-up rounds ---------------------------------------------------------------------------
@@ -269,7 +263,7 @@ const many = (a, k, o) => Array.from({ length: k }, (_, i) => msg(a + i, o));
 
 // ---- scenes and front pages -----------------------------------------------------------------------
 {
-  const beats = s => { const out = []; for (let b; (b = S.nextBeat(s));) { out.push(b.kind === 'scene' ? `S${b.id}:${b.a.join()}` : b.kind === 'night' ? 'N' : `P${b.page.k}`); if (!S.shiftBeat(s).ok) break; } return out.join(' '); };
+  const beats = s => { const out = []; for (let b; (b = S.nextBeat(s));) { out.push(b.kind === 'scene' ? `S${b.id}:${b.a.join()}` : `P${b.page.k}`); if (!S.shiftBeat(s).ok) break; } return out.join(' '); };
   const is = (name, got, want) => check(name, got === want, got);
   let s = start([], [page(1, { when: f => f.firstGoal })]);
   is('a new career opens with THE SIGNING', beats(s), 'S1:5,-1,-1,-1');
@@ -331,235 +325,15 @@ const many = (a, k, o) => Array.from({ length: k }, (_, i) => msg(a + i, o));
   check('messages gone from the catalogue are skipped', S.inbox(s).length === 1 && S.unread(s) === 1 && S.read(s, 0).ok && S.unread(s) === 0);
 }
 
-// ---- the rival, the months, the milestones, the shelf, the night: whole careers -----------------------
-{
-  const seasonAge = (g, p) => p.age - (g.phase === 'review' && g.season < 5 ? 1 : 0);
-  const RIVAL_KEYS = Object.keys(FACTS0).filter(k => /^(rival|rv|vsRival|above|derb|race|beatRival)/.test(k));
-  const sum = { careers: 0, vs: 0, joined: 0, moved: 0, monthly: 0, nights: 0, speeches: 0, marks: 0, wonMine: 0, swaps: 0, shelf: 0, pre: 0, noClub: 0 };
-  const errs = { rival: [], facts: [], month: [], marks: [], shelf: [], night: [], speech: [], views: [] };
-  const first = {};
-  // (a career takes 12 seconds; node tools/story_test.mjs 14 runs 14 a mode)
-  const SEEDS = Array.from({ length: Number(process.argv[2]) || 2 }, (_, i) => i + 1), wide = SEEDS.length > 9;
-  for (const mode of ['player', 'manager']) for (const seed of SEEDS) {
-    const heard = [], ear = on => msg(1, { on, mode: 'both', when: f => { heard.push(f); return false; } });
-    S.setCatalogue({ msgs: ['round', 'start', 'season', 'review'].map((on, i) => Object.assign(ear(on), { id: i + 1 })), pages: [] });
-    const low = CLUBS.filter(c => mode === 'manager' || c.stars <= 2).map(c => c.id);
-    const make = () => F.newCareer({ seed: seed * 977, mode, difficulty: seed % 3, club: low[seed % low.length], pro: { first: 'ELI', name: 'NASH', pos: 1 + seed % 2, look: 1 } });
-    const s = make(), pro = mode === 'player', tag = () => `${mode} ${seed} s${s.season} r${s.round}`, say = (what, ok, d) => { if (!ok) errs[what].push(`${tag()} ${d || ''}`); };
-    const born = s.story.rival;
-    say('rival', make().story.rival === born && born >= 0, 'not the same twice');
-    first[mode] = (first[mode] || []).concat(born);
-    if (pro) {
-      const me = s.players[s.proId], r = s.players[born], gap = p => Math.abs(p.age - me.age);
-      say('rival', r.club >= 0 && r.club !== s.userClub && r.pos === me.pos && s.players.every(p => p.id === me.id || p.club < 0 || p.club === s.userClub || p.pos !== me.pos || gap(p) >= gap(r)), 'the pick');
-    } else say('rival', born !== s.userClub && CLUBS.every(c => c.id === s.userClub || Math.abs(c.stars - CLUBS[s.userClub].stars) >= Math.abs(CLUBS[born].stars - CLUBS[s.userClub].stars)), 'the pick');
-    let intro = 0, wins = 0, monthly = 0, derbies = 0, derbyWins = 0, m = [0, 0, 0], rows = 0, over = false, preSeen = 0, begun = false;
-    const next = () => { while (S.nextBeat(s)) S.shiftBeat(s); };
-    while (s.phase !== 'done') {
-      heard.length = 0;
-      if (s.phase === 'review') {
-        const v = s.offers.length && seed % 2 ? 0 : -1, from = s.userClub, theirs = s.story.rclub;
-        say('views', F.nextSeason(s, v).ok, 'nextSeason');
-        m = [0, 0, 0];
-        if (s.phase === 'done') break;
-        const f = heard[0];
-        say('facts', f.on === 'season' && f.nextOpp >= 0 && !f.vsRival && !f.monthEnd, 'season');
-        if (!pro && f.moved && theirs === s.userClub) { sum.swaps++; say('rival', s.story.rclub === from && f.rivalClub === from && S.world(s).boss(from) === S.world(s).rival, 'the swap'); }
-        if (f.rivalJoined) sum.joined++;
-        if (f.rivalMoved) sum.moved++;
-        continue;
-      }
-      const before = encode(s), opp = S.preMatch(s);
-      say('views', encode(s) === before, 'preMatch changed the state');
-      if (opp && opp.id === SCENE.RIVAL) {
-        preSeen++; sum.pre++;
-        say('rival', S.markPre(s).ok && (S.preMatch(s) || {}).id !== SCENE.RIVAL && opp.a[1] === (pro ? s.story.rival : -1) && opp.a[0] === S.world(s).rivalClubNow, 'preMatch');
-      } else if (opp) S.markPre(s);
-      const rep = F.playRound(s, null), x = rep.fixture, f = heard[0], c = f.rivalClub;
-      const res = x ? f.res : 0, rat = x && pro ? f.rating : 0;
-      if (f.rivalIntro) { intro++; begun = true; say('rival', f.abs === 2 && !f.rivalMate && c >= 0, 'the intro'); }
-      over = over || s.story.ron === 2;
-      if (!f.rivalOn) say('facts', RIVAL_KEYS.every(q => J(f[q]) === J(FACTS0[q])) && (!begun || over), 'not neutral');
-      else {
-        if (x && f.opp === c && !f.rivalMoved) { derbies++; if (res === 1) derbyWins++; }
-        say('facts', f.derbies === derbies && f.derbyWins === derbyWins, 'derbies');
-        say('facts', f.above === (c >= 0 && !f.rivalMate && f.pos < f.rivalPos) && (c < 0) === (f.rivalPos === 0) && f.rivalNext === (c >= 0 && !f.rivalMate && f.nextOpp === c), 'the table');
-        if (c >= 0) say('facts', f.rivalGap === s.table[f.club].pts - s.table[c].pts, 'the gap'); else sum.noClub++;
-        if (f.vsRival) { sum.vs++; say('facts', f.opp === c && !f.rivalMate, 'vsRival'); }
-        if (pro) {
-          const q = s.players[f.rival], g = s.results[rep.round].reduce((k, r) => k + r.goals.filter(y => y.pid === f.rival && !y.og).length, 0);
-          say('facts', f.rival === s.story.rival && f.rvGoals === g && f.race === f.sGoals - q.s.goals && (f.rvRating > 0) === f.vsRival && f.rvSGoals === q.s.goals, 'his numbers');
-          say('facts', f.rivalMate === (q.club === s.userClub), 'mate');
-          if (f.rivalJoined) sum.joined++;
-          if (f.rivalMoved) sum.moved++;
-        } else {
-          const r = s.results[rep.round].find(y => y.h === c || y.a === c);
-          say('facts', f.vsRival === (f.opp === c) && (r ? r.hg === r.ag || f.rvRes === ((r.hg > r.ag) === (r.h === c) ? 1 : -1) : f.rvRes === 0), 'rvRes');
-        }
-      }
-      // the month
-      if (pro ? rat > 0 : x && f.kind === 'L') { m[0]++; m[1] += pro ? f.goals : res === 1 ? 3 : res === 0 ? 1 : 0; m[2] += rat; }
-      const end = MONTH_END.indexOf(rep.round), avg = m[0] ? Math.round(m[2] / m[0]) : 0;
-      const won = end >= 0 && m[0] >= 3 && (pro ? avg >= 75 && (!f.fw || m[1] >= 2) : m[1] >= 2.3 * m[0] - 1e-9);
-      if (won) { monthly++; sum.monthly++; }
-      say('month', f.monthEnd === (end >= 0) && f.potm === (pro && won) && f.bossMonth === (!pro && won) && f.monthly === monthly && (end < 0 ? f.mApps + f.mPlayed + f.mGoals + f.mPts + f.mRating + f.month === 0 :
-        f.month === end && (pro ? f.mApps === m[0] && f.mGoals === m[1] && f.mRating === avg : f.mPlayed === m[0] && f.mPts === m[1])), J(m));
-      if (end >= 0) m = [0, 0, 0];
-      // the milestones
-      if (!pro && x && res === 1) wins++;
-      const cross = (marks, a, b) => marks.filter(q => a < q && q <= b)[0] || 0, me = pro ? s.players[s.proId] : null;
-      const want = pro ? [cross([10, 25, 50, 75, 100], me.c.goals - f.goals, me.c.goals), rat ? cross([25, 50, 100], me.c.apps - 1, me.c.apps) : 0, 0] : [0, 0, x && res === 1 && [10, 25, 50].includes(wins) ? wins : 0];
-      say('marks', J([f.goalMark, f.appMark, f.winMark]) === J(want) && f.wins === wins, J([f.goalMark, f.appMark, f.winMark, f.wins]) + J(want) + wins);
-      sum.marks += want.filter(Boolean).length;
-      // the shelf's rows of the round
-      const got = s.story.shelf.slice(rows).filter(r => !NIGHT_CATS.includes(r[0])).map(r => r.join()).sort().join(' '), rw = [];
-      const put = (kk, a) => rw.push([kk, f.season, f.round, a].join());
-      if (won) put(pro ? AWARD.POTM : AWARD.MOTM, end);
-      if (f.hat) put(AWARD.BALL, f.opp);
-      want.forEach((q, i) => { if (q) put([AWARD.GOALS, AWARD.APPS, AWARD.WINS][i], q); });
-      if (f.champions) put(AWARD.LEAGUE, s.table[f.club].pts);
-      if (f.cupWon) put(AWARD.CUP, f.opp);
-      if (s.story.shelf.length < SHELF_MAX) say('shelf', got === rw.sort().join(' '), `${got} / ${rw.join(' ')}`);
-      if (s.phase === 'review') {
-        const g = heard[1], h = s.history[s.history.length - 1], st0 = encode(s), nt = S.night(s), cat = q => nt.cats.find(y => y.k === q), top = q => { const y = cat(q); return y ? y.noms[y.win] : null; };
-        sum.nights++;
-        say('views', encode(s) === st0 && J(S.night(s)) === J(nt) && J(S.night(decode(st0))) === J(nt), 'night');
-        say('night', nt.season === s.season && nt.cats.map(y => y.k).join() === NIGHT_CATS.filter(q => cat(q)).join() && nt.cats.every(y => y.noms.length >= 1 && y.noms.length <= 3 && y.win < y.noms.length && y.title &&
-          y.me === y.noms[y.win].me && y.ours === y.noms[y.win].ours && new Set(y.noms.map(z => z.pid * 10 + (z.pid < 0 ? z.club : 0))).size === y.noms.length && y.noms.every(z => okText(z.line, TEXT.NOM) && okText(z.name, 20) && Number.isInteger(z.look))), 'the view');
-        say('night', (top(AWARD.BOOT) || { pid: -1 }).pid === (h.topScorer ? h.topScorer.pid : -1) && (top(AWARD.BEST) || { pid: -1 }).pid === (h.best ? h.best.pid : -1), 'the record\'s winners');
-        say('night', nt.cats.every(y => y.noms.every(z => z.club >= 0)), 'a nominee without a club');
-        const y = top(AWARD.YOUNG), least = Math.min(8, Math.max(...s.players.map(p => p.s.apps)));
-        say('night', !y || (seasonAge(s, s.players[y.pid]) <= 21 && s.players.every(p => p.s.apps < least || seasonAge(s, p) > 21 || p.s.rat * s.players[y.pid].s.apps <= s.players[y.pid].s.rat * p.s.apps)), 'the young one');
-        const mine = nt.cats.filter(q => q.me).map(q => q.k), won1 = q => mine.includes(q);
-        say('night', g.boot === won1(AWARD.BOOT) && g.best === won1(AWARD.BEST) && g.young === won1(AWARD.YOUNG) && g.mots === won1(AWARD.MOTS) && g.speech === mine.length > 0 && !!nt.speech === g.speech &&
-          g.noms === nt.cats.filter(q => q.noms.some(z => z.me)).length && g.mine === (pro ? 0 : nt.cats.filter(q => q.ours && q.k !== AWARD.MOTS).length) && (!nt.speech || nt.speech.k === mine[mine.length - 1]), 'the facts');
-        say('facts', g.nextOpp === -1 && (!g.rivalOn || (g.rvBoot === (pro && !!h.topScorer && h.topScorer.pid === g.rival) && g.rvBest === (pro && !!h.best && h.best.pid === g.rival) && g.rivalFinal === g.rivalPos &&
-          (g.rivalClub < 0 ? !g.beatRival : pro ? !g.fw || g.beatRival === g.race > 0 : g.beatRival === g.finalPos < g.rivalFinal))), 'review');
-        say('shelf', s.story.shelf.filter(r => r[1] === s.season && NIGHT_CATS.includes(r[0])).map(r => r[0]).join() === mine.join(), 'the night\'s rows');
-        sum.wonMine += mine.length;
-        for (let b; (b = S.nextBeat(s)) && b.kind !== 'night';) S.shiftBeat(s);
-        say('night', (S.nextBeat(s) || {}).kind === 'night' && J(S.nextBeat(s).night) === J(nt), 'the beat');
-        if (nt.speech) {
-          sum.speeches++;
-          const pick = seed % 3, xp = s.story.xp, held = () => (pro ? [s.pro.xp + 30 * s.pro.earned, s.pro.earnings] : [s.clubs[s.userClub].budget, 0]), bal = held(), o = SPEECH[nt.speech.k][pick], can = S.canSpeak(s, pick);
-          say('speech', !S.canSpeak(s, 3).ok && !S.canSpeak(s, -1).ok && !S.speak(s, 3).ok, 'a bad pick');
-          const r = S.speak(s, pick), sumOf = q => (o.fx || []).filter(z => z[0] === q).reduce((k, z) => k + z[1], 0);
-          say('speech', r.ok === can.ok, 'can');
-          if (r.ok) {
-            const now = held();
-            say('speech', r.say === o.say && s.story.xp === xp && now[0] - bal[0] === sumOf(pro ? FX.XP : FX.BUDGET) && now[1] - bal[1] === (pro ? sumOf(FX.CASH) : 0), 'the effects');
-            const one = encode(s), again = S.speak(s, (pick + 1) % 3), v = S.night(s).speech;
-            say('speech', !again.ok && encode(s) === one && v.pick === pick && v.say === o.say && J(v.fx) === J(r.fx), 'once');
-          }
-        } else say('speech', !S.canSpeak(s, 0).ok && !S.speak(s, 0).ok, 'nothing won');
-        next();
-        say('speech', !S.canSpeak(s, 0).ok, 'after the night');
-      }
-      rows = s.story.shelf.length;
-      const e = encode(s), sh = S.shelf(s), d = decode(e);
-      say('shelf', rows <= SHELF_MAX && sh.length === rows && sh.every((r, i) => { const q = s.story.shelf[rows - 1 - i]; return r.k === q[0] && r.season === q[1] && r.round === q[2] && r.a === q[3] && r.text === awardLine(r.k, r.a, S.world(s)) && okText(r.text, TEXT.SHELF); }), 'the view');
-      say('views', d && encode(d) === e && encode(s) === e, 'the save');
-      next();
-    }
-    sum.careers++; sum.shelf = Math.max(sum.shelf, rows);
-    if (intro !== 1) errs.rival.push(`${mode} ${seed}: ${intro} intros`);
-    if (preSeen > 1) errs.rival.push(`${mode} ${seed}: THE RIVAL ${preSeen} times`);
-    if (S.night(s) !== null) errs.night.push('a night after the career');
-  }
-  const told = J(sum);
-  const say = (name, k, more) => check(name, errs[k].length === 0 && more !== false, errs[k].slice(0, 3).join('; ') || undefined);
-  say('the rival: the rules\' own pick, the same twice, introduced once on the third round, THE RIVAL once at most', 'rival', sum.pre > 0);
-  say('the rival\'s facts, every round and review: neutral before, his club in every derby, the table, his goals', 'facts', sum.vs > 5 && (!wide || sum.moved > 0));
-  say('the months against the reports', 'month', sum.monthly > 0);
-  say('the milestones against the career totals', 'marks', sum.marks > 3);
-  say(`the shelf: a row when it happens, ${SHELF_MAX} at most, its lines`, 'shelf', sum.shelf > 3);
-  say('the awards night: the record\'s winners, the facts, the beat', 'night', sum.nights === sum.careers * 5 && (!wide || sum.wonMine > 0));
-  say('a speech: once, on the night only, its effects outside the phone\'s cap', 'speech', !wide || sum.speeches > 0);
-  say('the views change nothing, every save loads', 'views');
-  console.log('      ' + told);
-
-  // by hand: his moves, his end, a full shelf
-  const seen = [], ear = on => msg(1, { on, when: f => { seen.push(f); return false; } });
-  const on = () => { const g = start([ear('round'), Object.assign(ear('season'), { id: 2 })], [], 'player', 7); rounds(g, 3); return g; };
-  const last = () => seen[seen.length - 1];
-  let s = on(), r = s.players[s.story.rival];
-  check('he begins on the third round', last().rivalIntro && last().rivalOn && last().rivalClub === r.club);
-  r.club = [0, 1, 2].find(c => c !== r.club); round(s);
-  const a = last(); round(s);
-  check('his move is told once', a.rivalMoved && !a.rivalJoined && a.rivalClub === r.club && !last().rivalMoved && !last().rivalIntro);
-  r.club = 5; round(s);
-  const b = last(); round(s);
-  check('he joins the pro\'s club: once, then a team-mate, never opposed', b.rivalJoined && b.rivalMate && !b.vsRival && !b.above && b.rivalGap === 0 && !b.rivalNext && !last().rivalJoined && last().rivalMate);
-  r.club = -1; round(s);
-  check('without a club', last().rivalOn && last().rivalClub === -1 && last().rivalPos === 0 && !last().rivalMate && S.world(s).rivalClubNow === -1);
-  r.club = 3; round(s);
-  check('and found one again', last().rivalMoved && last().rivalClub === 3);
-  r.club = -2; round(s);
-  check('he retires: over for good, everything neutral, his name stays', RIVAL_KEYS.every(k => J(last()[k]) === J(FACTS0[k])) && s.story.ron === 2 && S.world(s).rivalSur === r.name);
-
-  s = start([], [], 'player', 7); r = s.players[s.story.rival];
-  const old = r.id; r.club = 5; rounds(s, 3);
-  check('gone to the pro\'s club before it began: another is picked by the same rules', s.story.ron === 1 && s.story.rival !== old && s.players[s.story.rival].club !== 5);
-  s = start([msg(1, { from: SENDER.RIVAL, when: f => f.rivalIntro })], [], 'player', 7); rounds(s, 3);
-  const w = S.world(s);
-  check('his messages carry his name and face', S.inbox(s)[0].name === `${w.rival} - YOUR RIVAL` && S.inbox(s)[0].look === s.players[s.story.rival].look && w.rival === w.pl(s.story.rival));
-  s = start([msg(1, { from: SENDER.RIVAL, mode: 'manager', when: f => f.rivalIntro })], [], 'manager', 7); rounds(s, 3);
-  const mw = S.world(s), rb = BOSS[s.story.rival];
-  check('a manager\'s: the name and his club\'s code', S.inbox(s)[0].name === `${rb.first[0]}. ${rb.sur} - ${mw.code(s.story.rival)}` && S.inbox(s)[0].look === rb.look && mw.boss(s.story.rival) === mw.rival && mw.bossSur(s.story.rival) === rb.sur);
-  const theirs = s.story.rival;
-  s.userClub = theirs; newSeason(s, 5);
-  check('a manager who takes the rival\'s club swaps with him', s.story.rival === theirs && s.story.rclub === 5 && S.world(s).boss(5) === mw.rival);
-  s = start([], []);
-  for (let i = 0; i < 60; i++) round(s, { goals: 3, played: 0 });
-  check('a full shelf drops the oldest', s.story.shelf.length === SHELF_MAX && S.shelf(s).length === SHELF_MAX && S.shelf(s)[0].round === 59 % 17);
-}
-for (const [mode, k] of [['player', AWARD.BOOT], ['player', AWARD.YOUNG], ['player', AWARD.BEST], ['manager', AWARD.MOTS]]) {
-  // a season's end made by hand, the user its winner; every speech of the category
-  const got = [];
-  for (let pick = 0; pick < 3; pick++) {
-    const s = start([], [], mode), pro = mode === 'player';
-    while (S.nextBeat(s)) S.shiftBeat(s);
-    for (const p of s.players) if (p.club >= 0) { p.s = Object.assign({}, p.s, { apps: 10, rat: 600, goals: 1 }); p.fit = 60; }
-    const me = pro ? s.players[s.proId] : null, o = SPEECH[k][pick];
-    if (pro) me.age = k === AWARD.BEST ? 27 : 18;
-    if (k === AWARD.BOOT) me.s.goals = 9; else if (pro) me.s.rat = 850;
-    if (k === AWARD.YOUNG) s.players.find(p => p.id !== me.id && p.club >= 0 && (p.s.rat = 900)).age = 30;
-    if (!pro) s.table.forEach((t, c) => { t.p = 14; t.pts = c === 5 ? 42 : CLUBS[c].stars; });
-    s.phase = 'review'; s.season = 5; s.round = 17; s.story.xp = XP_CAP; review(s);
-    const nt = S.night(s), sum = q => (o.fx || []).filter(z => z[0] === q).reduce((a, z) => a + z[1], 0), cost = -Math.min(0, sum(FX.CASH) + sum(FX.BUDGET)), club = s.clubs[5];
-    if (cost) {
-      const was = pro ? s.pro.earnings : club.budget, put = v => { if (pro) s.pro.earnings = v; else club.budget = v; };
-      put(cost - 1);
-      const st0 = J(s), no = S.speak(s, pick);
-      if (no.ok || no.why !== 'NOT ENOUGH MONEY' || J(s) !== st0 || S.night(s).speech.options[pick].ok) got.push('not refused');
-      put(Math.max(was, cost));
-    }
-    const held = () => (pro ? [s.pro.xp + 30 * s.pro.earned, s.pro.earnings] : [club.budget, 0]), a = held(), r = S.speak(s, pick), b = held(), v = S.night(s).speech;
-    if (!nt.speech || nt.speech.k !== k || !r.ok || r.say !== o.say || s.story.xp !== XP_CAP || b[0] - a[0] !== sum(pro ? FX.XP : FX.BUDGET) || b[1] - a[1] !== sum(FX.CASH)) got.push(`${pick}: ${J(r)} ${a} ${b}`);
-    if (v.pick !== pick || v.say !== o.say || J(v.fx) !== J(o.fx || []) || S.speak(s, (pick + 1) % 3).ok) got.push(`${pick}: the view`);
-    if (s.story.shelf.filter(q => q[0] === k).length !== 1) got.push('the shelf');
-    if (S.nextBeat(s).kind !== 'night' || !S.shiftBeat(s).ok || S.nextBeat(s) !== null || S.canSpeak(s, pick).ok) got.push('the beat');
-  }
-  check(`the speeches of award ${k}: paid for, given once, their effects over the phone's cap, one row on the shelf`, got.length === 0, got.slice(0, 3).join('; '));
-}
-{ // the goodbyes, with a catalogue of the test's own
-  const bye = (id, from, w) => msg(id, { on: 'review', big: true, from, w, when: () => true });
-  const s = start([bye(1, 0, 9), bye(2, 0, 8), bye(3, 1, 9), bye(4, 2, 7), bye(5, 3, 6), msg(6, { on: 'review' })]);
-  s.season = 5; s.round = 17; review(s);
-  check('the last review: the three heaviest, one a sender', ids(s).slice(0, 2).sort().join() === '1,3' && ids(s)[2] === 4 && ids(s).length === 3 && s.story.sent.length === 3, ids(s).join());
-  const t = start([bye(1, 0, 9), bye(3, 1, 9)]);
-  t.round = 17; review(t);
-  check('an earlier one: one', ids(t).length === 1 && t.story.due.length === 0, ids(t).join());
-}
-
 // ---- the real catalogues ---------------------------------------------------------------------------
 S.resetCatalogue();
 {
   const l = await lintAll();
   check('the catalogues keep the contract (story_lint)', l.errs.length === 0, l.errs.slice(0, 3).join('; '));
 }
+const okText = (t, max) => typeof t === 'string' && t.length > 0 && t.length <= max && !/[^ -_]/.test(t);
 const FACT_KEYS = Object.keys(FACTS0).sort().join();
-const saved = {}, finals = {};          // a mode's first and last review
+const saved = {};
 // Quick sims to the end of `seasons` seasons. o: { off, reply }.
 function run(seed, mode, seasons, o) {
   S.setStoryOff(!!o.off);
@@ -576,7 +350,7 @@ function run(seed, mode, seasons, o) {
       S.read(s, v.i);
     }
     for (let b; (b = S.nextBeat(s));) {
-      log.beats.push(b.kind === 'scene' ? 'S' + b.id : b.kind === 'night' ? 'N' + b.night.season : 'P' + b.page.k);
+      log.beats.push(b.kind === 'scene' ? 'S' + b.id : 'P' + b.page.k);
       if (b.kind === 'page' && (!okText(b.page.head, TEXT.HEAD) || !okText(b.page.deck, TEXT.DECK) || b.page.body.some(t => !okText(t, TEXT.BODY)))) log.errs.push(`page ${b.page.k}`);
       S.shiftBeat(s);
     }
@@ -584,7 +358,6 @@ function run(seed, mode, seasons, o) {
     const d = decode(encode(s));
     if (!d || encode(d) !== encode(s)) log.errs.push(`save s${s.season} r${s.round} ${s.phase}`);
     if (s.phase === 'review' && !saved[mode]) saved[mode] = encode(s);
-    if (s.phase === 'review' && s.season === 5) finals[mode] = encode(s);
   };
   step();
   while (s.phase !== 'done' && s.season <= seasons) {
@@ -600,32 +373,11 @@ for (const mode of ['player', 'manager']) {
   check(`[${mode}] a whole career: every text in its budget, every save loads, nothing twice`, a.log.errs.length === 0 && a.s.phase === 'done' && a.log.sent.length >= 20,
     a.log.errs.slice(0, 3).join('; ') || `${a.log.sent.length} messages, beats ${a.log.beats.join(' ')}`);
   check(`[${mode}] its results are those of a career without the story, to the last number`, bare(a.s) === bare(b.s) && b.s.story.msgs.length === 0);
-  check(`[${mode}] each scene once`, a.log.beats.filter(x => x === 'S8').length === 1 && a.log.beats.filter(x => x[0] === 'N').join() === 'N1,N2,N3,N4,N5' && ['S4', 'S5', 'S7'].every(k => a.log.beats.filter(x => x === k).length <= (k === 'S7' ? 2 : 1)));
-  // the goodbyes: the last review over again, its ties fallen another way each time
-  const again = (text, k) => {
-    const g = decode(text), had = S.inbox(g).filter(v => v.season === g.season && v.round === 16).map(v => v.id);
-    g.seed = k * 7919;
-    g.story.msgs = g.story.msgs.filter(m => !had.includes(m.id));
-    for (const l of ['sent', 'year']) g.story[l] = g.story[l].filter(q => !had.includes(q));
-    S.onReview(g);
-    const all = S.inbox(g).filter(v => v.season === g.season && v.round === 16);
-    return { ids: all.map(v => v.id), from: new Set(all.map(v => v.from)).size, ok: decode(encode(g)) !== null };
-  };
-  const byes = [], early = [];
-  for (let k = 1; k <= 20; k++) { byes.push(again(finals[mode], k)); early.push(again(saved[mode], k)); }
-  const on1 = decode(finals[mode]).story.ron === 1, has = (b, ...l) => l.some(q => b.ids.includes(q));
-  check(`[${mode}] the last review brings the rival's goodbye and another's, no sender twice; an earlier one a message at most`, on1 && byes.every(b => b.ok && b.ids.length >= 2 && b.ids.length <= 3 && b.from === b.ids.length &&
-    (mode === 'player' ? has(b, 445) && has(b, 110, 212) : has(b, 479) && has(b, 310))) && early.every(b => b.ok && b.ids.length <= 1), byes.slice(0, 6).map(b => b.ids.join('+')).join(' '));
+  check(`[${mode}] each scene once`, a.log.beats.filter(x => x === 'S8').length === 1 && ['S4', 'S5', 'S7'].every(k => a.log.beats.filter(x => x === k).length <= (k === 'S7' ? 2 : 1)));
   const c = run(42, mode, 1, { reply: true }), d = run(42, mode, 1, { reply: true });
   check(`[${mode}] with replies: clean, and the same story twice`, c.log.errs.length === 0 && c.log.replies > 0 && encode(c.s) === encode(d.s) && J(c.log) === J(d.log), c.log.errs.slice(0, 3).join('; ') || `${c.log.replies} replies`);
 }
 
-// A story as v34.1 saved it.
-function v1Of(t) {
-  for (const k of ['rival', 'ron', 'rclub', 'rmate', 'derby', 'month', 'monthly', 'wins', 'shelf', 'speech', 'nclub']) delete t[k];
-  t.v = 1; t.seen.length = 9; t.beats = t.beats.filter(b => b[0] !== 3);
-  return t;
-}
 // ---- the facts off a match, the save ------------------------------------------------------------
 for (const mode of ['player', 'manager']) {
   const s = decode(saved[mode]), f = S.factsOf(s, 'review', {}), p = mode === 'player' ? s.players[s.proId] : null;
@@ -638,20 +390,6 @@ for (const mode of ['player', 'manager']) {
   const up = decode(J(old));
   check(`[${mode}] a save from before the story loads with an empty one, no BUS, and plays on`, up && up.story.msgs.length === 0 && up.story.played === 1 && up.story.run[2] + up.story.run[1] > 0 &&
     F.nextSeason(up, -1).ok && !!F.playRound(up, null) && decode(encode(up)) !== null);
-
-  {
-    const o = clone(s), v1 = v1Of(o.story), was = clone(v1), t = decode(J(o)), kept = t && Object.keys(was).filter(k => k !== 'v' && k !== 'seen').every(k => J(t.story[k]) === J(was[k]));
-    check(`[${mode}] a v1 story is filled up: nothing lost`, !!t && t.story.v === 2 && kept && t.story.seen.join() === was.seen.concat([0]).join() && t.story.ron === 0 &&
-      t.story.rival >= 0 && t.story.shelf.length === 0 && encode(decode(encode(t))) === encode(t));
-    const seen = [];
-    for (const g of [t, decode(J(old))]) {
-      let intro = 0;
-      F.nextSeason(g, -1);
-      while (g.phase === 'season') { const on = g.story.ron; F.playRound(g, null); if (!on && g.story.ron === 1) { intro++; seen.push(g.season * 100 + g.round - 1); } if (decode(encode(g)) === null) intro = 99; }
-      if (intro !== 1 || !S.night(g) || F.nextSeason(g, -1).ok !== true) seen.push('bad');
-    }
-    check(`[${mode}] it and a save without a story play on into the season after: the rivalry begins on the next round`, seen.join() === '200,200', seen.join());
-  }
 
   // broken stories: every field with every kind of junk
   let bad = 0, tried = 0;
@@ -678,21 +416,9 @@ for (const mode of ['player', 'manager']) {
   rejects('too many beats', t => { t.beats = new Array(QUEUE_MAX + 1).fill([1, 1, -1, -1, -1, -1, 1, 0]); });
   rejects('too many due', t => { t.due = new Array(S.DUE_MAX + 1).fill([1, 1, -1, -1, -1, -1, 0]); });
   rejects('sent twice', t => { t.sent = [5, 5]; });
-  rejects('a scene that does not exist', t => { t.beats = [[1, SCENE_N, -1, -1, -1, -1, 1, 0]]; });
+  rejects('a scene that does not exist', t => { t.beats = [[1, 9, -1, -1, -1, -1, 1, 0]]; });
   rejects('a page of a later season', t => { t.book = [[1, -1, -1, -1, -1, 5, 0]]; });
   rejects('a page count over its limit', t => { t.pn = 100; });
-  // what v2 added
-  const other = s.players.findIndex(p => p.id !== s.proId);
-  for (const [k, v] of [['rival', mode === 'player' ? s.proId : 8], ['rival', s.players.length], ['ron', 3], ['rclub', 8], ['rmate', 2], ['derby', [1, 2]], ['month', [18, 0, 0]], ['month', [1, 1]],
-    ['shelf', [[0, 1, 0, 1]]], ['shelf', [[13, 1, 0, 1]]], ['shelf', [[1, 9, 0, 1]]], ['shelf', [[1, 1, 17, 1]]], ['shelf', [[1, 1, 0, -1]]], ['shelf', new Array(SHELF_MAX + 1).fill([1, 1, 0, 1])],
-    ['speech', [0, 1, 0, 0, 0, 0]], ['speech', [1, -1, 0, 0, 0, 0]], ['speech', [1, 3, 0, 0, 0, 0]], ['speech', [2, 0, 0, 0, 0, 0]], ['speech', [1, 0, 1, 99, 0, 0]], ['speech', [0, -1, 1, 5, 0, 0]],
-    ['nclub', [[other, 8]]], ['nclub', [[other, 1], [other, 1]]], ['nclub', [[-1, 1]]], ['beats', [[3, 2, -1, -1, -1, -1, 1, 16]]], ['beats', [[4, 1, -1, -1, -1, -1, 1, 16]]],
-    ['seen', new Array(9).fill(0)], ['v', 1], ['v', 3]]) rejects(`${k} = ${J(v).slice(0, 40)}`, t => { t[k] = v; });
-  if (mode === 'manager') for (const [k, v] of [['ron', 2], ['rmate', 1], ['rclub', -1], ['month', [1, 1, 60]]]) rejects(`a manager's ${k} ${J(v)}`, t => { t[k] = v; });
-  else rejects("a pro's wins", t => { t.wins = 1; });
-  for (const k of ['seen', 'msgs', 'played']) rejects('a v1 story without ' + k, t => { v1Of(t); delete t[k]; });
-  rejects('a v1 story with a v2 field', t => { v1Of(t); t.rival = -1; });
-  rejects('a v1 story with 10 scenes', t => { v1Of(t); t.seen.push(0); });
   check(`[${mode}] broken stories are refused without a throw`, bad === 0, `${tried} tried, ${bad} let through`);
   let odd = '';
   try {

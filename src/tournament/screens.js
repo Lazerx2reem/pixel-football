@@ -1,12 +1,10 @@
-// TOURNAMENT drawing (docs/specs/phase3-1-tournament.md section 4; the NATIONS CUP,
-// docs/specs/phase8-3-countries.md: the same screens under the cup's name, its teams the
-// countries with their flags where a row has room). Draw-only: each function
+// SUMMER CUP drawing (docs/specs/phase3-1-tournament.md section 4). Draw-only: each function
 // takes the renderer, the UI context built by ui.js and the clock, and paints one whole SW x SH
 // (400x225) menu screen with opaque panels through the src/ui.js primitives and the career
 // screen helpers, palette-index tints only (palette-exact). Same layout and colours as the
 // career and team screens: header strip y 1..16, content y 22..202, footer rule at FOOT (206)
 // with the prompt (or a message) at y 211. Menus may allocate (strings, small arrays); nothing
-// here runs during a match. The cup's ids are 0..15; the team is u.base + id (teamOf).
+// here runs during a match.
 
 import { rect, label, labelC, labelR, labelFit, numSigned, hline, panel, logCover, LEVEL_LABEL, LEVEL_TINT, hitRow } from '../ui.js';
 import { C } from '../palette.js';
@@ -22,25 +20,21 @@ import * as T from '../teams/teams.js';
 import { pickWeather } from '../weather.js';
 import * as L from './logic.js';
 import { keyLabel, keysLine } from '../keys.js';
-import { bothKeysLine, teamName } from '../teams/screens.js';
-import { drawFlag } from '../teams/flags.js';
+import { bothKeysLine } from '../teams/screens.js';
 
 const FY = FOOT + 5;
 export const PAGES = ['GROUPS', 'FIXTURES', 'BRACKET'];
-// NEW CUP: who plays (ui.js reads `kind`), each with its line of help (helpN: the NATIONS CUP's).
+// NEW CUP: who plays (ui.js reads `kind`), each with its line of help.
 export const PLAYER_ROWS = [
-  { kind: '1p', label: '1 PLAYER', help: 'YOUR CLUB AGAINST 15 CPU CLUBS', helpN: 'YOUR COUNTRY AGAINST 15 CPU COUNTRIES' },
-  { kind: 'vs', label: '2 PLAYERS - VERSUS', help: 'A CLUB EACH - YOU CAN MEET IN THE KNOCKOUTS', helpN: 'A COUNTRY EACH - YOU CAN MEET IN THE KNOCKOUTS' },
-  { kind: 'coop', label: '2 PLAYERS - TOGETHER', help: 'P1 AND P2 ON ONE CLUB AGAINST THE CPU', helpN: 'P1 AND P2 ON ONE COUNTRY AGAINST THE CPU' },
+  { kind: '1p', label: '1 PLAYER', help: 'YOUR CLUB AGAINST 15 CPU CLUBS' },
+  { kind: 'vs', label: '2 PLAYERS - VERSUS', help: 'A CLUB EACH - YOU CAN MEET IN THE KNOCKOUTS' },
+  { kind: 'coop', label: '2 PLAYERS - TOGETHER', help: 'P1 AND P2 ON ONE CLUB AGAINST THE CPU' },
 ];
 const PLAYER_Y = [46, 86, 126];
 const KIND_WORD = { '1p': '1 PLAYER', vs: 'VERSUS', coop: 'TOGETHER' };
 
-// The cup's team id -> its club or country (the TEAMS edits, or a country's fixed defaults).
-function teamOf(u, id) { return T.clubEdit(u.edits, u.base + id); }
-function chipOf(u, id) { return TEAM_CLUBS[u.base + id].kit.chip; }
-function nameOf(u, id) { return teamOf(u, id).name; }
-function word(u) { return u.base ? 'COUNTRY' : 'CLUB'; }
+function chipOf(id) { return TEAM_CLUBS[id].kit.chip; }
+function nameOf(u, id) { return u.edits.clubs[id].name; }
 // A name for a narrow column (6 px a character): whole words dropped from the end until it
 // fits ('STARLING VALE' -> 'STARLING'); a single word too long is cut by labelFit.
 function fitName(s, w) {
@@ -48,7 +42,7 @@ function fitName(s, w) {
   while (s.length > n && s.lastIndexOf(' ') > 0) s = s.slice(0, s.lastIndexOf(' '));
   return s;
 }
-function codeOf(u, id) { return id >= 0 ? teamOf(u, id).code : 'TBD'; }
+function codeOf(u, id) { return id >= 0 ? u.edits.clubs[id].code : 'TBD'; }
 // The tag of a human club ('YOU', 'P1', 'P2', 'P1+P2'), or ''.
 function tagOf(cup, id) {
   const h = L.humanOf(cup, id);
@@ -75,99 +69,71 @@ function drawPending(r, u) {
   labelC(r, s, CX, y + 11, C.WHITE, 1);
 }
 
-// ---- the choice of cup -----------------------------------------------------------------------
-// A cup's saved state in a line: 'FINISHED - ESP WON THE CUP', 'NEXT: MATCHDAY 2', ... (u: the
-// TEAMS edits and the cup's base)
-function whenLine(u, c) {
-  const ch = L.champion(c);
-  return ch >= 0 ? 'FINISHED - ' + codeOf(u, ch) + ' WON THE CUP' : (c.live >= 0 ? 'A MATCH WAS LEFT - ' : 'NEXT: ') + L.ROUND_NAME[c.round];
-}
-// Each cup in a box: its name (the row), its teams, its saved cup (who, then where it is).
-const CUP_Y = [48, 114];
-function drawCups(r, u) {
-  frame(r, 'TOURNAMENT', 'FLOODLIGHT FIVES');
-  labelC(r, 'WHICH CUP?', CX, 30, C.CREAM, 1);
-  for (let k = 0; k < L.CUPS.length; k++) {
-    const cp = L.CUPS[k], y = CUP_Y[k], on = u.cupSel === k, c = u.cups[k];
-    const v = { edits: u.edits, base: cp.base };
-    box(r, 40, y, SW - 80, 60, null);
-    crow(r, cp.name, CX, y + 8, on, C.CREAM, 160);
-    labelC(r, 'THE 16 ' + cp.teams + ' - GROUPS, THEN THE KNOCKOUTS', CX, y + 22, on ? C.CHALK : C.STEEL, 1);
-    if (c) {
-      const who = c.kind === 'vs' ? 'VERSUS - P1 ' + codeOf(v, c.clubs[0]) + ' V P2 ' + codeOf(v, c.clubs[1]) : KIND_WORD[c.kind] + ' - ' + nameOf(v, c.clubs[0]);
-      labelC(r, 'SAVED CUP: ' + who, CX, y + 34, on ? C.WHITE : C.PALE, 1);
-      labelC(r, whenLine(v, c), CX, y + 46, on ? C.WHITE : C.PALE, 1);
-    } else labelC(r, 'NO SAVED CUP', CX, y + 40, C.STEEL, 1);
-  }
-  crow(r, 'BACK', CX, 189, u.cupSel === L.CUPS.length, undefined, 150);
-  footer(r, u, 'ENTER - SELECT   UP/DOWN - CUP', 'ESC - TITLE');
-}
-
 // ---- hub ------------------------------------------------------------------------------------
 function drawHub(r, u) {
-  frame(r, u.name, 'FLOODLIGHT FIVES');
-  labelC(r, u.name, CX, 30, C.CREAM, 2);
-  labelC(r, '16 ' + (u.base ? 'COUNTRIES' : 'CLUBS') + ' - 4 GROUPS OF 4 - THEN THE KNOCKOUTS', CX, 54, C.PALE, 1);
+  frame(r, 'SUMMER CUP', 'FLOODLIGHT FIVES');
+  labelC(r, 'SUMMER CUP', CX, 30, C.CREAM, 2);
+  labelC(r, '16 CLUBS - 4 GROUPS OF 4 - THEN THE KNOCKOUTS', CX, 54, C.PALE, 1);
   const c = u.cup;
   box(r, 50, 70, 300, 54, c ? 'SAVED CUP' : 'NO SAVED CUP', c ? C.PALE : C.STEEL);
   if (c) {
     let who = KIND_WORD[c.kind] + ' - ' + nameOf(u, c.clubs[0]);
     if (c.kind === 'vs') who = 'P1 ' + nameOf(u, c.clubs[0]) + ' V P2 ' + nameOf(u, c.clubs[1]);
     labelC(r, who, CX, 91, C.WHITE, 1);
-    diffLine(r, c.diff, 105, whenLine(u, c) + ' -');
+    const ch = L.champion(c);
+    const when = ch >= 0 ? 'FINISHED - ' + codeOf(u, ch) + ' WON THE CUP' : (c.live >= 0 ? 'A MATCH WAS LEFT - ' : 'NEXT: ') + L.ROUND_NAME[c.round];
+    diffLine(r, c.diff, 105, when + ' -');
   } else {
     labelC(r, 'PLAY ALONE, VERSUS A FRIEND OR TOGETHER', CX, 98, C.PALE, 1);
   }
   const items = u.hubItems;
   for (let i = 0; i < items.length; i++) crow(r, items[i].t, CX, 142 + i * 17, u.hubSel === i, undefined, 150);
-  footer(r, u, 'ENTER - SELECT   ESC - BACK');
+  footer(r, u, 'ENTER - SELECT   ESC - TITLE');
 }
 
 // ---- setup -----------------------------------------------------------------------------------
 function drawPlayers(r, u) {
-  frame(r, u.name + ' - NEW CUP', 'WHO PLAYS?');
+  frame(r, 'SUMMER CUP - NEW CUP', 'WHO PLAYS?');
   for (let i = 0; i < PLAYER_ROWS.length; i++) {
     const rw = PLAYER_ROWS[i], on = u.players === i, y = PLAYER_Y[i];
     crow(r, rw.label, CX, y, on, C.PALE, 240);
-    labelC(r, u.base ? rw.helpN : rw.help, CX, y + 16, on ? C.CHALK : C.STEEL, 1);
+    labelC(r, rw.help, CX, y + 16, on ? C.CHALK : C.STEEL, 1);
   }
   hline(r, 80, 160, SW - 160, C.NAVY);
-  diffLine(r, u.diff, 168, u.base ? 'CPU COUNTRIES PLAY ON' : 'CPU CLUBS PLAY ON');
+  diffLine(r, u.diff, 168, 'CPU CLUBS PLAY ON');
   labelC(r, 'SET ON THE TITLE SCREEN - A LEVEL KNOCKOUT GOES TO PENALTIES', CX, 182, C.STEEL, 1);
   footer(r, u, 'ENTER - CHOOSE   UP/DOWN - PLAYERS', 'ESC - BACK');
 }
 
-const PICK_TITLE = { '1p': ['PICK YOUR '], vs: ['P1 - PICK YOUR ', 'P2 - PICK YOUR '], coop: ['TOGETHER - PICK YOUR '] };
-const NATION_TABS = [LEAGUES[2] + ' 1/2', LEAGUES[2] + ' 2/2'];
+const PICK_TITLE = { '1p': ['PICK YOUR CLUB'], vs: ['P1 - PICK YOUR CLUB', 'P2 - PICK YOUR CLUB'], coop: ['TOGETHER - PICK YOUR CLUB'] };
 
-// The cup's two pages of 8 (u.league 0 / 1): the two leagues, or the countries' two pages.
 function drawPick(r, u) {
-  const e = u.edits, n = u.kind === 'vs' ? 3 : 2, b = u.base;
-  frame(r, u.name + ' - ' + PICK_TITLE[u.kind][u.role] + word(u), 'STEP ' + (u.role + 2) + ' OF ' + n);
-  tabs(r, b ? NATION_TABS : LEAGUES.slice(0, 2), u.league, 8, 21);
-  labelR(r, b ? 'LEFT/RIGHT - PAGE' : 'LEFT/RIGHT - LEAGUE', MR, 24, C.PALE);
-  label(r, word(u), 28, 43, C.STEEL, 1);
+  const e = u.edits, n = u.kind === 'vs' ? 3 : 2;
+  frame(r, 'SUMMER CUP - ' + PICK_TITLE[u.kind][u.role], 'STEP ' + (u.role + 2) + ' OF ' + n);
+  tabs(r, LEAGUES, u.league, 8, 21);
+  labelR(r, 'LEFT/RIGHT - LEAGUE', MR, 24, C.PALE);
+  label(r, 'CLUB', 28, 43, C.STEEL, 1);
   label(r, 'CODE', 160, 43, C.STEEL, 1);
   label(r, 'RATING', 206, 43, C.STEEL, 1);
   labelR(r, 'STR', 296, 43, C.STEEL);
   hline(r, 6, 53, SW - 12, C.NAVY);
   const other = u.role === 1 ? u.picks[0] : -1;
   for (let i = 0; i < 8; i++) {
-    const id = u.league * 8 + i, y = 59 + i * 13, on = u.row === i, c = teamOf(u, id);
+    const id = u.league * 8 + i, y = 59 + i * 13, on = u.row === i, c = e.clubs[id];
     hitRow(6, y - 3, SW - 12, 13, on, 0);
     if (on) { bar(r, 6, y, SW - 12); label(r, '>', 14, y, C.YELLOW, 1); }
-    teamName(r, b + id, c.name, 28, y, id === other ? C.STEEL : on ? C.WHITE : chipOf(u, id));
+    label(r, c.name, 28, y, id === other ? C.STEEL : on ? C.WHITE : chipOf(id), 1);
     label(r, c.code, 160, y, on ? C.WHITE : C.CHALK, 1);
-    stars(r, TEAM_CLUBS[b + id].stars, 206, y);
-    const s = T.strength(e, b + id);
+    stars(r, TEAM_CLUBS[id].stars, 206, y);
+    const s = T.strength(e, id);
     labelR(r, String(s), 296, y, attrTint(s));
     if (id === other) label(r, 'P1', 316, y, C.YELLOW, 1);
   }
-  const id = b + u.league * 8 + u.row, cl = T.club(e, id);
+  const id = u.league * 8 + u.row, cl = T.club(e, id);
   box(r, 8, 162, SW - 16, 40, null);
   kitIcon(r, cl.kit, 18, 168);
   kitIcon(r, cl.alt, 32, 168);
-  teamName(r, id, cl.name + ' (' + cl.code + ')', 52, 167, cl.kit.chip);
+  label(r, cl.name + ' (' + cl.code + ')', 52, 167, cl.kit.chip, 1);
   stars(r, cl.stars, 350, 167);
   label(r, 'STRENGTH', 52, 179, C.STEEL, 1);
   label(r, String(T.strength(e, id)), 106, 179, C.WHITE, 1);
@@ -200,7 +166,7 @@ function cupPrompt(u) {
 function drawCup(r, u, t) {
   const c = u.cup;
   const right = c.round >= L.ROUNDS ? 'FINISHED' : 'NEXT: ' + L.ROUND_NAME[c.round];
-  frame(r, u.name + ' - ' + PAGES[u.page], right);
+  frame(r, 'SUMMER CUP - ' + PAGES[u.page], right);
   tabs(r, PAGES, u.page, 8, 21);
   labelR(r, 'LEFT/RIGHT - PAGE', MR, 24, C.PALE);
   if (u.page === 0) drawGroups(r, u);
@@ -227,7 +193,7 @@ function drawGroups(r, u) {
       const id = order[i], row = tb[id], yy = y + 19 + i * 14, hum = L.humanOf(c, id) >= 0;
       if (hum) bar(r, x + 2, yy, w - 4, undefined, 12);
       labelR(r, String(i + 1), x + 14, yy, done ? (i < 2 ? C.G5 : C.STEEL) : C.PALE);
-      labelFit(r, fitName(nameOf(u, id), 66), x + 20, yy, 66, hum ? C.YELLOW : chipOf(u, id), 0);
+      labelFit(r, fitName(nameOf(u, id), 66), x + 20, yy, 66, hum ? C.YELLOW : chipOf(id), 0);
       const v = [row.p, row.w, row.d, row.l];
       for (let k = 0; k < 4; k++) labelR(r, String(v[k]), x + GCOLS[k][1], yy, hum ? C.WHITE : C.CHALK);
       const gd = row.gf - row.ga;
@@ -257,7 +223,7 @@ function drawFixtures(r, u) {
     const tag = !hum ? '' : both ? 'P1 V P2' : tagOf(c, L.humanOf(c, h) >= 0 ? h : a);
     if (tag) label(r, tag, 36, y, C.YELLOW, 1);
     const win = x && rd >= 3 ? tieWinner(x) : -1;
-    const tint = (id) => (L.humanOf(c, id) >= 0 ? C.YELLOW : win >= 0 && win !== id ? C.STEEL : chipOf(u, id));
+    const tint = (id) => (L.humanOf(c, id) >= 0 ? C.YELLOW : win >= 0 && win !== id ? C.STEEL : chipOf(id));
     labelFit(r, nameOf(u, h), 82, y, 96, tint(h), 2);
     labelFit(r, nameOf(u, a), 222, y, 96, tint(a), 0);
     if (x) {
@@ -282,7 +248,7 @@ function statusLine(u) {
   if (c.round >= L.ROUNDS || u.shown !== c.round) return '';
   const hs = c.kind === 'vs' ? [0, 1] : [0];
   const alive = hs.filter(h => !L.finishOf(c, c.clubs[h]).out);
-  if (!alive.length) return c.kind === 'vs' ? (u.base ? 'BOTH COUNTRIES' : 'BOTH CLUBS') + ' ARE OUT - WATCH THE REST OR LEAVE' : 'YOU ARE OUT - WATCH THE REST OR LEAVE';
+  if (!alive.length) return c.kind === 'vs' ? 'BOTH CLUBS ARE OUT - WATCH THE REST OR LEAVE' : 'YOU ARE OUT - WATCH THE REST OR LEAVE';
   if (L.nextHuman(c) < 0) return c.cur.some(x => x) ? 'YOUR MATCH IS IN - THE REST TO SIMULATE' : 'NO MATCH FOR YOU THIS ROUND';
   return '';
 }
@@ -299,7 +265,7 @@ function drawTie(r, u, h, a, res, x, y) {
     const id = sides[k][0], yy = y + 5 + k * 11;
     if (id < 0) { label(r, 'TBD', x + 7, yy, C.STEEL, 1); continue; }
     const lost = win >= 0 && win !== id;
-    label(r, codeOf(u, id), x + 7, yy, L.humanOf(c, id) >= 0 ? C.YELLOW : lost ? C.STEEL : chipOf(u, id), 1);
+    label(r, codeOf(u, id), x + 7, yy, L.humanOf(c, id) >= 0 ? C.YELLOW : lost ? C.STEEL : chipOf(id), 1);
     if (sides[k][1] >= 0) label(r, String(sides[k][1]), x + 40, yy, lost ? C.PALE : C.WHITE, 1);
     if (sides[k][2] >= 0) label(r, '(' + sides[k][2] + ')', x + 58, yy, C.PALE, 1);
     if (win === id) label(r, '<', x + 90, yy, C.YELLOW, 1);
@@ -337,7 +303,7 @@ function drawBracket(r, u) {
   const fc = X[2] + (TIE_W >> 1), ch = L.champion(c);
   if (ch >= 0) {
     labelC(r, 'CHAMPIONS', fc, fy + 40, C.PALE, 1);
-    labelC(r, codeOf(u, ch), fc, fy + 53, L.humanOf(c, ch) >= 0 ? C.YELLOW : chipOf(u, ch), 2);
+    labelC(r, codeOf(u, ch), fc, fy + 53, L.humanOf(c, ch) >= 0 ? C.YELLOW : chipOf(ch), 2);
   } else {
     labelC(r, 'ONE MATCH EACH', fc, fy + 40, C.STEEL, 1);
     labelC(r, 'LEVEL AFTER', fc, fy + 52, C.STEEL, 1);
@@ -350,17 +316,15 @@ function drawBracket(r, u) {
 function drawPrematch(r, u, t) {
   const x = u.pre, sp = x.spec, c = u.cup, e = u.edits;
   const who = x.mode === '2p' ? 'P1 V P2' : x.mode === 'coop' ? 'TOGETHER' : x.p2 ? 'P2\'S MATCH' : c.kind === 'vs' ? 'P1\'S MATCH' : '1 PLAYER';
-  frame(r, L.ROUND_NAME[x.round] + ' - ' + u.name, who, x.mode === '1p' ? C.YELLOW : C.PALE);
+  frame(r, L.ROUND_NAME[x.round] + ' - SUMMER CUP', who, x.mode === '1p' ? C.YELLOW : C.PALE);
   for (let side = 0; side < 2; side++) {
-    // sp.home / sp.away: team ids (u.base + the cup's)
     const id = side ? sp.away : sp.home, cl = T.club(e, id), bx = side ? 204 : 8;
-    const h = L.humanOf(c, id - u.base);
+    const h = L.humanOf(c, id);
     const tag = h < 0 ? 'CPU' : c.kind === 'coop' ? 'P1 + P2' : c.kind === '1p' ? 'YOU' : h ? 'P2' : 'P1';
     box(r, bx, 22, 188, 116, null);
     kitIcon(r, sp.kits[side * 5 + 1], bx + 8, 28);
     kitIcon(r, sp.kits[side * 5], bx + 21, 28);
     label(r, cl.name, bx + 38, 27, sp.info[side].chip, 1);
-    if (u.base) drawFlag(r, id, bx + 168, 26);
     label(r, tag, bx + 38, 38, h < 0 ? C.PALE : C.YELLOW, 1);
     label(r, 'STRENGTH', bx + 8, 50, C.STEEL, 1);
     label(r, String(sp.strengths[side]), bx + 62, 50, C.WHITE, 1);
@@ -399,12 +363,11 @@ function drawPrematch(r, u, t) {
 // ---- champion -------------------------------------------------------------------------------
 function drawChampion(r, u, t) {
   const c = u.cup, ch = L.champion(c), fin = c.results[5][0];
-  frame(r, u.name + ' - CHAMPIONS', 'FINISHED');
-  labelC(r, u.name + ' CHAMPIONS', CX, 30, C.YELLOW, 2);
-  const nm = nameOf(u, ch), w = nm.length * 12 + 18 + (u.base ? 18 : 0), x = Math.round(CX - w / 2);
-  kitIcon(r, TEAM_CLUBS[u.base + ch].kit, x, 59);
-  label(r, nm, x + 18, 56, L.humanOf(c, ch) >= 0 && (Math.floor(t * 2) & 1) ? C.YELLOW : chipOf(u, ch), 2);
-  if (u.base) drawFlag(r, u.base + ch, x + 24 + nm.length * 12, 59);
+  frame(r, 'SUMMER CUP - CHAMPIONS', 'FINISHED');
+  labelC(r, 'SUMMER CUP CHAMPIONS', CX, 30, C.YELLOW, 2);
+  const nm = nameOf(u, ch), w = nm.length * 12 + 18, x = Math.round(CX - w / 2);
+  kitIcon(r, TEAM_CLUBS[ch].kit, x, 59);
+  label(r, nm, x + 18, 56, L.humanOf(c, ch) >= 0 && (Math.floor(t * 2) & 1) ? C.YELLOW : chipOf(ch), 2);
   let line = 'FINAL: ' + codeOf(u, fin.h) + ' ' + fin.hg + '-' + fin.ag + ' ' + codeOf(u, fin.a);
   if (fin.pens) line += ' (' + fin.pens[0] + '-' + fin.pens[1] + ' ON PENALTIES)';
   labelC(r, line, CX, 82, C.CHALK, 1);
@@ -424,19 +387,19 @@ function drawChampion(r, u, t) {
 }
 
 function drawMatch(r, u) {
-  frame(r, u.name, '');
+  frame(r, 'SUMMER CUP', '');
   footer(r, u, '');
 }
 
 const DRAW = {
-  cups: drawCups, hub: drawHub, players: drawPlayers, pick: drawPick, cup: drawCup, prematch: drawPrematch,
+  hub: drawHub, players: drawPlayers, pick: drawPick, cup: drawCup, prematch: drawPrematch,
   champion: drawChampion, match: drawMatch,
 };
 
 export function drawTournament(r, u, t) {
   const fn = DRAW[u.screen];
   if (fn && (u.cup || (u.screen !== 'cup' && u.screen !== 'prematch' && u.screen !== 'champion'))) fn(r, u, t);
-  else { frame(r, u.name || 'TOURNAMENT', ''); footer(r, u, ''); }
+  else { frame(r, 'SUMMER CUP', ''); footer(r, u, ''); }
   if (u.confirm) drawConfirm(r, u);
   if (u.pending) drawPending(r, u);
 }

@@ -3,9 +3,6 @@
 //
 // Edits (plain JSON, saved under TEAMS_KEY):
 //   { v: 1, clubs: [16 x { name, code, names: [8 surnames], lineup: [5 squad indices], tactic }] }
-// The edits hold the 16 clubs only (ids 0..15). The countries (ids 16..31, src/teams/nations.js)
-// cannot be edited: every read of one gets its defaults, and every action on one is refused with
-// NO_EDIT. A team id below is 0..31 (TEAM_N); an id the edits hold is 0..15 (CLUB_N).
 //
 // API:
 //   TEAMS_KEY = 'floodlight-fives.teams.v1'
@@ -14,11 +11,7 @@
 //   loadEdits(storage) -> e (defaults when missing or corrupt; never throws)
 //   storeEdits(storage, e) -> boolean             storage: any { getItem, setItem } (may throw)
 //   club(e, id) -> { id, name, code, stars, league, kit, alt, players: [8], lineup: [5], tactic }
-//                  (fresh objects) | null for a bad id; any team 0..31
-//   clubEdit(e, id) -> the team's edit record { name, code, names, lineup, tactic }: e.clubs[id]
-//                  for a club, the defaults for a country (shared: read only) | null for a bad id
-//   canEdit(id) -> bool             a club (0..15): the actions below take it
-//   NO_EDIT = 'COUNTRIES CANNOT BE EDITED' (the actions' why for a country)
+//                  (fresh objects) | null for a bad id
 //   strength(e, id) -> int                        mean slotOverall of the line-up, rounded
 //   validClubName(s), validCode(s) -> boolean     the renameClub / setCode format rules
 //   Actions, each -> { ok, why } (why <= 30 chars, uppercase, '' when ok); a refused action
@@ -28,7 +21,7 @@
 //     setTactic(e, id, t)               0 defensive, 1 balanced, 2 attacking
 //     renameClub(e, id, name)           1..16 of A-Z 0-9 space - & . ; letter/digit at both
 //                                       ends; no double spaces
-//     setCode(e, id, code)              3 letters A-Z, unique among the 16, and not a country's
+//     setCode(e, id, code)              3 letters A-Z, unique among the 16
 //     renamePlayer(e, id, i, surname)   career validSurname
 //     resetClub(e, id)                  back to the club's defaults
 //   LEVELS          the 5 club-match difficulty levels, 0 ROOKIE .. 4 EXPERT (DEFAULT_LEVEL 2,
@@ -39,8 +32,7 @@
 //   mateProfile(profile, level) -> the human side's profile (its AI mates and keeper): press
 //                   and tackle a little (aggression, a share of the club's slide), more on the
 //                   low levels; 2 PLAYERS uses the NORMAL row for both sides
-//   matchSpec(e, homeId, awayId, humans, difficulty 0..4, seed int) -> spec | null   (any two
-//     teams 0..31: a club may play a country)
+//   matchSpec(e, homeId, awayId, humans, difficulty 0..4, seed int) -> spec | null
 //     humans [h0, h1]: per side a bool (true = 1 human) or a count 0..2 (co-op: [2, 0], both
 //     humans on the home side; a side of 2 needs the other to be 0, and only the home side can
 //     have 2 - the engine's second slot is team 0's ctrl0b). spec.humans keeps them as given.
@@ -71,11 +63,10 @@ import { PROFILE_KEYS } from '../config.js';
 import { LOOKS, kitSpec } from '../career/data.js';
 import { slotOverall, teamSetup, tacticOf, slotMods } from '../career/model.js';
 import { bestFive, validSurname, dispName } from '../career/flow.js';
-import { TEAM_CLUBS, ROSTERS, teamKits, CLUB_N, TEAM_N } from './data.js';
+import { TEAM_CLUBS, ROSTERS, teamKits } from './data.js';
 
 export const TEAMS_KEY = 'floodlight-fives.teams.v1';
-export const NO_EDIT = 'COUNTRIES CANNOT BE EDITED';
-const N = CLUB_N;            // the clubs the edits hold (the save format)
+const N = 16;
 const SQUAD_N = 8;
 const BENCH_N = 3;          // the squad minus the five who start
 const BENCH_SHEET = 10;     // their kit sheets: 10 + side * 3 + j (procgen KIT_COUNT 16)
@@ -136,11 +127,7 @@ export function mateProfile(profile, level) {
 
 const ok = () => ({ ok: true, why: '' });
 const no = why => ({ ok: false, why });
-const isId = id => Number.isInteger(id) && id >= 0 && id < TEAM_N;      // any team
-const isClubId = id => Number.isInteger(id) && id >= 0 && id < N;      // one the edits hold
-// An action's refusal for a team it cannot change ('' when it can).
-function noEdit(id) { return isClubId(id) ? '' : isId(id) ? NO_EDIT : 'BAD CLUB'; }
-export function canEdit(id) { return isClubId(id); }
+const isId = id => Number.isInteger(id) && id >= 0 && id < N;
 const isIdx = i => Number.isInteger(i) && i >= 0 && i < SQUAD_N;
 
 // ---- defaults, format rules -----------------------------------------------------------------
@@ -150,19 +137,6 @@ function defaultClub(id) {
     name: c.name, code: c.code, names: ROSTERS[id].map(p => p.name),
     lineup: [0, 1, 2, 3, 4], tactic: 1,
   };
-}
-
-// The countries' records (never in the edits): built once, frozen.
-const FIXED = [];
-for (let id = N; id < TEAM_N; id++) {
-  const d = defaultClub(id);
-  Object.freeze(d.names); Object.freeze(d.lineup);
-  FIXED.push(Object.freeze(d));
-}
-
-export function clubEdit(e, id) {
-  if (!isId(id)) return null;
-  return id < N ? e.clubs[id] : FIXED[id - N];
 }
 
 export function defaultEdits() {
@@ -248,14 +222,14 @@ export function storeEdits(storage, e) {
 
 // ---- reads ------------------------------------------------------------------------------------
 function squadOf(e, id) {
-  const names = clubEdit(e, id).names, out = [];
+  const names = e.clubs[id].names, out = [];
   for (let i = 0; i < SQUAD_N; i++) out.push(Object.assign({}, ROSTERS[id][i], { name: names[i] }));
   return out;
 }
 
 export function club(e, id) {
   if (!isId(id)) return null;
-  const c = TEAM_CLUBS[id], ec = clubEdit(e, id);
+  const c = TEAM_CLUBS[id], ec = e.clubs[id];
   return {
     id, name: ec.name, code: ec.code, stars: c.stars, league: c.league,
     kit: Object.assign({}, c.kit), alt: Object.assign({}, c.alt),
@@ -265,7 +239,7 @@ export function club(e, id) {
 
 export function strength(e, id) {
   if (!isId(id)) return 0;
-  const lu = clubEdit(e, id).lineup, R = ROSTERS[id];
+  const lu = e.clubs[id].lineup, R = ROSTERS[id];
   let s = 0;
   for (let i = 0; i < 5; i++) s += slotOverall(R[lu[i]], i);
   return Math.round(s / 5);
@@ -273,7 +247,7 @@ export function strength(e, id) {
 
 // ---- actions ----------------------------------------------------------------------------------
 export function swap(e, id, a, b) {
-  if (noEdit(id)) return no(noEdit(id));
+  if (!isId(id)) return no('BAD CLUB');
   if (!isIdx(a) || !isIdx(b) || a === b) return no('PICK TWO PLAYERS');
   const lu = e.clubs[id].lineup;
   const la = lu.indexOf(a), lb = lu.indexOf(b);
@@ -285,7 +259,7 @@ export function swap(e, id, a, b) {
 }
 
 export function pickBest(e, id) {
-  if (noEdit(id)) return no(noEdit(id));
+  if (!isId(id)) return no('BAD CLUB');
   const st = { proId: -1, players: ROSTERS[id], clubs: [{ squad: [0, 1, 2, 3, 4, 5, 6, 7] }] };
   const lu = bestFive(st, 0);
   const cl = e.clubs[id];
@@ -294,14 +268,14 @@ export function pickBest(e, id) {
 }
 
 export function setTactic(e, id, t) {
-  if (noEdit(id)) return no(noEdit(id));
+  if (!isId(id)) return no('BAD CLUB');
   if (!Number.isInteger(t) || t < 0 || t > 2) return no('BAD TACTIC');
   e.clubs[id].tactic = t;
   return ok();
 }
 
 export function renameClub(e, id, name) {
-  if (noEdit(id)) return no(noEdit(id));
+  if (!isId(id)) return no('BAD CLUB');
   if (typeof name !== 'string' || name.length < 1 || name.length > 16) return no('NAME: 1 TO 16 CHARACTERS');
   if (!validClubName(name)) return no('NAME: A-Z 0-9 SPACE - & .');
   e.clubs[id].name = name;
@@ -309,16 +283,15 @@ export function renameClub(e, id, name) {
 }
 
 export function setCode(e, id, code) {
-  if (noEdit(id)) return no(noEdit(id));
+  if (!isId(id)) return no('BAD CLUB');
   if (!validCode(code)) return no('CODE: 3 LETTERS A-Z');
   for (let j = 0; j < N; j++) if (j !== id && e.clubs[j].code === code) return no('CODE ALREADY IN USE');
-  for (let j = N; j < TEAM_N; j++) if (TEAM_CLUBS[j].code === code) return no('A COUNTRY HAS THAT CODE');
   e.clubs[id].code = code;
   return ok();
 }
 
 export function renamePlayer(e, id, i, surname) {
-  if (noEdit(id)) return no(noEdit(id));
+  if (!isId(id)) return no('BAD CLUB');
   if (!isIdx(i)) return no('BAD PLAYER');
   if (!validSurname(surname)) return no('NAME: 1 TO 9 LETTERS A-Z');
   e.clubs[id].names[i] = surname;
@@ -326,7 +299,7 @@ export function renamePlayer(e, id, i, surname) {
 }
 
 export function resetClub(e, id) {
-  if (noEdit(id)) return no(noEdit(id));
+  if (!isId(id)) return no('BAD CLUB');
   const d = defaultClub(id);
   // the default code may have been taken by another club meanwhile
   for (let j = 0; j < N; j++) if (j !== id && e.clubs[j].code === d.code) return no(`CODE ${d.code} TAKEN BY ${e.clubs[j].code}`);
@@ -357,7 +330,7 @@ export function matchSpec(e, homeId, awayId, humans, difficulty, seed) {
   };
   const L = LEVELS[difficulty], mateLevel = n1 > 0 ? MATE_2P : difficulty;
   for (let t = 0; t < 2; t++) {
-    const id = t ? awayId : homeId, ec = clubEdit(e, id), squad = squadOf(e, id);
+    const id = t ? awayId : homeId, ec = e.clubs[id], squad = squadOf(e, id);
     const ps = ec.lineup.map(i => squad[i]);
     // teamSetup reads p.fit: everyone is fresh (fitness 100)
     for (const p of ps) p.fit = 100;

@@ -1,18 +1,14 @@
 // Look at the career's milestone scenes (src/career/scenes.js) without playing a career:
 //
 //   node tools/scene_look.mjs <scene|all> [--mode player|manager] [--times 0.5,3,6] [--club 0..7]
-//                             [--look 0..7] [--a 1,-1,-1,-1] [--season 1..5] [--rival n] [--goals 7,9]
-//                             [--out folder]
+//                             [--look 0..7] [--a 1,-1,-1,-1] [--season 1..5] [--out folder]
 //
-//   scene: signing office bus goal hat tunnel trophy farewell rival   (all: every one)
+//   scene: signing office bus goal hat tunnel trophy farewell   (all: every one)
 //   --times   seconds into the scene (default: five moments spread over its length)
 //   --mode    whose career (default player; office: manager)
 //   --club    the user's club (default 7; also a[0] of signing and office unless --a is given)
 //   --look    the pro's face; --season: the season the career says it is in
-//   --a       the beat's ints (trophy: 0 the cup, 1 the league; rival: the opponent's club id)
-//   --rival   the career's rival: a pro's, his player id; a manager's, his club id; -1: none (default:
-//             a pro's, the first outfield man of his position in the club of --a; a manager's, that club)
-//   --goals   the season's goals of the pro and of his rival (default 7,9)
+//   --a       the beat's ints (trophy: 0 the cup, 1 the league)
 //
 // It writes <out>/<scene>-<t>.png (default .playtest/scenes; 800x450, each view pixel doubled) and
 // prints, for every frame,
@@ -27,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { SCENE, SCENE_NAME } from '../src/career/story_defs.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), PORT = 8182;
-const USAGE = 'node tools/scene_look.mjs <signing|office|bus|goal|hat|tunnel|trophy|farewell|rival|all> [--mode player|manager] [--times 0.5,3,6] [--club 0..7] [--look 0..7] [--a 1,-1,-1,-1] [--season 1..5] [--rival n] [--goals 7,9] [--out folder]';
+const USAGE = 'node tools/scene_look.mjs <signing|office|bus|goal|hat|tunnel|trophy|farewell|all> [--mode player|manager] [--times 0.5,3,6] [--club 0..7] [--look 0..7] [--a 1,-1,-1,-1] [--season 1..5] [--out folder]';
 const argv = process.argv.slice(2), opt = {};
 let name = '';
 for (let i = 0; i < argv.length; i++) {
@@ -69,7 +65,7 @@ try {
   for (const id of ids) {
     const nm = SCENE_NAME[id], mode = opt.mode || (id === SCENE.OFFICE ? 'manager' : 'player');
     const club = opt.club !== undefined ? +opt.club : 7;
-    const a = opt.a ? ints(opt.a) : id === SCENE.SIGNING || id === SCENE.OFFICE ? [club, -1, -1, -1] : id === SCENE.RIVAL ? [club === 2 ? 1 : 2, -1, -1, -1] : [0, -1, -1, -1];
+    const a = opt.a ? ints(opt.a) : id === SCENE.SIGNING || id === SCENE.OFFICE ? [club, -1, -1, -1] : [0, -1, -1, -1];
     const list = await page.evaluate(async (q) => {
       const F = await import('./src/career/flow.js'), S = await import('./src/career/scenes.js');
       const { paintKits } = await import('./src/procgen.js'), { PAL_U8 } = await import('./src/palette.js');
@@ -77,16 +73,6 @@ try {
       if (q.mode === 'player') { o.club = 7; o.pro = { first: 'JAMIE', name: 'BOSWORTH', pos: 2, look: q.look }; }
       const st = F.newCareer(o);
       st.userClub = q.club; st.season = q.season;       // (a pro starts small: the club is put on him here)
-      if (q.rival !== null || q.id === q.RIVAL) {       // the engine's field, put in by hand
-        const pro = st.players[st.proId], c = q.a[0];
-        let v = q.rival;
-        if (v === null) v = q.mode !== 'player' ? c : st.clubs[c] ? st.clubs[c].squad.find(i => st.players[i].pos === pro.pos) : -1;
-        st.story = Object.assign({}, st.story, { rival: v });
-        if (q.mode === 'player') {
-          pro.s.goals = q.goals[0]; pro.c.goals = q.goals[0] + 4;
-          const p = st.players[v]; if (p) { p.s.goals = q.goals[1]; p.c.goals = q.goals[1] + 31; }
-        }
-      }
       const ctx = S.sceneCtx(st, q.a), len = S.sceneLen(q.id);
       const r = __pf.renderer;
       paintKits(__pf.atlasCanvas, S.sceneCast(q.id, ctx));
@@ -117,8 +103,7 @@ try {
       }
       r.gl.deleteTexture(tex.tex);
       return { len, out };
-    }, { id, mode, club, a, look: opt.look ? +opt.look : 0, season: opt.season ? +opt.season : 1, times: opt.times ? ints(opt.times) : null,
-      RIVAL: SCENE.RIVAL, rival: opt.rival !== undefined ? +opt.rival : null, goals: opt.goals ? ints(opt.goals) : [7, 9] });
+    }, { id, mode, club, a, look: opt.look ? +opt.look : 0, season: opt.season ? +opt.season : 1, times: opt.times ? ints(opt.times) : null });
     console.log(`${nm} (${mode}, ${list.len} s)`);
     for (const f of list.out) {
       const file = join(OUT, `${nm}-${f.t}.png`);

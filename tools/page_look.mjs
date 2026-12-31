@@ -2,13 +2,10 @@
 // on 127.0.0.1:8183, draws each page on the 400x225 menu view in the headless test browser and
 // saves it as a PNG (twice the size).
 //   node tools/page_look.mjs [k ...] [--out dir] [--head n] [--club c] [--look l] [--t s]
-//                             [--mode player|manager] [--rival c]
 //     k        page kinds (default: all)
 //     --out    where the PNGs go (default .playtest/pages): k<k>.png
 //     --head   the nth of the made-up days the page fires on (default 0): other headlines
 //     --club, --look   the club 0..7 and face 0..7 of the pictures (default: they go round)
-//     --mode   for the pages of both careers (default player)
-//     --rival  the rival's club 0..7 in a photo of the two (default 5, or 2 against 5); -1: no rival
 //     --t      seconds since the page opened (default 2: it has arrived)
 // Prints each page's words and whether every pixel is a palette colour, every text is inside the
 // sheet and no two overlap. Exit code 1 if not. The names are the longest a career can hold.
@@ -24,10 +21,10 @@ import { makeFacts } from './story_lint.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 8183;
-const opt = { out: resolve(ROOT, '.playtest/pages'), head: 0, club: -1, look: -1, t: 2, mode: 'player', rival: 9 }, ks = [];
+const opt = { out: resolve(ROOT, '.playtest/pages'), head: 0, club: -1, look: -1, t: 2 }, ks = [];
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i].startsWith('--')) { const k = argv[i].slice(2); if (!(k in opt)) throw new Error('unknown option ' + argv[i]); opt[k] = k === 'out' ? resolve(argv[++i]) : k === 'mode' ? argv[++i] : Number(argv[++i]); } else ks.push(Number(argv[i]));
+  if (argv[i].startsWith('--')) { const k = argv[i].slice(2); if (!(k in opt)) throw new Error('unknown option ' + argv[i]); opt[k] = k === 'out' ? resolve(argv[++i]) : Number(argv[++i]); } else ks.push(Number(argv[i]));
 }
 mkdirSync(opt.out, { recursive: true });
 
@@ -37,13 +34,11 @@ const CODE = ['BRK', 'CAS', 'FEN', 'HOL', 'MAR', 'STV', 'OAK', 'DUN'];
 const world = mode => ({
   mode, pro: mode === 'player' ? 'C. HAWTHORNE' : '', first: 'CALLUM', sur: 'HAWTHORNE',
   club: c => CLUB[c] || '', code: c => CODE[c] || '', pl: p => (p >= 0 ? 'W. ASHWORTHY' : ''), plFirst: p => (p >= 0 ? 'CONNOR' : ''),
-  rival: 'M. WETHERBYS', rivalFirst: 'MARCUS', rivalSur: 'WETHERBYS', rivalLook: 3, rivalClubNow: 5,
-  boss: c => (CLUB[c] ? 'B. TREMAYNES' : ''), bossSur: c => (CLUB[c] ? 'TREMAYNES' : ''),
 });
 let s = 7;
 const R = () => { s = (s * 48271) % 2147483647; return s / 2147483647; };
 function viewOf(e) {
-  const mode = e.mode === 'both' ? opt.mode : e.mode, w = world(mode);
+  const mode = e.mode === 'both' ? 'player' : e.mode, w = world(mode);
   for (let n = 0, hit = 0; n < 60000; n++) {
     const f = makeFacts(R, mode, e.on || 'round');
     if (!e.when(f) || hit++ < opt.head) continue;
@@ -55,8 +50,7 @@ function viewOf(e) {
 }
 const list = PAGES.filter(e => !ks.length || ks.includes(e.k)).map((e, i) => {
   const v = viewOf(e);
-  const club = opt.club >= 0 ? opt.club : v.club, look = opt.look >= 0 ? opt.look : i % 8;
-  return { page: v.page, club, look, rival: opt.rival === 9 ? (club === 5 ? 2 : 5) : opt.rival, rivalLook: (look + 3) % 8 };
+  return { page: v.page, club: opt.club >= 0 ? opt.club : v.club, look: opt.look >= 0 ? opt.look : i % 8 };
 });
 
 // ---- the server and the browser ------------------------------------------------------------------
@@ -90,7 +84,7 @@ try {
       r.beginMenu();
       setTextLog(log);
       let n = 0;
-      try { drawPage(r, it.page, t, { kit: CLUBS[it.club].kit, look: LOOKS[it.look], club: it.club, rival: it.rival < 0 ? null : { look: LOOKS[it.rivalLook], kit: CLUBS[it.rival].kit, club: it.rival } }); n = r.n; } finally { setTextLog(null); }
+      try { drawPage(r, it.page, t, { kit: CLUBS[it.club].kit, look: LOOKS[it.look], club: it.club }); n = r.n; } finally { setTextLog(null); }
       r.flush(tex);
       r.present();
       const f = r.readFrame(), pal = new Set();

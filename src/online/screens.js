@@ -13,7 +13,6 @@ import { C } from '../palette.js';
 import { VIEW_W } from '../config.js';
 import { frame, footer, crow, box, bar, kitIcon, SW, CX, ML, MR, FOOT, BACK_X } from '../career/screens.js';
 import { drawPick, drawVs } from '../teams/screens.js';
-import { drawFlag, hasFlag } from '../teams/flags.js';
 import * as T from '../teams/teams.js';
 import { keyLabel, arrowsToo } from '../keys.js';
 import { cloudUrl, pageAddress } from './net.js';
@@ -217,8 +216,8 @@ function drawMode(r, u, t) {
 }
 
 // ---- waiting for the other player -----------------------------------------------------------
-// guest: u.wait 'hello' (just connected), 'pick' (the host picks: its team, then your turn; or
-// in TOGETHER your team and the CPU's, each shown as it comes; a team is a club or a country); host: VERSUS, the guest picks.
+// guest: u.wait 'hello' (just connected), 'pick' (the host picks: its club, then your turn; or
+// in TOGETHER your club and the CPU's, each shown as it comes); host: VERSUS, the guest picks.
 function drawWait(r, u, t) {
   const g = u.guest === true, who = g ? 'YOU ARE THE GUEST' : 'YOU ARE THE HOST';
   frame(r, 'ONLINE', who);
@@ -228,20 +227,19 @@ function drawWait(r, u, t) {
     labelC(r, 'THE HOST IS GETTING READY' + dots(t), CX, 100, C.CHALK, 1);
   } else if (g && u.coop) {
     labelC(r, 'TOGETHER VS CPU', CX, 44, C.G5, 2);
-    clubLine(r, u, 'YOUR TEAM', u.picks[0], 78, t);
+    clubLine(r, u, 'YOUR CLUB', u.picks[0], 78, t);
     if (u.picks[0] >= 0) clubLine(r, u, 'THE CPU', -1, 112, t);
-    else labelC(r, 'THEN THE CPU\'S TEAM', CX, 116, C.PALE, 1);
+    else labelC(r, 'THEN THE CPU\'S CLUB', CX, 116, C.PALE, 1);
     labelC(r, 'THEN THE MATCH-UP', CX, 150, C.STEEL, 1);
   } else {
     labelC(r, g ? 'CONNECTED' : 'YOUR FRIEND IS HERE', CX, 70, C.G5, 2);
-    labelC(r, (g ? 'THE HOST IS PICKING A TEAM' : 'YOUR FRIEND IS PICKING A TEAM') + dots(t), CX, 100, C.CHALK, 1);
+    labelC(r, (g ? 'THE HOST IS PICKING A CLUB' : 'YOUR FRIEND IS PICKING A CLUB') + dots(t), CX, 100, C.CHALK, 1);
     labelC(r, g ? 'THEN IT IS YOUR TURN' : 'THEN THE MATCH-UP', CX, 114, C.PALE, 1);
   }
   footer(r, u, 'ESC - LEAVE');
 }
 
-// A picked team on a plate (its kit, name, code; a country's flag at the right end), or while
-// the host picks it THE HOST IS PICKING.
+// A picked club on a plate (its kit, name, code), or while the host picks it THE HOST IS PICKING.
 function clubLine(r, u, tag, id, y, t) {
   box(r, 70, y - 8, SW - 140, 26, null);
   label(r, tag, 80, y + 1, C.STEEL, 1);
@@ -250,7 +248,6 @@ function clubLine(r, u, tag, id, y, t) {
   kitIcon(r, cl.kit, 150, y - 1);
   label(r, cl.name, 166, y + 1, cl.kit.chip, 1);
   label(r, '(' + cl.code + ')', 166 + (cl.name.length + 1) * 6, y + 1, C.CHALK, 1);
-  if (hasFlag(id)) drawFlag(r, id, 312, y - 1);
 }
 
 // ---- the other player left ------------------------------------------------------------------

@@ -1,8 +1,7 @@
-// The career story's catalogues against their contract (docs/specs/career-story.md and
-// career-rival-awards.md; src/career/story_defs.js). Node only, a second or two.
+// The career story's catalogues against their contract (docs/specs/career-story.md;
+// src/career/story_defs.js). Node only, a second or two.
 //   node tools/story_lint.mjs            every catalogue
-//   node tools/story_lint.mjs pro_a      one file: pro_a | pro_b | mgr | rival | rival_mgr | awards |
-//                                        awards_mgr | pages | night (the speeches and award lines)
+//   node tools/story_lint.mjs pro_a      one file: pro_a | pro_b | mgr | pages
 //   node tools/story_lint.mjs --list     also prints every entry's worst-case text
 // Exit code 1 on any error. lintAll() / lintOne(name) are exported for tools/story_test.mjs.
 //
@@ -17,19 +16,13 @@
 import { fileURLToPath } from 'node:url';
 import {
   SENDER_N, FX, FX_LIMIT, BET, BET_PRO, TEXT, ON, FACTS0, PHOTO_N, ARGS, ARG_MAX, ID_MAX, PAGE_MAX, SENDER,
-  MONTH_END, AWARD, NIGHT_CATS,
 } from '../src/career/story_defs.js';
 
 const FILES = {
   pro_a: { path: '../src/career/msgs_pro_a.js', kind: 'msgs', mode: 'player', lo: 100, hi: 199 },
   pro_b: { path: '../src/career/msgs_pro_b.js', kind: 'msgs', mode: 'player', lo: 200, hi: 299 },
   mgr: { path: '../src/career/msgs_mgr.js', kind: 'msgs', mode: 'manager', lo: 300, hi: 399 },
-  rival: { path: '../src/career/msgs_rival.js', kind: 'msgs', mode: 'player', lo: 400, hi: 449 },
-  rival_mgr: { path: '../src/career/msgs_rival_mgr.js', kind: 'msgs', mode: 'manager', lo: 450, hi: 499 },
-  awards: { path: '../src/career/msgs_awards.js', kind: 'msgs', mode: 'player', lo: 500, hi: 549 },
-  awards_mgr: { path: '../src/career/msgs_awards_mgr.js', kind: 'msgs', mode: 'manager', lo: 550, hi: 599 },
   pages: { path: '../src/career/pages.js', kind: 'pages', mode: '', lo: 1, hi: PAGE_MAX },
-  night: { path: '../src/career/awards.js', kind: 'night', mode: '', lo: 0, hi: 0 },
 };
 
 // ---- made-up facts ---------------------------------------------------------------------------
@@ -100,84 +93,6 @@ export function makeFacts(R, mode, on) {
     if (pro) { f.boot = ch(0.25); f.best = ch(0.25); }
     f.offers = ri(0, 3); f.last = f.season === 5;
   }
-  // ---- the rival (it begins on the career's third round) ----
-  const other = () => (f.club + ri(1, 7)) % 8;
-  f.nextOpp = on === 'review' || (on === 'round' && f.round === 16) ? -1 : ch(0.92) ? other() : -1;
-  f.rivalOn = on !== 'start' && f.abs >= 2 && ch(0.9);
-  if (f.rivalOn) {
-    f.rivalIntro = on === 'round' && ch(0.08);
-    if (pro) { f.rival = 81; f.rvAge = f.age + ri(-1, 2); f.rvOvr = ri(50, 90); f.rivalMate = !f.rivalIntro && ch(0.1); }
-    f.rivalClub = f.rivalMate ? f.club : pro && !f.rivalIntro && ch(0.03) ? -1 : other();
-    if (f.rivalClub >= 0) {
-      f.rivalStars = ri(1, 5);
-      f.rivalPos = f.rivalMate ? f.pos : ((f.pos - 1 + ri(1, 7)) % 8) + 1;
-      f.rivalGap = f.rivalMate ? 0 : f.pos < f.rivalPos ? ri(0, 20) : -ri(0, 20);
-      f.above = !f.rivalMate && f.pos < f.rivalPos;
-    }
-    if (pro) {
-      f.rivalJoined = f.rivalMate && ch(0.3); f.rivalMoved = !f.rivalMate && f.rivalClub >= 0 && !f.rivalIntro && ch(0.05);
-      f.rvSApps = ri(0, 17); f.rvSGoals = ri(0, 25); f.rvCGoals = Math.max(f.rvSGoals, ri(0, 90));
-      f.race = f.sGoals - f.rvSGoals; f.raceRat = f.sApps >= 3 && f.rvSApps >= 3 ? ri(-15, 15) : 0;
-    }
-    f.derbies = f.rivalIntro ? 0 : ri(0, 8); f.derbyWins = ri(0, f.derbies);
-    if (!f.rivalMate && f.rivalClub >= 0 && f.nextOpp >= 0 && ch(0.25)) f.nextOpp = f.rivalClub;
-    f.rivalNext = !f.rivalMate && f.rivalClub >= 0 && f.nextOpp === f.rivalClub;
-    if (on === 'round') {
-      if (f.match && !f.rivalMate && f.rivalClub >= 0 && ch(0.25)) {
-        f.opp = f.rivalClub; f.oppStars = f.rivalStars; f.vsRival = !pro || ch(0.85);
-        if (f.vsRival) { f.derbies = Math.max(1, f.derbies); f.derbyWins = Math.min(f.derbies, Math.max(f.res === 1 ? 1 : 0, f.derbyWins)); }
-      }
-      if (pro) {
-        f.rvGoals = ch(0.4) ? ri(1, 3) : 0;
-        if (f.match && f.opp === f.rivalClub) f.rvGoals = f.vsRival ? Math.min(f.ga, f.rvGoals) : 0;
-        f.rvSGoals = Math.max(f.rvSGoals, f.rvGoals); f.rvCGoals = Math.max(f.rvCGoals, f.rvSGoals); f.race = f.sGoals - f.rvSGoals;
-        f.rvRating = f.vsRival ? ri(40, 99) : 0;
-      } else f.rvRes = f.vsRival ? -f.res : ri(-1, 1);
-    }
-    if (on === 'review') {
-      f.rivalFinal = f.rivalClub < 0 ? 0 : f.rivalMate ? f.finalPos : f.rivalPos;
-      f.beatRival = f.rivalClub >= 0 && (pro ? ch(0.5) : f.finalPos < f.rivalFinal);
-      if (pro) { f.rvBoot = !f.boot && ch(0.2); f.rvBest = !f.best && ch(0.2); }
-    }
-  }
-  // ---- the month, the milestones ----
-  if (pro) f.monthly = ri(0, 6); else { f.monthly = ri(0, 6); f.wins = ri(0, 60); }
-  if (on === 'round') {
-    const mi = MONTH_END.indexOf(f.round);
-    f.monthEnd = mi >= 0;
-    if (f.monthEnd) {
-      f.month = mi;
-      if (pro) {
-        f.mApps = Math.max(f.match ? 1 : 0, ri(0, 5)); f.mGoals = Math.max(f.goals, f.mApps ? ri(0, 6) : 0);
-        f.mRating = f.mApps ? ri(50, 95) : 0;
-        f.potm = f.mApps >= 3 && f.mRating >= 75 && (!f.fw || f.mGoals >= 2);
-      } else {
-        f.mPlayed = ri(2, 5); f.mPts = ri(0, 3 * f.mPlayed);
-        f.bossMonth = f.mPlayed >= 3 && f.mPts * 10 >= f.mPlayed * 23;
-      }
-      if (f.potm || f.bossMonth) f.monthly = Math.max(1, f.monthly);
-    }
-    if (f.match && pro) {
-      if (f.goals > 0 && ch(0.12)) { f.cGoals = [10, 25, 50, 75, 100][ri(0, 4)]; f.sGoals = Math.min(f.sGoals, f.cGoals); f.firstGoal = false; }
-      if (ch(0.08)) { f.cApps = [25, 50, 100][ri(0, 2)]; f.debut = false; }
-      f.goalMark = [10, 25, 50, 75, 100].find(m => f.cGoals - f.goals < m && m <= f.cGoals) || 0;
-      f.appMark = [25, 50, 100].indexOf(f.cApps) >= 0 ? f.cApps : 0;
-    }
-    if (f.match && !pro && f.res === 1) {
-      f.wins = ch(0.15) ? [10, 25, 50][ri(0, 2)] : Math.max(1, f.wins);
-      f.winMark = [10, 25, 50].indexOf(f.wins) >= 0 ? f.wins : 0;
-    }
-  }
-  // ---- the awards night ----
-  if (on === 'review') {
-    if (pro) {
-      f.young = f.age <= 21 && ch(0.25);
-      const won = (f.boot ? 1 : 0) + (f.best ? 1 : 0) + (f.young ? 1 : 0);
-      f.noms = Math.min(3, won + (ch(0.4) ? 1 : 0)); f.speech = won > 0;
-    } else {
-      f.mots = ch(0.25); f.noms = f.mots ? 1 : ri(0, 1); f.mine = ri(0, 3); f.speech = f.mots;
-    }
-  }
   return f;
 }
 
@@ -192,11 +107,6 @@ function fakeWorld(mode, long) {
     code: c => (c >= 0 && c < 8 ? 'BRK' : ''),
     pl: pid => (Number.isInteger(pid) && pid >= 0 ? (long ? 'W. WWWWWWWWW' : 'A. AB') : ''),
     plFirst: pid => (Number.isInteger(pid) && pid >= 0 ? (long ? 'CALLUM' : 'ELI') : ''),
-    // the rival (a pro's: a player; a manager's: another club's manager) and the clubs' managers
-    rival: long ? 'W. WWWWWWWWW' : 'A. AB', rivalFirst: long ? 'WWWWWWW' : 'ELI', rivalSur: long ? 'WWWWWWWWW' : 'AB',
-    rivalLook: 3, rivalClubNow: 2,
-    boss: c => (c >= 0 && c < 8 ? (long ? 'W. WWWWWWWWW' : 'A. AB') : ''),
-    bossSur: c => (c >= 0 && c < 8 ? (long ? 'WWWWWWWWW' : 'AB') : ''),
   };
 }
 
@@ -240,7 +150,7 @@ function lintMsgs(name, spec, list, all, out) {
   const errs = out.errs;
   const R = rng(0xF00D ^ spec.lo);
   const facts = {};
-  for (const on of ON) { facts[on] = []; for (let i = 0; i < (on === 'round' ? 1500 : 300); i++) facts[on].push(makeFacts(R, spec.mode, on)); }
+  for (const on of ON) { facts[on] = []; for (let i = 0; i < (on === 'round' ? 600 : 150); i++) facts[on].push(makeFacts(R, spec.mode, on)); }
   const KEYS = ['id', 'from', 'mode', 'on', 'once', 'big', 'follow', 'w', 'when', 'args', 'text', 'replies'];
   const RKEYS = ['t', 'say', 'fx', 'bet', 'then'];
   // A follow-up carries the args of the message it follows (up the chain to one with a `when`):
@@ -284,7 +194,6 @@ function lintMsgs(name, spec, list, all, out) {
       const a = argsOf(src || e, f, errs, tag);
       if (a === null) break;
       if (e.from === SENDER.MATE && a[0] < 0) { errs.push(`${tag}: from a team-mate, so a[0] must be his player id whenever it fires (when must check the fact is not -1)`); break; }
-      if (e.from === SENDER.RIVAL && src === e && !f.rivalOn) { errs.push(`${tag}: from the rival, so when must need f.rivalOn`); break; }
       let bad = false;
       for (const long of [true, false]) {
         let b;
@@ -389,41 +298,6 @@ function lintPages(name, spec, list, all, out) {
   }
 }
 
-// The awards night's words (src/career/awards.js): the speeches, the categories' titles and the
-// shelf's lines.
-function lintNight(name, mod, out) {
-  const errs = out.errs;
-  const { SPEECH, CAT_TITLE, awardLine } = mod;
-  if (!SPEECH || typeof SPEECH !== 'object' || !CAT_TITLE || typeof awardLine !== 'function') { errs.push(`${name}: needs SPEECH, CAT_TITLE and awardLine`); return; }
-  for (const k of NIGHT_CATS) {
-    const mode = k === AWARD.MOTS ? 'manager' : 'player', tag = `${name} speech ${k}`;
-    let er = textErr(CAT_TITLE[k], 28, `${name} CAT_TITLE ${k}`); if (er) errs.push(er);
-    const list = SPEECH[k];
-    if (!Array.isArray(list) || list.length !== 3) { errs.push(`${tag}: three speeches`); continue; }
-    const seen = new Set();
-    list.forEach((sp, i) => {
-      if (!sp || typeof sp !== 'object') { errs.push(`${tag}.${i + 1}: not an object`); return; }
-      for (const key of Object.keys(sp)) if (['t', 'say', 'fx'].indexOf(key) < 0) errs.push(`${tag}.${i + 1}: unknown key "${key}"`);
-      er = textErr(sp.t, TEXT.SPEECH, `${tag}.${i + 1} t`); if (er) errs.push(er);
-      er = textErr(sp.say, TEXT.SAY, `${tag}.${i + 1} say`); if (er) errs.push(er);
-      er = fxErr(sp.fx, mode, `${tag}.${i + 1}`); if (er) errs.push(er);
-      if (seen.has(sp.t)) errs.push(`${tag}.${i + 1}: the same words twice`);
-      seen.add(sp.t);
-    });
-    if (!list.some(sp => sp && sp.fx)) errs.push(`${tag}: at least one speech with an effect`);
-    out.rows.push({ file: name, id: k, from: -1, on: 'review', big: false, follow: false, once: false, replies: 3, worst: list.map(sp => sp && sp.t) });
-  }
-  const A = { [AWARD.POTM]: [0, 3], [AWARD.MOTM]: [0, 3], [AWARD.BOOT]: [1, 40], [AWARD.BEST]: [60, 100], [AWARD.YOUNG]: [60, 100], [AWARD.MOTS]: [1, 8],
-    [AWARD.BALL]: [0, 7], [AWARD.GOALS]: [10, 100], [AWARD.APPS]: [25, 100], [AWARD.WINS]: [10, 50], [AWARD.LEAGUE]: [0, 42], [AWARD.CUP]: [0, 7] };
-  for (const k of Object.values(AWARD)) {
-    for (const a of A[k]) for (const long of [true, false]) {
-      let line;
-      try { line = awardLine(k, a, fakeWorld(k === AWARD.MOTM || k === AWARD.MOTS || k === AWARD.WINS ? 'manager' : 'player', long)); } catch (x) { errs.push(`${name}: awardLine(${k}, ${a}) threw ${x.message}`); continue; }
-      const er = textErr(line, TEXT.SHELF, `${name} awardLine(${k}, ${a})`); if (er) errs.push(er);
-    }
-  }
-}
-
 export async function lintAll(only) {
   const out = { errs: [], rows: [] };
   const all = { ids: new Map(), firsts: new Map(), thens: [], kinds: new Set() };
@@ -432,7 +306,6 @@ export async function lintAll(only) {
     const spec = FILES[name];
     let mod;
     try { mod = await import(new URL(spec.path, import.meta.url).href); } catch (x) { out.errs.push(`${name}: cannot import (${x.message})`); continue; }
-    if (spec.kind === 'night') { lintNight(name, mod, out); continue; }
     const list = spec.kind === 'msgs' ? mod.MSGS : mod.PAGES;
     if (!Array.isArray(list)) { out.errs.push(`${name}: no ${spec.kind === 'msgs' ? 'MSGS' : 'PAGES'} array`); continue; }
     if (spec.kind === 'msgs') lintMsgs(name, spec, list, all, out); else lintPages(name, spec, list, all, out);
@@ -454,7 +327,7 @@ export function lintOne(name) { return lintAll(name); }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2), list = args.indexOf('--list') >= 0;
   const only = args.find(a => !a.startsWith('--')) || '';
-  if (only && !FILES[only]) { console.error(`unknown catalogue "${only}" (${Object.keys(FILES).join(', ')})`); process.exit(2); }
+  if (only && !FILES[only]) { console.error(`unknown catalogue "${only}" (pro_a, pro_b, mgr, pages)`); process.exit(2); }
   const out = await lintAll(only);
   if (list) for (const r of out.rows) console.log(`${r.file} ${r.id}${r.big ? ' BIG' : ''}${r.follow ? ' FOLLOW' : ''} on ${r.on}: ${r.worst ? r.worst.join(' | ') : '(no text seen)'}`);
   const by = {};

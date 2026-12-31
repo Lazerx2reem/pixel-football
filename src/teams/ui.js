@@ -31,11 +31,6 @@
 // NO selected (BACK = NO). The cursor on each pick starts on the club last picked for that
 // role in this session. Drawing is in screens.js.
 //
-// The picks (1 PLAYER, 2 PLAYERS, co-op) have four pages of 8 (LEFT / RIGHT go round them): the
-// two club leagues and the sixteen countries (NATIONS, two pages; ids 16..31). A club may play a
-// country. TEAMS has the two club leagues only: countries cannot be edited. A country's squad
-// opened from the match-up is to look at only (ENTER says COUNTRIES CANNOT BE EDITED).
-//
 // Match-up rows (VS_ROWS): UP/DOWN move between KICK OFF, WEATHER, TIME and PITCH. On KICK OFF,
 // LEFT / RIGHT open the squads (as before); on WEATHER / TIME / PITCH they change the value.
 // ENTER kicks off from any row. PITCH CAGE (the indoor cage) locks WEATHER and TIME (INDOOR;
@@ -53,7 +48,7 @@ import { C } from '../palette.js';
 import { overall, slotOverall, SLOT_POS } from '../career/model.js';
 import { dispName } from '../career/flow.js';
 import * as T from './teams.js';
-import { drawTeams, VS_ROWS, WX_CHOICES, TIME_CHOICES, PITCH_CHOICES, MODE_ROWS, vsStep, pickPages, pickPage } from './screens.js';
+import { drawTeams, VS_ROWS, WX_CHOICES, TIME_CHOICES, PITCH_CHOICES, MODE_ROWS, vsStep } from './screens.js';
 
 const MSG_TIME = 2.5;
 const NAME_MAX = { club: 16, code: 3, player: 9 };
@@ -155,7 +150,7 @@ export function createTeamsUi(opts) {
   }
   function pickedId() { return u.league * 8 + u.row; }
   function updPick(k) {
-    if (k.left || k.right) { u.league = pickPage(u.league, k, pickPages(u.kind)); blip(false); }
+    if (k.left || k.right) { u.league ^= 1; blip(false); }
     u.row = step(u.row, 8, k);
     if (k.back) {
       blip(false);
@@ -218,8 +213,7 @@ export function createTeamsUi(opts) {
     for (let i = 0; i < 8; i++) if (c.lineup.indexOf(i) < 0) bench.push(i);
     bench.sort((a, b) => (P[a].pos - P[b].pos) || (overall(P[b]) - overall(P[a])) || (a - b));
     for (const i of bench) rows.push({ kind: 'p', i, slot: -1 });
-    // a country's squad is to look at only: no options
-    if (T.canEdit(u.club)) for (const o of SQUAD_OPTS) rows.push({ kind: o });
+    for (const o of SQUAD_OPTS) rows.push({ kind: o });
     u.squadRows = rows;
     u.squad = c;
     if (u.sel >= rows.length) u.sel = rows.length - 1;
@@ -261,7 +255,6 @@ export function createTeamsUi(opts) {
       return null;
     }
     const c = u.squad, P = c.players;
-    if (!T.canEdit(u.club)) { if (k.ok) bad(T.NO_EDIT); return null; }
     if (rw.kind === 'p') {
       if (!k.ok) return null;
       if (u.mark < 0) { u.mark = rw.i; blip(true); return null; }

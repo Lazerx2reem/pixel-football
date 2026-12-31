@@ -15,8 +15,7 @@ import {
   frame, footer, bar, crow, stars, box, kitIcon, drawConfirm, tacticTint, attrTint, tabs, hitPrompt,
   POS3, SLOT3, SW, CX, ML, MR, FOOT,
 } from '../career/screens.js';
-import { LEAGUES, TEAM_CLUBS, isNation } from './data.js';
-import { drawFlag } from './flags.js';
+import { LEAGUES, TEAM_CLUBS } from './data.js';
 import * as T from './teams.js';
 import { keyLabel, keysLine, arrowsToo } from '../keys.js';
 
@@ -58,37 +57,17 @@ const PICK_TITLE = {
   online: ['HOST - PICK YOUR TEAM', 'GUEST - PICK YOUR TEAM'],     // EXTRAS -> ONLINE (src/online/)
 };
 
-// The pickers' pages of 8 (u.league): 0 and 1 the two club leagues, 2 and 3 the sixteen
-// countries (NATIONS, page 1/2 and 2/2; the id is u.league * 8 + u.row). TEAMS (the clubs to
-// edit) has the two leagues only. LEFT / RIGHT go round the pages.
-export function pickPages(kind) { return kind === 'teams' ? 2 : 4; }
-export function pickPage(league, k, pages) {
-  if (k.right) return (league + 1) % pages;
-  if (k.left) return (league + pages - 1) % pages;
-  return league;
-}
-// The tabs: COUNTY LEAGUE, COAST LEAGUE (and NATIONS 1/2 or 2/2 on its pages).
-export function pickTabs(r, league, pages) {
-  if (pages <= 2) { tabs(r, LEAGUES.slice(0, 2), league, 8, 21); labelR(r, 'LEFT/RIGHT - LEAGUE', MR, 24, C.PALE); return; }
-  tabs(r, [LEAGUES[0], LEAGUES[1], league >= 2 ? LEAGUES[2] + ' ' + (league - 1) + '/2' : LEAGUES[2]], league < 2 ? league : 2, 8, 21);
-  labelR(r, 'LEFT/RIGHT - PAGE', MR, 24, C.PALE);
-}
-// A team's name on a row at (x, y): a country's flag first (its name 18 px on).
-export function teamName(r, id, s, x, y, tint) {
-  if (isNation(id)) { drawFlag(r, id, x, y - 1); x += 18; }
-  label(r, s, x, y, tint, 1);
-}
-
 // (exported for ONLINE's picks: src/online/screens.js; u.kind 'online', the host's clubs; u.coop:
 // TOGETHER VS CPU online, the host picks both clubs and the titles are co-op's)
 export function drawPick(r, u) {
   const e = u.edits, teams = u.kind === 'teams';
-  const online = u.kind === 'online', ocoop = online && u.coop === true, nat = u.league >= 2;
+  const online = u.kind === 'online', ocoop = online && u.coop === true;
   frame(r, teams ? 'TEAMS - PICK A CLUB' : PICK_TITLE[ocoop ? 'coop' : u.kind][u.role], teams ? '16 CLUBS - 2 LEAGUES' : 'STEP ' + (u.role + 1) + ' OF 3');
-  // league tabs (and the countries' two pages)
-  pickTabs(r, u.league, pickPages(u.kind));
+  // league tabs
+  tabs(r, LEAGUES, u.league, 8, 21);
+  labelR(r, 'LEFT/RIGHT - LEAGUE', MR, 24, C.PALE);
   // header row
-  label(r, nat ? 'COUNTRY' : 'CLUB', 28, 43, C.STEEL, 1);
+  label(r, 'CLUB', 28, 43, C.STEEL, 1);
   label(r, 'CODE', 160, 43, C.STEEL, 1);
   label(r, 'RATING', 206, 43, C.STEEL, 1);
   labelR(r, 'STR', 296, 43, C.STEEL);
@@ -97,10 +76,10 @@ export function drawPick(r, u) {
   const other = !teams && u.role === 1 ? u.picks[0] : -1;
   const tag = u.kind === '2p' ? 'P1' : online && !ocoop ? 'HOST' : 'YOU';
   for (let i = 0; i < 8; i++) {
-    const id = u.league * 8 + i, y = 59 + i * 13, on = u.row === i, c = T.clubEdit(e, id);
+    const id = u.league * 8 + i, y = 59 + i * 13, on = u.row === i, c = e.clubs[id];
     hitRow(6, y - 3, SW - 12, 13, on, 0);
     if (on) { bar(r, 6, y, SW - 12); label(r, '>', 14, y, C.YELLOW, 1); }
-    teamName(r, id, c.name, 28, y, on ? C.WHITE : chipOf(id));
+    label(r, c.name, 28, y, on ? C.WHITE : chipOf(id), 1);
     label(r, c.code, 160, y, on ? C.WHITE : C.CHALK, 1);
     stars(r, TEAM_CLUBS[id].stars, 206, y);
     const s = T.strength(e, id);
@@ -112,7 +91,7 @@ export function drawPick(r, u) {
   box(r, 8, 162, SW - 16, 40, null);
   kitIcon(r, cl.kit, 18, 168);
   kitIcon(r, cl.alt, 32, 168);
-  teamName(r, id, cl.name + ' (' + cl.code + ')', 52, 167, cl.kit.chip);
+  label(r, cl.name + ' (' + cl.code + ')', 52, 167, cl.kit.chip, 1);
   stars(r, cl.stars, 350, 167);
   label(r, 'STRENGTH', 52, 179, C.STEEL, 1);
   label(r, String(T.strength(e, id)), 106, 179, C.WHITE, 1);
@@ -180,7 +159,6 @@ export function drawVs(r, u, t) {
     kitIcon(r, sp.kits[side * 5 + 1], x + 8, 28);
     kitIcon(r, sp.kits[side * 5], x + 21, 28);
     label(r, c.name, x + 38, 27, sp.info[side].chip, 1);
-    if (isNation(c.id)) drawFlag(r, c.id, x + 168, 26);
     label(r, (side ? 'AWAY' : 'HOME') + ' - ' + who, x + 38, 38, side && !two ? C.PALE : C.YELLOW, 1);
     label(r, 'STRENGTH', x + 8, 50, C.STEEL, 1);
     label(r, String(sp.strengths[side]), x + 62, 50, C.WHITE, 1);
@@ -256,17 +234,9 @@ const OPT_LABEL = {
   player: 'RENAME PLAYER', reset: 'RESET TEAM',
 };
 
-// A country's squad (opened from the match-up) is to look at only: no options under the list,
-// COUNTRIES CANNOT BE EDITED in their place.
 function drawSquad(r, u) {
-  const c = u.squad, P = c.players, e = u.edits, fixed = !T.canEdit(c.id);
+  const c = u.squad, P = c.players, e = u.edits;
   frame(r, 'SQUAD - ' + c.name + ' (' + c.code + ')', 'STRENGTH ' + T.strength(e, c.id));
-  if (fixed) {
-    const fx = Math.round(CX - (18 + T.NO_EDIT.length * 6) / 2);
-    drawFlag(r, c.id, fx, 145);
-    label(r, T.NO_EDIT, fx + 18, 146, C.PALE, 1);
-    labelC(r, 'THE SQUAD AND THE LINE-UP ARE FIXED', CX, 162, C.STEEL, 1);
-  }
   const cols = [['AGE', 214], ['OVR', 244], ['PAC', 274], ['SHO', 302], ['PAS', 330], ['DEF', 358], ['GK', 386]];
   label(r, 'SLOT', 12, 23, C.STEEL, 1); label(r, 'POS', 44, 23, C.STEEL, 1); label(r, 'NAME', 70, 23, C.STEEL, 1);
   for (const [n, x] of cols) labelR(r, n, x, 23, C.STEEL);
@@ -309,8 +279,7 @@ function drawSquad(r, u) {
   hline(r, 6, 131, SW - 12, C.SLATE);
   const sel = rows[u.sel];
   let prompt = 'ENTER - MARK A PLAYER TO SWAP   ESC - BACK';
-  if (fixed) prompt = 'UP/DOWN - LOOK   ESC - BACK';
-  else if (u.renaming) prompt = 'ENTER - RENAME THIS PLAYER   ESC - CANCEL';
+  if (u.renaming) prompt = 'ENTER - RENAME THIS PLAYER   ESC - CANCEL';
   else if (u.mark >= 0) prompt = 'ENTER - SWAP WITH MARKED   ESC - UNMARK';
   else if (sel && sel.kind === 'tactic') prompt = 'LEFT/RIGHT - CHANGE TACTIC   ESC - BACK';
   else if (sel && sel.kind !== 'p') prompt = 'ENTER - SELECT   ESC - BACK';

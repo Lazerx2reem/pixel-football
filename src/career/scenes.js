@@ -26,10 +26,7 @@
 //   to: the club in a[0] { id, name, code, stars, kit, alt, chip, gkKit } (SIGNING, OFFICE); the
 //       user's own club when a[0] is no club. Not for TROPHY: there a[0] is 0 the cup, 1 the league
 //   pro: null, or { first, sur, name 'J. ROWE', look (a LOOKS entry), fw, num (9 or 5), age,
-//       goals, apps, assists (career totals), sGoals, sApps (this season) }
-//   rival: null, or the career's rival { name 'P. BLAKE', sur, look, club (shaped as `to`; null: he
-//       has none), boss (true: another club's manager), goals, apps (this season), cGoals (his
-//       career), age (a manager: these four are 0) }
+//       goals, apps, assists (career totals) }
 //   mates: up to 5 of the squad without the pro, the line-up first: { first, sur, name, look, gk }
 //   boss, agent, chair: { look } the same people all career. In a manager's career the boss is him
 //   lead: the look of the one the story is about (the pro, else the boss)
@@ -113,7 +110,7 @@ import { C } from '../palette.js';
 import { SPR, KIT, FR } from '../procgen.js';
 import { CLUBS, GK_KITS, LOOKS, kitSpec } from './data.js';
 import { roundFixtures } from './schedule.js';
-import { BOSS, SCENE_NAME, TEXT } from './story_defs.js';
+import { SCENE_NAME, TEXT } from './story_defs.js';
 import signing from './scene_signing.js';
 import office from './scene_office.js';
 import bus from './scene_bus.js';
@@ -122,7 +119,6 @@ import hat from './scene_hat.js';
 import tunnel from './scene_tunnel.js';
 import trophy from './scene_trophy.js';
 import farewell from './scene_farewell.js';
-import rival from './scene_rival.js';
 
 const W = 400, H = 225, TOP = 18, BOTTOM = 189;
 const R0 = Math.round;
@@ -765,24 +761,6 @@ function matesOf(state, c, skip) {
     return { first: p.first, sur: p.name, name: `${p.first.charAt(0)}. ${p.name}`, look: lookOf(p), gk: p.pos === 0 };
   });
 }
-// The rival as the saved story knows him: a pro's by his player id, a manager's by his club's.
-function rivalOf(state) {
-  const id = state.story ? state.story.rival : -1;
-  if (!Number.isInteger(id) || id < 0) return null;
-  if (state.mode !== 'player') {
-    // (the man is the one who began at club `id`; his club now is `rclub`: the two differ once the
-    // user has taken his job and he the user's)
-    const b = okClub(id) ? BOSS[id] : null, at = okClub(state.story.rclub) ? state.story.rclub : id;
-    return b ? { name: `${b.first.charAt(0)}. ${b.sur}`, sur: b.sur, look: lookOf(b), club: clubOf(at), boss: true, goals: 0, cGoals: 0, apps: 0, age: 0 } : null;
-  }
-  const p = state.players[id];
-  if (!p || id === state.proId) return null;
-  const s = p.s || {}, c = p.c || {};
-  return {
-    name: `${p.first.charAt(0)}. ${p.name}`, sur: p.name, look: lookOf(p), club: okClub(p.club) ? clubOf(p.club) : null, boss: false,
-    goals: s.goals || 0, cGoals: c.goals || 0, apps: s.apps || 0, age: p.age,
-  };
-}
 export function sceneCtx(state, a) {
   const uc = okClub(state.userClub) ? state.userClub : 0, seed = (state.seed | 0) >>> 1;
   const args = [0, 1, 2, 3].map(i => (a && Number.isInteger(a[i]) ? a[i] : -1));
@@ -796,10 +774,9 @@ export function sceneCtx(state, a) {
     pro: p ? {
       first: p.first, sur: p.name, name: `${p.first.charAt(0)}. ${p.name}`, look: lookOf(p), fw: p.pos === 2,
       num: p.pos === 2 ? 9 : 5, age: p.age, goals: c.goals || 0, apps: c.apps || 0, assists: c.assists || 0,
-      sGoals: (p.s && p.s.goals) || 0, sApps: (p.s && p.s.apps) || 0,
     } : null,
     mates: matesOf(state, uc, p ? state.proId : -1),
-    boss: who(101), agent: who(102), chair: who(103), opp: null, rival: rivalOf(state),
+    boss: who(101), agent: who(102), chair: who(103), opp: null,
     seasons: hist.length, titles: hist.filter(h => h.wonLeague).length, cups: hist.filter(h => h.wonCup).length,
   });
   ctx.lead = ctx.pro ? ctx.pro.look : ctx.boss.look;
@@ -815,7 +792,7 @@ export function sceneCtx(state, a) {
 
 // ---- the registry --------------------------------------------------------------------------------
 const SCENES = [];
-for (const s of [signing, office, bus, goal, hat, tunnel, trophy, farewell, rival]) SCENES[s.id] = s;
+for (const s of [signing, office, bus, goal, hat, tunnel, trophy, farewell]) SCENES[s.id] = s;
 
 export function sceneLen(id) { return SCENES[id] ? SCENES[id].len : 6; }
 export function sceneCast(id, ctx) { return SCENES[id] ? SCENES[id].cast(ctx, K).slice(0, 10) : []; }

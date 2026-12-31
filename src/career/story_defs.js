@@ -8,25 +8,14 @@
 // ---- who writes -----------------------------------------------------------------------------
 // A message's `from`. MATE is a team-mate (or, for a manager, one of his players): his id is the
 // message's first arg, a[0].
-// RIVAL is the career's rival (docs/specs/career-rival-awards.md): a pro's is a player of another
-// club, a manager's the manager of another club. His name is the world's (`w.rival`), not an arg.
 export const SENDER = {
   MUM: 0, AGENT: 1, BOSS: 2, MATE: 3, KITMAN: 4, CHAIR: 5, PHYSIO: 6, SCOUT: 7, FANS: 8, PRESS: 9,
-  RIVAL: 10,
 };
-export const SENDER_N = 11;
-// The name on the phone (MATE: the player's own name instead; RIVAL: his name, then ' - YOUR RIVAL').
+export const SENDER_N = 10;
+// The name on the phone (MATE: the player's own name instead).
 export const SENDER_NAME = [
   'MUM', 'DEV - YOUR AGENT', 'THE GAFFER', '', 'STAN - KIT MAN', 'THE CHAIRMAN', 'THE PHYSIO',
-  'THE CHIEF SCOUT', 'SUPPORTERS CLUB', 'THE GAZETTE', '',
-];
-// The eight clubs' managers, by club id (made-up people). In a manager's career the user is his own
-// club's manager and this row of it is not used. first <= 7 letters, sur <= 9; look: a LOOKS index.
-export const BOSS = [
-  { first: 'LEN', sur: 'HARGREAVE', look: 5 }, { first: 'VIC', sur: 'DELACOURT', look: 3 },
-  { first: 'RON', sur: 'PELLOW', look: 7 }, { first: 'TERRY', sur: 'OAKES', look: 1 },
-  { first: 'ENZO', sur: 'BELLANTI', look: 6 }, { first: 'DES', sur: 'QUILL', look: 0 },
-  { first: 'ARCHIE', sur: 'BRANDT', look: 2 }, { first: 'NOEL', sur: 'FAIRLEY', look: 4 },
+  'THE CHIEF SCOUT', 'SUPPORTERS CLUB', 'THE GAZETTE',
 ];
 
 // ---- what a reply does ------------------------------------------------------------------------
@@ -66,9 +55,6 @@ export const TEXT = {
   DECK: 44,          // the line under it
   BODY_LINES: 3, BODY: 44,
   CAPTION: 46,       // a scene's caption line
-  SPEECH: 26,        // a speech's own words (a row, like a reply); what the room does: SAY
-  SHELF: 34,         // an award's line on the shelf
-  NOM: 22,           // a nominee's line under his name ('19 GOALS IN 14')
 };
 
 // ---- when a catalogue entry is looked at --------------------------------------------------------
@@ -175,112 +161,21 @@ export const FACTS0 = Object.freeze({
   best: false,           // the pro was the player of the season
   offers: 0,             // offers on the table
   last: false,           // the career's last season
-
-  // ===== added for the rival and the awards (docs/specs/career-rival-awards.md) =====
-  // --- the rival. A pro's: a player of another club who plays in the pro's position, about his
-  // age. A manager's: the manager of the club nearest to his own in stars. Everything here is
-  // neutral until the rivalry begins (rivalOn), on the career's third round. ---
-  rivalOn: false,        // the rivalry has begun (true from the event it begins on)
-  rivalIntro: false,     // this is the event it begins on (always a 'round')
-  rival: -1,             // pro: the rival's player id; manager: -1. (His name: w.rival, w.rivalSur)
-  rivalClub: -1,         // his club now; a manager's: the rival manager's club. -1: he has no club
-  rivalStars: 0,         // its stars
-  rivalMate: false,      // pro: he now plays for the pro's own club
-  rivalJoined: false,    // pro: he became a team-mate since the last event (his move, or the pro's)
-  rivalMoved: false,     // pro: he changed clubs since the last event, to a club that is not the pro's
-  rivalPos: 0,           // his club's league position (0: no club)
-  rivalGap: 0,           // league points: the user's club's minus his club's (0: no club)
-  above: false,          // the user's club is above his club in the table (false: no club, or the same club)
-  vsRival: false,        // on 'round': the match was against his club (pro: and he played in it)
-  nextOpp: -1,           // the club the user plays next (-1: no fixture; on 'review': -1)
-  rivalNext: false,      // ...and it is the rival's club (never true when rivalMate)
-  derbies: 0,            // matches against his club since the rivalry began, this one included
-  derbyWins: 0,          // ...that the user's club won
-  // pro only:
-  rvAge: 0, rvOvr: 0,
-  rvGoals: 0,            // on 'round': his goals this round (in his own club's match, whoever it was against)
-  rvRating: 0,           // on 'round' with vsRival: his rating in the match, tenths (else 0)
-  rvSGoals: 0, rvSApps: 0,   // his season
-  rvCGoals: 0,           // his career goals
-  race: 0,               // the pro's season goals minus his
-  raceRat: 0,            // the pro's season average rating minus his, tenths (0 until both have 3 apps)
-  // manager only:
-  rvRes: 0,              // on 'round': the rival club's result: 1 won, -1 lost, 0 drew or did not play
-  // on 'review':
-  beatRival: false,      // pro: more goals than him this season (two defenders: the better average
-                         // rating); manager: finished above his club. false when he has no club
-  rvBoot: false,         // pro: the rival was the league's top scorer
-  rvBest: false,         // pro: the rival was the player of the season
-  rivalFinal: 0,         // his club's final position (0: no club)
-
-  // --- the month (MONTH_END: the rounds that close one) ---
-  monthEnd: false,       // on 'round': this round closed a month
-  month: 0,              // which month it was, 0..3 (its name: MONTH_NAME)
-  mApps: 0, mGoals: 0,   // pro: his matches and goals in the month
-  mRating: 0,            // pro: his average rating in the month, tenths (0: no match)
-  potm: false,           // pro: he is THE GAZETTE's player of the month (monthEnd, mApps >= 3,
-                         // mRating >= 75, and a forward also needs mGoals >= 2)
-  mPlayed: 0, mPts: 0,   // manager: the club's league matches and league points in the month
-  bossMonth: false,      // manager: he is the manager of the month (monthEnd, mPlayed >= 3,
-                         // mPts * 10 >= mPlayed * 23: 2.3 points a match)
-  monthly: 0,            // monthly awards won in the career, this one included
-  // --- milestones (the round number reached in this match, else 0) ---
-  goalMark: 0,           // pro: his career goals reached 10, 25, 50, 75 or 100 in this match
-  appMark: 0,            // pro: this was his 25th, 50th or 100th career match
-  winMark: 0,            // manager: this was his 10th, 25th or 50th win of the career
-  wins: 0,               // manager: his career wins, this one included
-  // --- the awards night, on 'review' (boot and best are above) ---
-  young: false,          // pro: he is the young player of the season
-  mots: false,           // manager: he is the manager of the season
-  noms: 0,               // awards the user himself is nominated for tonight (0..3; a manager: 0..1)
-  mine: 0,               // manager: awards won tonight by players of his club (0..3)
-  speech: false,         // the user himself won something tonight, so there is a speech to give
 });
 
-// ---- the months ---------------------------------------------------------------------------------
-// A month ends after these rounds (0-based, of the 17). The cup rounds count for a pro's apps,
-// goals and rating; a manager's month counts league matches only.
-export const MONTH_END = [3, 8, 12, 16];
-export const MONTH_NAME = ['SEPTEMBER', 'NOVEMBER', 'FEBRUARY', 'MAY'];
-
-// ---- awards (the shelf on the phone, the awards night) --------------------------------------------
-// Saved ids. The shelf keeps [kind, season, round, a]: `a` is the kind's own number (below).
-export const AWARD = {
-  POTM: 1,       // a pro's player of the month. a: the month 0..3
-  MOTM: 2,       // manager of the month. a: the month
-  BOOT: 3,       // the golden boot, his own (a pro). a: his goals
-  BEST: 4,       // player of the season, his own (a pro). a: his average rating, tenths
-  YOUNG: 5,      // young player of the season, his own (a pro). a: his average rating, tenths
-  MOTS: 6,       // manager of the season. a: the final position
-  BALL: 7,       // a hat-trick's match ball (a pro). a: the opponent's club id
-  GOALS: 8,      // career goals (a pro). a: 10, 25, 50, 75 or 100
-  APPS: 9,       // career matches (a pro). a: 25, 50 or 100
-  WINS: 10,      // career wins (a manager). a: 10, 25 or 50
-  LEAGUE: 11,    // the league title. a: the points
-  CUP: 12,       // the cup. a: the beaten finalist's club id
-};
-export const AWARD_N = 13;
-export const SHELF_MAX = 40;
-// The awards night's categories, in the order they are given out.
-export const NIGHT_CATS = [AWARD.BOOT, AWARD.YOUNG, AWARD.MOTS, AWARD.BEST];
-// Seconds: the opening, the nominees before the envelope, the envelope before the winner.
-export const NIGHT = { OPEN: 2.6, NOMS: 3.2, ROLL: 1.8 };
-
 // ---- scenes (each plays once, except SIGNING and OFFICE: once per club) ----------------------------
-export const SCENE = { SIGNING: 1, OFFICE: 2, BUS: 3, GOAL: 4, HAT: 5, TUNNEL: 6, TROPHY: 7, FAREWELL: 8, RIVAL: 9 };
-export const SCENE_N = 10;            // ids are 1..SCENE_N - 1
-export const SCENE_NAME = ['', 'signing', 'office', 'bus', 'goal', 'hat', 'tunnel', 'trophy', 'farewell', 'rival'];
+export const SCENE = { SIGNING: 1, OFFICE: 2, BUS: 3, GOAL: 4, HAT: 5, TUNNEL: 6, TROPHY: 7, FAREWELL: 8 };
+export const SCENE_N = 9;             // ids are 1..SCENE_N - 1
+export const SCENE_NAME = ['', 'signing', 'office', 'bus', 'goal', 'hat', 'tunnel', 'trophy', 'farewell'];
 
 // ---- front pages: the picture a page asks for (src/career/page_draw.js draws each) ------------------
-// RIVALS: the two of them head to head (the page's ctx.rival has the other one). AWARD: an award on
-// its stand, in the spotlight.
-export const PHOTO = { CELEBRATE: 1, TROPHY: 2, SIGNING: 3, DEJECTED: 4, BALL: 5, HANDSHAKE: 6, CROWD: 7, RIVALS: 8, AWARD: 9 };
-export const PHOTO_N = 10;
+export const PHOTO = { CELEBRATE: 1, TROPHY: 2, SIGNING: 3, DEJECTED: 4, BALL: 5, HANDSHAKE: 6, CROWD: 7 };
+export const PHOTO_N = 8;
 
 // ---- limits of the saved lists ------------------------------------------------------------------------
 export const INBOX_MAX = 30;          // messages kept (the oldest drop off)
 export const BOOK_MAX = 24;           // front pages kept in the scrapbook
-export const QUEUE_MAX = 6;           // scenes / pages / an awards night waiting to be shown
+export const QUEUE_MAX = 4;           // scenes / pages waiting to be shown
 export const ARGS = 4;                // ints stored with a message / page / scene (-1: unused)
 export const ARG_MAX = 9999;
 export const ID_MAX = 999;            // message ids 1..999; page kinds 1..99

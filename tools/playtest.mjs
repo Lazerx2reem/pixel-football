@@ -581,13 +581,13 @@ try {
       const fouled = __pf.forceFoul(false, 1);
       let g = 0, mid = 0;
       while (m.bench.made[0] === 0 && m.state !== ST.FULLTIME && g++ < 2000) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
-      const spec = __pf.app.teamSpec, kit = spec.benchKits[p.sheet - 10] || null;   // (null: the sub was not made - the check fails, the suite goes on)
+      const spec = __pf.app.teamSpec, kit = spec.benchKits[p.sheet - 10];
       const ctx = __pf.atlasCanvas.getContext('2d'), K = __pf.KIT, c = K.cell[p.sheet];
       const d = ctx.getImageData(K.x[p.sheet], K.y[p.sheet], 12 * c, 3 * c).data;
       const { PAL_U8 } = await import('./src/palette.js');
-      const s = kit !== null ? kit.shirt : -1;
+      const s = kit.shirt;
       let px = 0;
-      for (let j = 0; s >= 0 && j < d.length; j += 4) if (d[j + 3] === 255 && d[j] === PAL_U8[s * 3] && d[j + 1] === PAL_U8[s * 3 + 1] && d[j + 2] === PAL_U8[s * 3 + 2]) px++;
+      for (let j = 0; j < d.length; j += 4) if (d[j + 3] === 255 && d[j] === PAL_U8[s * 3] && d[j + 1] === PAL_U8[s * 3 + 1] && d[j + 2] === PAL_U8[s * 3 + 2]) px++;
       __pf.scene.snap(m, p);
       const L = __pf.layout();
       return { fouled, made: m.bench.made[0], same: m.players[4] === p, sheet: p.sheet, name: m.pname[4], sta: p.sta, state: m.state, px,
@@ -599,11 +599,9 @@ try {
       `${JSON.stringify(Object.assign({}, sub, { text: sub.text.slice(0, 120) }))}`);
   }
   // The stamina bar (6.6a) over the human's selected player: full at the start, shorter after
-  // a long sprint (K held, sim ticks run straight off until he is down to 0.97 or 120 s have gone;
-  // auto-switch off until the bar has been read, so the selection stays on the one who sprints:
-  // put back straight after the sprint, the play of the next moment could move it to a fresher
-  // player before the bar was looked at), its fill the player's stamina. (0.97: about 35 s of sprinting at STAMINA.sprint 0.0010, as 0.95 was at the
-  // faster drain before it.)
+  // a long sprint (K held, sim ticks run straight off until he is down to 0.95 or 120 s have gone;
+  // auto-switch off meanwhile, so the selection stays on the one who sprints), its fill the
+  // player's stamina.
   {
     const bar = () => page.evaluate(() => {
       const m = __pf.match, t = m.teams[0], p = t.players[t.selected], L = __pf.layout();
@@ -616,7 +614,7 @@ try {
       const dn = __pf.input.down, m = __pf.match, t = m.teams[0], as = t.autoSwitch;
       t.autoSwitch = false;
       let low = 1, i = 0;
-      for (; i < 7200 && t.players[t.selected].sta > 0.97; i++) {
+      for (; i < 7200 && t.players[t.selected].sta > 0.95; i++) {
         dn[10] = 1;                                           // K: sprint
         dn[3] = ((i / 90) | 0) % 2 === 0 ? 1 : 0; dn[1] = 1 - dn[3];   // D / A in turn
         if (m.state === __pf.ST.HALFTIME) m.skip = true;
@@ -624,14 +622,14 @@ try {
         for (const q of t.players) if (!q.keeper && q.sta < low) low = q.sta;
       }
       dn[10] = 0; dn[3] = 0; dn[1] = 0;
-      return { low, ticks: i, as };
+      t.autoSwitch = as;
+      return { low, ticks: i };
     });
     await sleep(100);
     const b1 = await bar();
     await page.screenshot({ path: resolve(OUT, '05d-stamina-bar.png') });
-    await page.evaluate((as) => { __pf.match.teams[0].autoSwitch = as; }, run.as);
     check('stamina bar: one, over the selected player; full at the start, shorter after a long sprint, its fill the stamina',
-      b0.n === 1 && b0.fill === 7 && b1.n === 1 && b1.fill === b1.want && b1.fill <= 6 && b1.sta < 0.975,
+      b0.n === 1 && b0.fill === 7 && b1.n === 1 && b1.fill === b1.want && b1.fill <= 5 && b1.sta < 0.955,
       `start ${JSON.stringify(b0)}, after ${JSON.stringify(b1)} (${run.ticks} ticks), lowest outfielder ${run.low.toFixed(3)}`);
   }
   // 50-50 feedback (prio item 3, src/possession.js). The tracker on this match, the ball and the
@@ -683,10 +681,6 @@ try {
       let g = 0; while (m.state !== ST.PLAY && g++ < 900) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
       const t = m.teams[0], A = t.players[t.selected], O = m.teams[1].players[3];
       A.x = A.px = 260; A.y = A.py = 190; O.x = O.px = 300; O.y = O.py = 196;
-      // (nobody else near: the tracker's check above left the human side's second forward a step
-      // from where O stands now, and when he is not the selected player he tackles O at once: no
-      // frame ever shows O with the ball. Which player is selected here depends on the play before.)
-      for (const q of m.players) if (q !== A && q !== O) { q.x = q.px = 100 + q.gi * 30; q.y = q.py = 80; }
       for (const q of m.players) q.kickCd = 1;
       takeBall(m, A);
       __pf.drive(3, F);
