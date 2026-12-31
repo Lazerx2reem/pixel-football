@@ -19,6 +19,11 @@ import { encode, decode, SAVE_KEY } from '../src/career/save.js';
 import { C } from '../src/palette.js';
 import { createMatch, stepMatch, makeInputSlot } from '../src/sim/match.js';
 import { ST } from '../src/sim/defs.js';
+import * as STORY from '../src/career/story.js';
+
+// These checks are about the CONTROL row: the story's scenes (a new career opens on one, the first
+// KICK OFF plays THE BUS) are left out here; tools/story_ui_test.mjs covers them.
+const NO_BEATS = Object.assign({}, STORY, { nextBeat: () => null, preMatch: () => null });
 
 let failed = 0, n = 0;
 const check = (name, ok, d) => { n++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${d ? '  - ' + d : ''}`); };
@@ -54,7 +59,7 @@ for (const [seed, pos, name] of [[9191, 2, 'TESTER'], [9192, 1, 'ABCDEFGHI']]) {
   delete old.pro.team;                  // a save from before the choice
   store.clear();
   store.set(SAVE_KEY, JSON.stringify(old));
-  const ui = createCareerUi({ input, sfx: null, storage });
+  const ui = createCareerUi({ input, sfx: null, storage, story: NO_BEATS });
   ui.open();
   frame(ui);
   frame(ui, UI.OK);                     // CONTINUE
@@ -105,7 +110,7 @@ for (const [seed, pos, name] of [[9191, 2, 'TESTER'], [9192, 1, 'ABCDEFGHI']]) {
   const st = F.newCareer({ seed: 77, mode: 'manager', difficulty: 1, club: 3 });
   store.clear();
   store.set(SAVE_KEY, encode(st));
-  const ui = createCareerUi({ input, sfx: null, storage });
+  const ui = createCareerUi({ input, sfx: null, storage, story: NO_BEATS });
   ui.open(); frame(ui); frame(ui, UI.OK);
   frame(ui, UI.OK);
   let f = frame(ui);
@@ -121,7 +126,7 @@ for (const [seed, pos, name] of [[9191, 2, 'TESTER'], [9192, 1, 'ABCDEFGHI']]) {
 // the wizard's PRO card
 {
   store.clear();
-  const ui = createCareerUi({ input, sfx: null, storage });
+  const ui = createCareerUi({ input, sfx: null, storage, story: NO_BEATS });
   ui.open(); frame(ui);
   let f = frame(ui, UI.OK);             // NEW CAREER (no save: first row)
   f = frame(ui);

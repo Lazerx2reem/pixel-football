@@ -1,6 +1,7 @@
 // Career mode: save slot (spec 5.9). Pure; never logs; decode never throws.
 // Format v2 (Phase 4: injuries, bans, contracts, the academy). A v1 save is upgraded on load:
 // the new fields get their defaults BEFORE the strict check (no rng use), then v = 2.
+// A save from before the story (docs/specs/career-story.md) gets an empty one the same way.
 //
 // API:
 //   SAVE_KEY = 'floodlight-fives.career.v1'   (the key stays; the stored object's v is 2)
@@ -20,6 +21,10 @@ import { XP_PER_POINT } from './model.js';
 import { leagueFromSeats, computeTable, tieWinner, roundFixtures } from './schedule.js';
 import { MONEY_MAX, NEWS_MAX, NEWS_LEN, REPORT_NEWS_MAX, validSurname } from './flow.js';
 import { EXTRAS, initialCon } from './extras.js';
+import { ensure, DUE_MAX, HELD_ROUNDS, RUN_MAX } from './story.js';
+import {
+  SCENE_N, SCENE, FX_LIMIT, XP_CAP, INBOX_MAX, BOOK_MAX, QUEUE_MAX, ARGS, ARG_MAX, ID_MAX, PAGE_MAX,
+} from './story_defs.js';
 
 export const SAVE_KEY = 'floodlight-fives.career.v1';
 export const UNSEEN_KEY = 'floodlight-fives.career.unseen';
@@ -52,6 +57,7 @@ export function decode(text) {
     if (typeof text !== 'string' || text.length > 4000000) return null;
     const s = JSON.parse(text);
     if (isObj(s) && s.v === 1) upgradeV1(s);
+    if (isObj(s) && !Object.prototype.hasOwnProperty.call(s, 'story')) ensure(s);
     check(s);
     s.table = computeTable(s.results);
     return s;
@@ -87,10 +93,10 @@ const RAT = 99999;
 
 const TOP = ['v', 'seed', 'rng', 'mode', 'difficulty', 'season', 'round', 'phase', 'live', 'window',
   'userClub', 'proId', 'clubs', 'players', 'freeAgents', 'seats', 'league', 'cup', 'results', 'table',
-  'bids', 'offers', 'objective', 'news', 'history', 'review', 'pro', 'report', 'autoRotate', 'ledger', 'academy'];
+  'bids', 'offers', 'objective', 'news', 'history', 'review', 'pro', 'report', 'autoRotate', 'ledger', 'academy', 'story'];
 const PKEYS = ['id', 'first', 'name', 'age', 'pos', 'pac', 'sho', 'pas', 'def', 'gk', 'pot', 'look',
   'fit', 'club', 's', 'c', 'val', 'inj', 'ban', 'book', 'con'];
-const TOP_V1 = TOP.filter(k => k !== 'academy');
+const TOP_V1 = TOP.filter(k => k !== 'academy' && k !== 'story');
 const PKEYS_V1 = PKEYS.slice(0, 17);
 const REVIEW_KEYS = ['dev', 'retired', 'prize', 'budgetDelta', 'bonusPoints', 'awards',
   'budgetStart', 'gate', 'transfersIn', 'transfersOut', 'renewals'];
@@ -379,6 +385,63 @@ function check(s) {
 
   // report
   if (s.report !== null) checkReport(s.report, np);
+
+  checkStory(s.story, s);
+}
+
+// The story (story.js has the shape): ints only, every list bounded.
+function checkStory(t, s) {
+  obj(t, ['v', 'msgs', 'sent', 'year', 'pages', 'pyear', 'due', 'seen', 'beats', 'book', 'last', 'plast', 'pn', 'xp', 'money', 'run', 'played']);
+  need(t.v === 1);
+  const args = a => { arr(a, ARGS, ARGS); for (const v of a) int(v, -1, ARG_MAX); };
+  const when = (season, round) => { int(season, 1, s.season); int(round, 0, ROUNDS - 1); };
+  const ids = (list, max) => { arr(list, 0, max); list.forEach((v, i) => { int(v, 1, max); need(list.indexOf(v) === i); }); };
+  ids(t.sent, ID_MAX); ids(t.year, ID_MAX); ids(t.pages, PAGE_MAX); ids(t.pyear, PAGE_MAX);
+  arr(t.msgs, 0, INBOX_MAX);
+  for (const m of t.msgs) {
+    obj(m, ['id', 's', 'r', 'a', 'pick', 'st', 'n', 'bet']);
+    int(m.id, 1, ID_MAX); when(m.s, m.r); args(m.a);
+    int(m.pick, -1, 1); int(m.st, 0, 3); int(m.n, 0, 1);
+    need((m.pick >= 0) === (m.st === 1));                       // a reply picked: answered
+    arr(m.bet, 0, 7);
+    if (m.bet.length === 0) continue;
+    need(m.bet.length === 7 && m.st === 1);
+    const [state, left, have, k1, n1, k2, n2] = m.bet;
+    int(state, 0, 2); int(left, state === 0 ? 1 : 0, 5); int(have, 0, RUN_MAX);
+    for (const [k, n] of [[k1, n1], [k2, n2]]) {
+      int(k, 0, 4);
+      if (k === 0) need(n === 0); else int(n, Math.min(0, FX_LIMIT[k][0]), FX_LIMIT[k][1]);
+      if (state === 0) need(k === 0);
+    }
+  }
+  arr(t.due, 0, DUE_MAX);
+  for (const d of t.due) {
+    arr(d, ARGS + 3, ARGS + 3);
+    int(d[0], 1, ID_MAX); args(d.slice(2, 2 + ARGS)); int(d[ARGS + 2], 0, 1);
+    int(d[1], 0, d[ARGS + 2] ? HELD_ROUNDS : 6);
+  }
+  arr(t.seen, SCENE_N, SCENE_N);
+  t.seen.forEach((v, id) => int(v, 0, id === 0 ? 0 : id === SCENE.SIGNING || id === SCENE.OFFICE ? 255 : id === SCENE.TROPHY ? 3 : 1));
+  arr(t.beats, 0, QUEUE_MAX);
+  for (const b of t.beats) {
+    arr(b, ARGS + 4, ARGS + 4);
+    int(b[0], 1, 2); int(b[1], 1, b[0] === 1 ? SCENE_N - 1 : PAGE_MAX);
+    args(b.slice(2, 2 + ARGS)); when(b[ARGS + 2], b[ARGS + 3]);
+  }
+  arr(t.book, 0, BOOK_MAX);
+  for (const b of t.book) {
+    arr(b, ARGS + 3, ARGS + 3);
+    int(b[0], 1, PAGE_MAX); args(b.slice(1, 1 + ARGS)); when(b[ARGS + 1], b[ARGS + 2]);
+  }
+  const clock = SEASONS * ROUNDS;
+  int(t.last, -1, clock); int(t.plast, -1, clock); int(t.pn, 0, PAGE_MAX);
+  int(t.xp, 0, XP_CAP);
+  // the phone's share of the season's gate money and fees (a manager's; a pro's phone moves none)
+  arr(t.money, 2, 2);
+  int(t.money[0], 0, s.mode === 'manager' ? s.ledger.gate : 0);
+  int(t.money[1], 0, s.mode === 'manager' ? s.ledger.fees : 0);
+  arr(t.run, 6, 6); for (const v of t.run) int(v, 0, RUN_MAX);
+  int(t.played, 0, 1);
 }
 
 function checkReport(r, np) {

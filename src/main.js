@@ -135,7 +135,7 @@ async function boot() {
   const touch = new Touch(canvas, input, renderer);
   let storage = null;
   try { storage = window.localStorage; } catch (e) { storage = null; }
-  const careerUi = createCareerUi({ input, sfx, storage });   // does nothing until opened
+  const careerUi = createCareerUi({ input, sfx, storage, paint: paintScene });   // does nothing until opened
   const teamsUi = createTeamsUi({ input, sfx, storage, target: window });   // same
   const cupUi = createTournamentUi({ input, sfx, storage });                // same (SUMMER CUP)
   const trainingUi = createTrainingUi({ input, sfx, storage });             // same (EXTRAS -> TRAINING)
@@ -626,6 +626,16 @@ async function boot() {
     kickoff(app.match);
     scene.snap(app.match, focusOf(app.match));
     T[ACC] = 0;
+  }
+
+  // A career story scene's cast on the player sheets (career/story_ui.js). They count as painted
+  // kits of no club: the title puts the default ones back and the next match, whatever its mode,
+  // paints its own.
+  function paintScene(specs) {
+    paintKits(atlasCanvas, specs);
+    renderer.updateTexture(atlas, atlasCanvas);
+    kitsPainted = true;
+    app.teamSpec = null;
   }
 
   // A career fixture (spec from the career UI, which has set state.live and saved).

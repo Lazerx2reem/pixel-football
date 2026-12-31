@@ -1571,7 +1571,7 @@ function toV1(state) {
   o.v = 1;
   for (const p of o.players) { delete p.inj; delete p.ban; delete p.book; delete p.con; }
   delete o.ledger.fees; delete o.ledger.academy;
-  delete o.academy;
+  delete o.academy; delete o.story;
   if (o.review) delete o.review.renewals;
   return o;
 }

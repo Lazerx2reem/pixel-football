@@ -127,8 +127,40 @@ function makeRun(page, tag) {
       await sleep(ms);
     }
   };
+  // The story's scenes and front pages (docs/specs/career-story.md) are shown only in the block
+  // that turns them on (R.beats(true)): every other block walks the menus without them, with the
+  // story itself (the phone, state.story) left on. A page load puts the choice back.
+  R.beatsOn = false;
+  R.beats = async (on) => {
+    R.beatsOn = on;
+    await page.evaluate((on) => {
+      const u = __pf.career.ui;
+      if (!window.__storyReal) window.__storyReal = u.S;
+      u.S = on ? window.__storyReal : Object.assign({}, window.__storyReal, { nextBeat: () => null, preMatch: () => null });
+    }, on);
+  };
   R.boot = async () => {
     await page.waitForFunction(() => window.__pf && window.__pf.app.frames > 2, null, { timeout: 15000 });
+    await R.beats(R.beatsOn);
+  };
+  // Scenes and front pages on the way to a screen: each is checked (palette, layout) a moment in
+  // and left with OK. Returns whether the screen was reached; R.beatsSeen lists what was shown.
+  R.beatsSeen = [];
+  R.passBeats = async (want) => {
+    for (let i = 0; i < 8; i++) {
+      await page.waitForFunction((w) => __pf.app.screen === 1 || (__pf.app.screen === 2 && !__pf.career.ui.pending && ['scene', 'page', w].includes(__pf.career.screen)),
+        want, { timeout: 8000 }).catch(() => {});
+      const b = await page.evaluate(() => {
+        const u = __pf.career.ui, s = __pf.app.screen === 2 ? __pf.career.screen : '';
+        return s === 'scene' && u.sc ? 'scene-' + u.sc.id : s === 'page' && u.pg ? 'page-' + u.pg.page.k : '';
+      });
+      if (!b) break;
+      await sleep(900);                                  // past the moment a beat cannot be left
+      await R.pal(b);
+      R.beatsSeen.push(b);
+      await R.press('Enter', 1, 150);
+    }
+    return want === 'match' ? page.evaluate(() => __pf.app.screen === 1) : R.waitScreen(want);
   };
   R.screen = () => page.evaluate(() => ({ app: __pf.app.screen, career: __pf.career.screen, paused: __pf.app.paused, mode: __pf.app.mode }));
   R.waitScreen = async (s, timeout = 8000) => {
@@ -205,7 +237,7 @@ function makeRun(page, tag) {
       await R.press('Enter', 1, 120);
       if (palLabel && i === 0 && pages === 2) await R.pal(palLabel + '-p2');
     }
-    return R.waitScreen('hub');
+    return R.beatsOn ? R.passBeats('hub') : R.waitScreen('hub');
   };
   // Match-start checks + kits painted with the club colours.
   R.matchStarted = () => page.evaluate(async (key) => {
@@ -442,6 +474,7 @@ async function runSuite(browser, run, late) {
     await R.pal(`prematch-${label}`);
     await R.waitGuard();
     await R.press('Enter', 1, 150);
+    if (R.beatsOn) await R.passBeats('match');           // (THE BUS, THE TUNNEL)
     await page.waitForFunction(() => __pf.app.screen === 1, null, { timeout: 5000 }).catch(() => {});
     const s = await R.matchStarted();
     return { pm, s };
@@ -756,21 +789,74 @@ async function runSuite(browser, run, late) {
     await R.pal('wiz-proclub');
     await R.press('Enter'); ok = ok && await R.waitScreen('wiz-confirm');
     await R.pal('wiz-confirm-pro');
-    await R.press('Enter'); ok = ok && await R.waitScreen('hub');
+    // The story from here to the end of this block: THE SIGNING opens the career.
+    await R.beats(true);
+    R.beatsSeen.length = 0;
+    await R.press('Enter');
+    const signed = await R.passBeats('hub');
+    ok = ok && signed;
     const s = JSON.parse(await R.stateJson());
     const pro = s.players[s.proId];
+    {
+      const sv = await R.saved();
+      R.check('story: a new pro career opens on THE SIGNING (scene 1), then the hub; shown once and saved so',
+        signed && R.beatsSeen.join() === 'scene-1' && s.story.beats.length === 0 && s.story.seen[1] === 1 << s.userClub && sv !== null && JSON.stringify(sv.story) === JSON.stringify(s.story),
+        `shown ${R.beatsSeen.join(',') || 'nothing'}, beats waiting ${s.story.beats.length}, seen ${s.story.seen.join('')}`);
+    }
     R.check('pro career created: name ZO HILL-Y, weak club, text mode off after the name step',
       ok && !textOff && s.mode === 'player' && pro && pro.name === 'ZO HILL-Y' && s.clubs[s.userClub].lineup.includes(s.proId),
       `club ${s.userClub}, pro ${pro ? pro.first + ' ' + pro.name : 'none'}, text mode after ${textOff}`);
     await R.pal('hub-pro');
+    // The phone: the hub's row, the list, a message, a reply, the scrapbook.
+    {
+      const hub = await page.evaluate(() => ({ ids: __pf.career.ui.hubItems.map((x) => x.id), unread: __pf.career.ui.unread, n: __pf.career.state.story.msgs.length }));
+      await R.hubGo('phone');
+      const ph = await R.waitScreen('phone');
+      await R.pal('phone');
+      let msg = false, sent = null, back = false;
+      if (hub.n > 0) {
+        await R.press('Enter');
+        msg = await R.waitScreen('msg');
+        await R.pal('msg');
+        const v = await page.evaluate(() => { const u = __pf.career.ui, v = u.ph.list.find((x) => x.i === u.ph.i); return v ? { open: v.open, replies: v.replies.length, unread: __pf.career.ui.unread } : null; });
+        if (v && v.open && v.replies === 2) {
+          await R.waitGuard();
+          await R.press('Enter');
+          await sleep(120);
+          await R.pal('msg-answered');
+          sent = await page.evaluate((k) => {
+            const m = __pf.career.state.story.msgs, last = m[m.length - 1], sv = JSON.parse(localStorage.getItem(k));
+            return { pick: last.pick, st: last.st, saved: JSON.stringify(sv.story) === JSON.stringify(__pf.career.state.story), screen: __pf.career.screen };
+          }, SAVE_KEY);
+        }
+        await R.waitGuard();
+        await R.press('Escape');
+        back = await R.waitScreen('phone');
+      }
+      await R.press('ArrowRight');
+      const tab = await page.evaluate(() => __pf.career.ui.ph.tab);
+      await R.pal('scrapbook');
+      await R.press('Escape');
+      const home = await R.waitScreen('hub');
+      R.check('story: the hub has a PHONE row; the phone lists the messages, one opens, a reply is sent and saved, the scrapbook tab, back to the hub',
+        hub.ids.includes('phone') && ph && tab === 1 && home && (hub.n === 0 || (msg && back && (sent === null || (sent.pick === 0 && sent.st === 1 && sent.saved && sent.screen === 'msg')))),
+        `rows ${hub.ids.join(',')}; messages ${hub.n}, unread ${hub.unread}; reply ${sent ? JSON.stringify(sent) : 'none to send'}`);
+    }
     await R.hubGo('pro');
     const proScr = await R.waitScreen('pro');
     await R.pal('pro');
     await R.press('Escape');
     R.check('MY PRO screen opens and returns', proScr && await R.waitScreen('hub'));
 
-    // Pro match: lock, call for pass, kits, keepFocus.
+    // Pro match: lock, call for pass, kits, keepFocus. THE BUS plays before it: the scene paints
+    // its own cast into the kit sheets, and the match must paint its two clubs over that.
+    R.beatsSeen.length = 0;
     const { pm, s: ms } = await playFixture('pro');
+    {
+      const st = await page.evaluate(() => __pf.career.state.story);
+      R.check('story: THE BUS (scene 3) plays between KICK OFF and the first match, once', R.beatsSeen.join() === 'scene-3' && st.seen[3] === 1 && ms.appScreen === 1,
+        `shown ${R.beatsSeen.join(',') || 'nothing'}, seen ${st.seen.join('')}, in the match ${ms.appScreen === 1}`);
+    }
     const proSlotOk = ms.lock[ms.side] >= 0 && ms.pids[ms.side * 5 + ms.lock[ms.side]] === s.proId;
     R.check('pro match starts: lock on the pro, keepFocus true, kits painted with club shirts',
       pm && ms.appScreen === 1 && ms.ctrlOk && proSlotOk && ms.teamLock === ms.lock[ms.side] && ms.oppLock === -1 && ms.keepFocus === true && ms.sheets.every((n) => n > 0),
@@ -863,7 +949,14 @@ async function runSuite(browser, run, late) {
     const rep = await R.waitScreen('report');
     const k2 = await page.evaluate(() => ({ keep: __pf.scene.keepFocus, xp: __pf.career.state.report.xp }));
     R.check('pro match over: report, keepFocus false after', rep && k2.keep === false, `keepFocus ${k2.keep}, xp +${k2.xp}`);
-    await R.reportToHub('report-pro');
+    R.beatsSeen.length = 0;
+    const hubAfter = await R.reportToHub('report-pro');
+    {
+      const st = await page.evaluate(() => __pf.career.state.story);
+      R.check('story: after the report every scene and front page the match brought is shown, then the hub; none left waiting',
+        hubAfter && st.beats.length === 0 && st.played === 1, `shown ${R.beatsSeen.join(',') || 'nothing'}; messages ${st.msgs.length}, pages kept ${st.book.length}`);
+    }
+    await R.beats(false);
     await R.hubGo('save');
     await sleep(150);
     const h = await R.hashes();

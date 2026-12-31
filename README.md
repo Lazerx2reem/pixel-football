@@ -576,7 +576,28 @@ automatically after every change; CONTINUE picks it up, NEW CAREER replaces it.
   their potential shown as stars. Promote one onto a 3-season contract, or none. **ACADEMY**
   in the hub upgrades it (level 2 for $150K, level 3 for $300K) for better prospects from
   the next intake. The season review shows renewals and academy spending with the rest of
-  the season's money.
+  the season's money. Money a manager's phone replies moved has its own row there, THE
+  PHONE.
+- **The phone.** After about one round in two or three a message arrives: **PHONE** in the
+  hub shows `n NEW`. A pro hears from Mum, his agent, the gaffer, team-mates, Stan the kit
+  man, the fans and the press; a manager from the chairman, the fans, the physio, the
+  press, a scout and his own players. Each is written from what just happened (a debut, a
+  hat-trick, a drought, a thrashing, a cup run, a tired squad) and has two replies.
+  Replies have small effects, shown before you send one: a pro's XP (at most 30 a season
+  from the phone) and cash, a manager's budget and squad fitness. Some replies are a bet
+  on the next few matches (`BET: 2 GOALS IN 3`), and some bring an answer a few rounds
+  later. A message can be answered until the next round is played; the big days (a debut,
+  a trophy, a move) always bring one. The phone never changes a result: the same career
+  gives the same scores with or without it.
+- **Scenes.** Eight short pixel scenes mark the big days, each about ten seconds and each
+  shown once: the signing (a pro's new club), the first day in the office (a manager's),
+  the bus to the first match, the first goal, the first hat-trick, the tunnel before a cup
+  final, the trophy lift (the cup, and the league) and the farewell after the last season.
+  They use the game's own players and kits. `Enter` or `Esc` skips one. A quick sim never
+  plays a scene about a match (the bus, the goal, the hat-trick, the tunnel).
+- **Front pages.** The big days also make the front page of THE GAZETTE (a debut, a
+  hat-trick, a cup upset, a final, a title, a move, the last day of a career): a few a
+  season at most. Every page is kept in the **SCRAPBOOK** tab of the phone (the last 24).
 - **Five seasons.** The career ends after season 5 with a summary and a legacy grade
   (S, A, B, C, D). The grade weighs finishes against expectations and trophies by how
   small the club was: a title with a 1-star club is worth far more than one with a
@@ -957,6 +978,16 @@ src/
     save.js      localStorage save (format v2; v1 saves are upgraded) with a strict validator
     ui.js        career screens' input and navigation
     screens.js   career screens' drawing
+    story.js     the career story's engine: what arrives on the phone, replies, bets, which
+                 scene and front page a round brings (pure; never draws from the career's
+                 random stream)
+    story_defs.js   its contract: senders, effects and their limits, text budgets, the facts
+                 a message can be fired by
+    msgs_pro_a.js, msgs_pro_b.js, msgs_mgr.js   the messages (a pro's, a manager's)
+    pages.js, page_draw.js   the front pages of THE GAZETTE and their drawing
+    scenes.js, scene_*.js    the milestone scenes: the shared drawing kit, one file a scene
+    story_ui.js, story_screens.js   the phone, a message, a front page and a scene: input
+                 and drawing
   teams/         club teams for 1 player / 2 players
     data.js      the 16 clubs, two leagues, kits and fixed squads
     teams.js     the user's edits (names, codes, line-ups, tactics), saving, match setup
@@ -1081,6 +1112,9 @@ npm run test:engine              # engine career hooks, auto-switch, shoot-outs,
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
 npm run test:career-control      # a pro's CONTROL choice on the screens (own player / whole team), in Node
+npm run lint:story               # the career story's messages and front pages against their contract
+npm run test:story               # the career story's engine (the phone, bets, scenes, front pages), about a minute
+npm run test:story-ui            # the phone and the scenes on the screens, in Node
 npm run calibrate                # career model bands, about 30 seconds on 10 cores
 npm run measure:career           # 3-season manager careers with and without injuries/bans (no bands), about 5 minutes on 10 cores
 npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seconds on 10 cores (--vs-cpu: fatigue and tactics on)

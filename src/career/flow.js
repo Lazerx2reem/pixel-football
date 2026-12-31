@@ -48,6 +48,7 @@ import {
   EXTRAS, INJ_WEIGHTS, ACADEMY_POT, injuryChance, unavailable, outFor, initialCon, renewFee,
   academyCost,
 } from './extras.js';
+import * as STORY from './story.js';
 
 export const MONEY_MAX = 9999999;
 export const NEWS_MAX = 40;
@@ -507,7 +508,7 @@ function blankState(seed, mode, difficulty, club) {
     cup: { qf: [], sf: [null, null], f: null }, results: [], table: emptyTable(),
     bids: [], offers: [], objective: null, news: [], history: [], review: null, pro: null, report: null,
     ledger: { start: 0, gate: 0, tin: 0, tout: 0, fees: 0, academy: 0 },
-    academy: { level: 1, prospects: [] },
+    academy: { level: 1, prospects: [] }, story: STORY.blank(),
   };
 }
 
@@ -556,6 +557,7 @@ export function newCareer(opts) {
     }
     startSeason(state, rng);
   });
+  STORY.onStart(state);
   return state;
 }
 
@@ -1120,6 +1122,7 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
   closeWindowR(state, rng);
   rotate(state);
   const round = state.round, kind = ROUND_KIND[round], P = state.players, uc = state.userClub;
+  const posWas = positionOf(state, uc);
   const spec = matchSpec(state);
   const fx = roundFixtures(state, round);
   const specs = fx.map((f, fi) => (spec && spec.fi === fi ? spec : buildSpec(state, fi, f, -1)));
@@ -1243,7 +1246,10 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
     }
     if (kind === 'F' && res.length && res[0].h !== uc && res[0].a !== uc) addNews(state, `${CLUBS[tieWinner(res[0])].code} WIN THE CUP`, news);
   }
+  const injWas = P.map(p => p.inj);
   injuriesAndBans(state, rng, specs, who, fit0, tackles, news);
+  // (each injury counted down a round first: longer than that is a new one)
+  const hurt = state.clubs[uc].squad.find(pid => P[pid].inj > Math.max(0, injWas[pid] - 1));
   // recovery, pro wage, CPU line-ups
   for (const p of P) {
     if (p.club === -2) continue;
@@ -1258,7 +1264,9 @@ function playRoundR(state, played, rng, simFrom, asPlayed, playedPens) {
   state.report = report;
   state.round++;
   if (state.round === 8) openWindowR(state, rng);
-  if (state.round === ROUNDS) endSeasonR(state, rng);
+  // the story reads the round before the season's end ages the players and settles the money
+  STORY.onRound(state, report, { posWas, hurt: hurt === undefined ? -1 : hurt });
+  if (state.round === ROUNDS) { endSeasonR(state, rng); STORY.onReview(state); }
   return report;
 }
 
@@ -1362,6 +1370,7 @@ function cupRoundOf(state, c) {
 export function endSeason(state) {
   if (state.phase !== 'season' || state.round !== ROUNDS) return false;
   withRng(state, rng => endSeasonR(state, rng));
+  STORY.onReview(state);
   return true;
 }
 
@@ -1579,10 +1588,12 @@ export function nextSeason(state, offerIndex) {
   if (state.season >= SEASONS) {
     state.phase = 'done'; state.review = null; state.offers = [];
     addNews(state, 'CAREER OVER');
+    STORY.onEnd(state);
     return ok();
   }
   const oi = Number.isInteger(offerIndex) ? offerIndex : -1;
   if (oi >= state.offers.length || oi < -1) return no('NO SUCH OFFER');
+  const left = state.userClub;
   let offerWage = 0;
   withRng(state, rng => {
     settleRenewals(state, rng, oi >= 0 && state.offers[oi].kind === 'job');
@@ -1625,6 +1636,7 @@ export function nextSeason(state, offerIndex) {
     // a transfer offer's wage stands if it beats the formula wage
     if (offerWage > 0) state.pro.wage = Math.max(state.pro.wage, offerWage);
   });
+  STORY.onSeason(state, state.userClub !== left, left);
   return ok();
 }
 

@@ -1,6 +1,6 @@
 // Career UI (spec 6): every career screen, its navigation and the hand-off to main.js.
 //
-//   createCareerUi({ input, sfx, storage }) -> {
+//   createCareerUi({ input, sfx, storage, story, paint }) -> {
 //     open()            enter the career root (loads the save; call when CAREER is chosen)
 //     update()          once per frame on SCREEN.CAREER -> null | 'title' | { match: spec }
 //     draw(r, clock)    once per frame on SCREEN.CAREER, after scene.draw(match, 1)
@@ -16,6 +16,9 @@
 //     screen            a stable string per screen ('root', 'hub', 'report', ...)
 //   }
 //
+// story: the story API (story.js's exports) a test may pass in place of the real one. paint(specs):
+// main.js paints a scene's kit specs on the player sheets (none: a scene keeps the sheets as they are).
+//
 // Creating the object does nothing (no storage access); open() loads. All UI-only state
 // (cursors, pages, marks, messages) lives here, never in the career state: the save
 // validator rejects extra fields. Drawing is in screens.js.
@@ -27,6 +30,11 @@
 // CAREER over a save open a NO / YES confirm with NO selected (BACK = NO). Long actions
 // (a round, recovering an abandoned match) draw one 'PLAYING THE ROUND...' frame and run
 // on the next frame.
+//
+// The story (docs/specs/career-story.md; story_ui.js has its screens: phone, msg, page, scene):
+// the scenes and front pages waiting are shown by playBeats before the hub, the review or the
+// summary (after the report, a new career, a new season, a loaded save), and the scene before a
+// match between KICK OFF and the match.
 
 import { UI } from '../input.js';
 import { C } from '../palette.js';
@@ -34,6 +42,8 @@ import { CLUBS, FIRST_NAMES, SURNAMES } from './data.js';
 import { overall, slotOverall, SLOT_POS, TACTICS_ENABLED } from './model.js';
 import * as F from './flow.js';
 import { load, store, UNSEEN_KEY } from './save.js';
+import * as STORY from './story.js';
+import { createStoryUi } from './story_ui.js';
 import { drawScreen, TABS, transferCheck, tiredCount } from './screens.js';
 import { ST } from '../sim/defs.js';
 import { skipPens } from '../sim/pens.js';
@@ -51,6 +61,7 @@ export function createCareerUi(opts) {
   const input = opts.input, sfx = opts.sfx, storage = opts.storage || null;
 
   const u = {
+    S: opts.story || STORY, unread: 0,
     offerStr: null,
     screen: 'root', state: null, saved: null,
     sel: { root: 0, hub: 0, squad: 0, pro: 0, offers: 0, ren: 0, acad: 0 },
@@ -157,12 +168,13 @@ export function createCareerUi(opts) {
       } else enterState();
     } else if (id === 'summary') {
       u.state = u.saved;
-      toSummary();
+      enterState();
     }
     return null;
   }
-  // Where a loaded or advanced state belongs.
-  function enterState() {
+  // Where a loaded or advanced state belongs, after the story's waiting scenes and front pages.
+  function enterState() { story.playBeats(land); }
+  function land() {
     const s = u.state;
     if (s.phase === 'review') toReview();
     else if (s.phase === 'done') toSummary();
@@ -281,17 +293,18 @@ export function createCareerUi(opts) {
     setUnseen(false);
     u.sel.hub = 0;
     save();
-    toHub(false);
+    enterState();
   }
 
   // ---- hub ----------------------------------------------------------------------------------
   function buildHub() {
     const s = u.state, items = [];
+    u.unread = u.S.unread(s);
     const fi = F.userFixtureIndex(s, s.round);
     if (fi >= 0) items.push({ id: 'play', t: 'PLAY MATCH' }, { id: 'sim', t: 'QUICK SIM' });
     else items.push({ id: 'advance', t: 'ADVANCE' });
     items.push(s.mode === 'manager' ? { id: 'squad', t: 'SQUAD' } : { id: 'pro', t: 'MY PRO' });
-    items.push({ id: 'table', t: 'TABLE' }, { id: 'fixtures', t: 'FIXTURES' }, { id: 'cup', t: 'CUP' }, { id: 'stats', t: 'STATS' });
+    items.push({ id: 'table', t: 'TABLE' }, { id: 'fixtures', t: 'FIXTURES' }, { id: 'cup', t: 'CUP' }, { id: 'stats', t: 'STATS' }, { id: 'phone', t: 'PHONE' });
     if (s.mode === 'manager') items.push({ id: 'transfers', t: 'TRANSFERS' }, { id: 'academy', t: 'ACADEMY' });
     items.push({ id: 'save', t: 'SAVE AND EXIT' });
     // keep the cursor on the same entry when the list changes shape
@@ -342,6 +355,7 @@ export function createCareerUi(opts) {
       case 'fixtures': go('fixtures'); break;
       case 'cup': go('cup'); break;
       case 'stats': go('stats'); break;
+      case 'phone': story.toPhone(); break;
       case 'transfers': u.tab = 0; u.tSel = -1; buildTransfers(); go('transfers'); break;
       case 'academy': go('academy'); break;
       case 'save': save(); return 'title';
@@ -393,6 +407,11 @@ export function createCareerUi(opts) {
     }
     if (u.state.mode === 'player' && (k.left || k.right || k.up || k.down)) { switchControl(); return null; }
     if (!k.ok) return null;
+    // a scene first, if the story has one: nothing of the match is saved until it is over
+    if (story.preMatch(kickOff)) { blip(true); return null; }
+    return kickOff();
+  }
+  function kickOff() {
     const s = u.state;
     F.closeWindow(s);                      // window rounds: before matchSpec (no-op otherwise)
     const spec = F.matchSpec(s);
@@ -415,7 +434,7 @@ export function createCareerUi(opts) {
     u.liveSpec = null;
     save();
     setUnseen(!!rep);
-    if (rep) toReport(); else enterState();
+    if (rep) toReport(); else land();      // (no beats here: the match is still on screen)
     return true;
   }
   function matchDone(m) {
@@ -455,11 +474,13 @@ export function createCareerUi(opts) {
     blip(true);
     if (u.page < pages - 1) { u.page++; return null; }
     setUnseen(false);
-    const s = u.state;
-    if (s.phase === 'review') toReview();
-    else if (s.phase === 'done') toSummary();
-    else toHub(true);
-    return null;
+    return story.playBeats(() => {
+      const s = u.state;
+      if (s.phase === 'review') toReview();
+      else if (s.phase === 'done') toSummary();
+      else toHub(true);
+      return null;
+    });
   }
 
   // ---- squad --------------------------------------------------------------------------------
@@ -816,10 +837,13 @@ export function createCareerUi(opts) {
     }
   }
 
+  const story = createStoryUi(u, { blip, bad, good, save, guard, go, step, toHub, now, paint: opts.paint || null });
+
   const UPD = {
     root: updRoot, hub: updHub, prematch: updPrematch, report: updReport, squad: updSquad,
     card: updCard, pro: updPro, table: updReadOnly, fixtures: updReadOnly, cup: updReadOnly,
     stats: updReadOnly, transfers: updTransfers, review: updReview, summary: updSummary, academy: updAcademy,
+    ...story.UPD,
   };
 
   function update() {

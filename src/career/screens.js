@@ -22,6 +22,7 @@ import * as F from './flow.js';
 import { tieWinner } from './schedule.js';
 import { EXTRAS, ACADEMY_POT, potStars, academyCost } from './extras.js';
 import { keyLabel } from '../keys.js';
+import { drawPhone, drawMsg, drawPage, drawScene } from './story_screens.js';
 
 export const POS3 = ['GK', 'DF', 'FW'];
 export const SLOT3 = ['GK', 'DF', 'DF', 'FW', 'FW'];
@@ -217,7 +218,7 @@ export function kitIcon(r, k, x, y) {
 }
 
 // A head from a LOOKS entry on an 8 x 11 grid of s-px cells.
-function head(r, look, x, y, s) {
+export function head(r, look, x, y, s) {
   logGfx(x, y, 8 * s, 11 * s, 'head');
   const P = (gx, gy, w, h, t) => rect(r, x + gx * s, y + gy * s, w * s, h * s, t, 1);
   P(2, 0, 4, 1, look.hair); P(1, 1, 6, 1, look.hair); P(2, 1, 2, 1, look.hairHi);
@@ -511,14 +512,16 @@ function drawHub(r, u, t) {
   }
   // menu (left)
   const items = u.hubItems;
-  const my = 41;
+  // (a manager's 11 rows are set 12 px apart, from higher up, to end above the news)
+  const mgr = s.mode === 'manager', my = mgr ? 37 : 41, pitch = mgr ? 12 : 13;
   for (let i = 0; i < items.length; i++) {
-    const it = items[i], y = my + i * 13, on = u.sel.hub === i;
+    const it = items[i], y = my + i * pitch, on = u.sel.hub === i;
     let tint = C.CHALK;
     if (it.id === 'play') tint = C.WHITE;
     if (it.id === 'save') tint = C.PALE;
-    row(r, it.t, 24, y, on, tint, 162);
+    row(r, it.t, 24, y, on, tint, 162, pitch);
     if (it.id === 'pro' && s.pro.points > 0) label(r, s.pro.points + ' PT' + (s.pro.points > 1 ? 'S' : ''), 112, y, Math.floor(t * 2) & 1 ? C.YELLOW : C.ORANGE, 1);
+    if (it.id === 'phone' && u.unread > 0) label(r, u.unread + ' NEW', 112, y, Math.floor(t * 2) & 1 ? C.YELLOW : C.ORANGE, 1);
     if (it.id === 'transfers') label(r, s.window ? 'OPEN' : '', 112, y, C.G5, 1);
   }
   // fixture box (right)
@@ -1344,14 +1347,17 @@ function drawReview(r, u) {
       const bonus = rv.budgetDelta - rv.prize;
       const L = [], R = [];
       if (rv.budgetStart !== undefined) L.push(['BUDGET AT START', money(rv.budgetStart), C.CHALK]);
-      if (rv.gate !== undefined) L.push(['GATE MONEY', '+' + money(rv.gate), C.G5]);
+      // the phone's money (career story) is in the ledger's gate and fees: shown as its own row
+      const pm = u.S && u.S.clubMoney ? u.S.clubMoney(s) : [0, 0], pnet = pm[0] - pm[1];
+      if (rv.gate !== undefined) L.push(['GATE MONEY', '+' + money(Math.max(0, rv.gate - pm[0])), C.G5]);
       // ledger: transfersIn = fees received (sales), transfersOut = fees paid (signings)
       if (rv.transfersIn !== undefined) L.push(['PLAYERS SOLD', '+' + money(rv.transfersIn), rv.transfersIn > 0 ? C.G5 : C.PALE]);
       if (rv.transfersOut !== undefined) L.push(['PLAYERS BOUGHT', (rv.transfersOut > 0 ? '-' : '') + money(rv.transfersOut), rv.transfersOut > 0 ? C.SALMON : C.PALE]);
       R.push(['PRIZE MONEY', '+' + money(rv.prize), C.G5]);
       R.push(['BOARD BONUS', '+' + money(bonus), bonus > 0 ? C.G5 : C.PALE]);
       // Phase 4: contract renewals and academy upgrades paid this season (the ledger)
-      const fees = s.ledger.fees | 0, acad = s.ledger.academy | 0;
+      const fees = Math.max(0, (s.ledger.fees | 0) - pm[1]), acad = s.ledger.academy | 0;
+      if (pm[0] > 0 || pm[1] > 0) L.push(['THE PHONE', (pnet > 0 ? '+' : pnet < 0 ? '-' : '') + money(Math.abs(pnet)), pnet > 0 ? C.G5 : pnet < 0 ? C.SALMON : C.PALE]);
       R.push(['RENEWALS', (fees > 0 ? '-' : '') + money(fees), fees > 0 ? C.SALMON : C.PALE]);
       R.push(['ACADEMY', (acad > 0 ? '-' : '') + money(acad), acad > 0 ? C.SALMON : C.PALE]);
       R.push(['BUDGET NOW', money(s.clubs[h.club].budget), C.WHITE]);
@@ -1619,6 +1625,7 @@ export const DRAW = {
   hub: drawHub, prematch: drawPrematch, report: drawReport, squad: drawSquad, card: drawCard, pro: drawPro,
   table: drawTable, fixtures: drawFixtures, cup: drawCup, stats: drawStats, transfers: drawTransfers,
   review: drawReview, summary: drawSummary, match: drawBlank, academy: drawAcademy,
+  phone: drawPhone, msg: drawMsg, page: drawPage, scene: drawScene,      // story_screens.js
 };
 
 export function drawScreen(r, u, t) {
