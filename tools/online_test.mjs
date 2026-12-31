@@ -1606,7 +1606,8 @@ try {
     // ticks and rolls back. Each frame on the host: every player's place in the match and his
     // offset on screen; and around one drawing, that the match's own values come back exactly.
     // (The slide is in time, EASE_TAU: at 60 frames a second a correction is spread over a dozen
-    // frames, on a computer drawing 15 it is over within one. Its numbers are judged at 50 and up.)
+    // frames, on a computer drawing 15 it is over within one, and the late burst may fall outside
+    // the frames watched. The rollback and the slide's numbers are judged at 50 and up.)
     await dg.evaluate(() => { const n = __pf.net, send = n.sendRb; window.__holdTo = -1; n.sendRb = (v) => (__pf.app.rb !== null && __pf.app.rb.cur < window.__holdTo ? true : send(v)); });
     const sampling = dh.evaluate(() => new Promise((res) => {
       const m = __pf.match, P = m.players, b = m.ball, off = __pf.rb.ease, N = 80;
@@ -1667,8 +1668,8 @@ try {
     for (const [k, v] of onlineB.slice(0, 4)) console.log(`        ${String(v).padStart(7)} B  ${k} (the host, ${h2.frames - h0.frames} frames by the direct link: per message or ping)`);
     check('the direct link: a correction is eased on screen - the guest\'s inputs arrive in one late burst, the host rolls back, and the player it had guessed wrong is drawn sliding to his place ' +
       '(his largest step on screen well under his jump in the match), the offsets gone within half a second; the drawing leaves the match\'s own values exactly as they were; no desync after it',
-      es.rollbacks >= 1 && es.same && h2.desyncs === 0 && g2.desyncs === 0 && h2.resyncs === 0 && g2.resyncs === 0 && h2.checked > h1.checked && g2.checked > g1.checked &&
-      (es.fps < 50 || (es.eased >= 1 && es.who >= 0 && es.peak > 1 && es.peak <= 40 && es.raw > 2 && es.shown < 0.7 * es.raw && es.zeroAt > es.peakAt && es.zeroAt - es.peakAt <= 30 && es.drawn >= 1)),
+      es.same && h2.desyncs === 0 && g2.desyncs === 0 && h2.resyncs === 0 && g2.resyncs === 0 && h2.checked > h1.checked && g2.checked > g1.checked &&
+      (es.fps < 50 || (es.rollbacks >= 1 && es.eased >= 1 && es.who >= 0 && es.peak > 1 && es.peak <= 40 && es.raw > 2 && es.shown < 0.7 * es.raw && es.zeroAt > es.peakAt && es.zeroAt - es.peakAt <= 30 && es.drawn >= 1)),
       `${es.fps < 50 ? `${Math.round(es.fps)} frames a second here: the slide's own numbers are judged at 50 and up; ` : ''}` +
       `player ${es.who}: offset up to ${es.peak.toFixed(1)} px (frame ${es.peakAt}), gone at frame ${es.zeroAt}; largest step in the match ${es.raw.toFixed(1)} px, on screen ${es.shown.toFixed(1)} px; ` +
       `rollbacks +${es.rollbacks} (longest ${es.max}), eased +${es.eased}; ${es.drawn} drawings checked, values kept ${es.same}; checkpoints compared ${h2.checked}/${g2.checked}; doubts ${h2.doubts}/${g2.doubts}`);

@@ -30,6 +30,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let page = null;
 // Each key press is seen on its own frame: wait for two game frames after it (on a loaded
 // machine two presses inside one slow frame would count as one).
+// ESC to open the pause menu, then wait until it is open: on a slow computer a fixed wait can be
+// too short, and the next key then goes to the match and not to the menu.
+async function pauseKey(ms = 150) {
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__pf && __pf.app.paused, null, { timeout: 5000 }).catch(() => {});
+  await sleep(ms);
+}
 async function press(key, n = 1, ms = 60) {
   for (let i = 0; i < n; i++) {
     const f0 = await page.evaluate(() => (window.__pf ? __pf.app.frames : -1)).catch(() => -1);
@@ -456,7 +463,7 @@ try {
   {
     const on = await page.evaluate(() => ({ sta: __pf.match.stamina, tac: __pf.match.tactics !== null, bench: __pf.match.bench !== null && __pf.match.bench.n.join() }));
     check('1-player club match: fatigue, tactics and the bench on', on.sta && on.tac && on.bench === '3,3', JSON.stringify(on));
-    await page.keyboard.press('Escape'); await sleep(200);
+    await pauseKey(200);
     const t1 = await page.evaluate(() => ({ p: __pf.app.paused, t: __pf.app.ticks }));
     await sleep(400);
     const t2 = await page.evaluate(() => __pf.app.ticks);
@@ -481,7 +488,7 @@ try {
       return { p: __pf.app.paused, i: __pf.app.pauseIdx, k: __pf.app.tacPick, cur: tc.cur[0], skill: tc.sets[0].indexOf(m.teams[0].skill) };
     });
     const s0 = await page.evaluate(() => ({ cur: __pf.match.tactics.cur[0], cpu: Array.from(__pf.match.tactics.cpu), skill: __pf.match.tactics.sets[0].indexOf(__pf.match.teams[0].skill) }));
-    await page.keyboard.press('Escape'); await sleep(150);
+    await pauseKey();
     const seq = [];
     await press('ArrowUp'); seq.push(await st());        // wraps to QUIT TO TITLE
     await press('ArrowDown'); seq.push(await st());      // RESUME
@@ -520,7 +527,7 @@ try {
       msg: __pf.app.subMsg, qn: __pf.match.bench.qn[0], qgi: __pf.match.bench.qgi[0], qin: __pf.match.bench.qin[0], made: __pf.match.bench.made[0] }));
     const texts = () => page.evaluate(() => __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|'));
     const B = await page.evaluate(() => { const b = __pf.match.bench; return { pos: Array.from(b.pos.slice(0, 3)), sheet: Array.from(b.sheet.slice(0, 3)), name: b.name.slice(10, 13), cpu: Array.from(b.cpu), off: __pf.match.pname[4] }; });
-    await page.keyboard.press('Escape'); await sleep(150);
+    await pauseKey();
     await press('ArrowDown', 2);
     const r0 = await page.evaluate(() => ({ i: __pf.app.pauseIdx, row: __pf.app.pRows[__pf.app.pauseIdx] }));
     await press('Enter');
@@ -733,8 +740,17 @@ try {
     });
     const pal = await palCheck();
     await page.screenshot({ path: resolve(OUT, '05i-keeper-arrow.png') });
-    const rel = await page.evaluate(() => {
+    const rel = await page.evaluate(async () => {
+      const { takeBall } = await import('./src/sim/match.js');
       const m = __pf.match, k = m.teams[0].players[0], { ST } = __pf, F = 1000 / 60;
+      // (the match runs on while the picture above is read: on a slow computer he has let go by
+      // now. He is then given the ball again, as above, so the release is watched from its start.)
+      if (m.ball.owner !== k) {
+        let g = 0; while (m.state !== ST.PLAY && g++ < 900) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
+        for (const q of m.teams[1].players) if (!q.keeper) { q.x = q.px = k.x + 200 * m.teams[0].side; }
+        k.holding = true; takeBall(m, k);
+        __pf.drive(8, F);
+      }
       let last = k.ai.passTo, n = 0, seq = m.passSeq;
       while (m.ball.owner === k && m.state === ST.PLAY && n++ < 240) { last = k.ai.passTo; __pf.drive(1, F); }
       const L = __pf.layout(), p = L.items.find((i) => i.s === 'keeper-power');
@@ -948,7 +964,7 @@ try {
     });
     check('conceding side restarts from the centre spot', ko.ko && ko.team === 1 && ko.bx === 288 && ko.by === 192, `kickoff team ${ko.team}, ball ${ko.bx},${ko.by}`);
     // 1P: pause, UP (wraps to QUIT TO TITLE), ENTER: back to the title
-    await page.keyboard.press('Escape'); await sleep(150);
+    await pauseKey();
     await press('ArrowUp');
     const qrow = await page.evaluate(() => ({ p: __pf.app.paused, i: __pf.app.pauseIdx, row: __pf.app.pRows[__pf.app.pauseIdx] }));
     await press('Enter'); await sleep(200);
@@ -1170,7 +1186,7 @@ try {
       return r;
     });
     check('2 players: ; is SKILL for player two only; no UI action', inp2ok(k2), JSON.stringify(k2));
-    await page.keyboard.press('Escape'); await sleep(150);
+    await pauseKey();
     const off2 = await page.evaluate(() => ({ sta: __pf.match.stamina, tac: __pf.match.tactics, sel: __pf.match.teams.map((t) => t.players[t.selected].sta),
       rows: __pf.layout().items.filter((i) => i.k === 't').map((i) => i.s).join('|') }));
     check('2 players: no fatigue, no tactics; the pause panel is RESUME, QUIT TO TITLE', !off2.sta && off2.tac === null && off2.sel.every((x) => x === 1) &&
