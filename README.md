@@ -86,8 +86,8 @@ that confirms does not also shoot when play goes on.
   | RT | sprint | sprint |
   | RB | SKILL: tap for the one-two | SKILL: RUSH KEEPER while held |
 
-  - **A never switches player and LB never passes.** (In a career Pro match A still calls for
-    the ball.)
+  - **A never switches player and LB never passes.** (In a career Pro match played as only
+    your player, A still calls for the ball.)
   - **RT only sprints.** The slide tackle is X: press it within about a stride and a half of
     the ball (30 px). Further away it does nothing.
   - A button keeps the meaning it had when you pressed it: X held from a tackle does not
@@ -102,6 +102,11 @@ that confirms does not also shoot when play goes on.
     title shows the pad's buttons instead of player 1's keys. A key press brings the keyboard's
     words back. SHARE and IMPORT still say ENTER: a browser lets only a key press or a tap do
     those.
+  - **The sticks press in, too.** R3 (the right stick pressed in) starts a Moments scene again
+    at any time, as `R` does. L3 (the left stick pressed in) turns the sound on and off, as `M`
+    does, in the menus and on the pause menu only: in play the left stick steers, and a hard
+    push must not turn the sound off. With a controller in use the title reads `L3 SOUND ON`
+    and a Moment's brief names R3. LT does nothing.
 - **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
   - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
     shot). A slow, high lob that comes down just under the bar where you aim. It beats a
@@ -174,7 +179,7 @@ that confirms does not also shoot when play goes on.
 | `Esc` or `P` | pause; back to the title from the result screen |
 | `T` | in a match against the CPU: **tactic and substitutions** (the pause menu, on its TACTIC row; `T` again carries on). Gamepad: BACK (View / Select) |
 | `Q` | quit to the title (while paused) |
-| `M` | sound on/off |
+| `M` | sound on/off. Gamepad: L3 (the left stick pressed in), in the menus and on the pause menu |
 | `F` | fullscreen |
 | `` ` `` | frame-time overlay |
 
@@ -528,12 +533,19 @@ automatically after every change; CONTINUE picks it up, NEW CAREER replaces it.
   balanced, attacking), buy and sell in two transfer windows a season, and meet the board's
   objective. Play each match yourself, controlling the whole side as in 1-player, or
   quick-sim it. Better clubs may offer you their job at the end of a season.
-- **Pro.** Create a 17-year-old forward or defender at a small club and control only him.
-  The pass button calls for the ball when a team-mate has it or a pass is on its way to
-  one. Match ratings earn XP, and XP buys skill points for pace, shooting, passing and
-  defending. He also grows with good form. Meet the season target (goals for a forward,
-  average rating for a defender) for bonus points. Good seasons bring offers from
-  stronger clubs.
+- **Pro.** Create a 17-year-old forward or defender at a small club. Before every match
+  the pre-match screen's **CONTROL** row (LEFT / RIGHT, or a tap) asks how you play it,
+  and opens on your last choice:
+  - **ONLY your player.** You control him alone. The pass button calls for the ball when
+    a team-mate has it or a pass is on its way to one. The manager makes the subs.
+  - **THE WHOLE TEAM.** You play the whole side as in 1-player: the pass button switches
+    player, and you make the subs (your own player stays on). Your player's marker is
+    yellow, and a small yellow tick sits over him while you are on a team-mate.
+
+  Either way the match counts for your player alone: his rating earns XP, and XP buys
+  skill points for pace, shooting, passing and defending. He also grows with good form.
+  Meet the season target (goals for a forward, average rating for a defender) for bonus
+  points. Good seasons bring offers from stronger clubs.
 - **The world.** Eight original clubs from 1 to 5 stars: Brackwater Utd, Castlemere City,
   Fenwick Athletic, Hollowmead Town, Marshby Rovers, Starling Vale, Oakhurst Rangers and
   Dunmore FC. Each season has a 14-round league (home and away) and an 8-club knockout
@@ -619,7 +631,8 @@ A scene ends on a goal, when they have had the ball for 0.7 s, when their keeper
 the ball goes out, 2 s after a shot that nobody picks up, or at time up. The result shows the
 stars and which targets were met, then NEXT (the next scene's brief; selected when you won a
 star), RETRY (selected otherwise), SHARE (with a star or more, as for challenges) and LIST. `R`
-starts the scene again at any time, unless you have bound R to something in CONTROLS. Moments
+starts the scene again at any time, unless you have bound R to something in CONTROLS; on a
+gamepad R3 (the right stick pressed in) does, always. Moments
 never count as matches in the records.
 
 **The day's Moment** is the row above the story (DAILY - 31 DEC and what it is): one scene
@@ -1067,6 +1080,7 @@ node tools/sim_fingerprint.mjs   # non-career matches still bit-identical (73 ca
 npm run test:engine              # engine career hooks, auto-switch, shoot-outs, skill moves, weather and feel, about 25 seconds
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
+npm run test:career-control      # a pro's CONTROL choice on the screens (own player / whole team), in Node
 npm run calibrate                # career model bands, about 30 seconds on 10 cores
 npm run measure:career           # 3-season manager careers with and without injuries/bans (no bands), about 5 minutes on 10 cores
 npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seconds on 10 cores (--vs-cpu: fatigue and tactics on)

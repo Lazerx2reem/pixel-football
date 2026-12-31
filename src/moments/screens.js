@@ -17,7 +17,7 @@
 //   RES_ROWS, RES_Y, RES_PITCH, RES_HIT_X, RES_HIT_W   the result panel's rows (ui.js activate)
 // s: the session (logic.js createMoment); u: the UI context (ui.js).
 
-import { rect, label, labelC, labelR, labelFit, num, hline, panel, menuRow, logGfx, logCover, hitKey, hitRow, HIT_ESC, LEVEL_LABEL, LEVEL_TINT, aimMark, padWords } from '../ui.js';
+import { rect, label, labelC, labelR, labelFit, num, hline, panel, menuRow, logGfx, logCover, hitKey, hitRow, HIT_ESC, LEVEL_LABEL, LEVEL_TINT, aimMark, padWords, padUi } from '../ui.js';
 import { C } from '../palette.js';
 import { frame, footer, row, SW, CX } from '../career/screens.js';
 import { stars3 } from '../challenge/screens.js';
@@ -142,7 +142,7 @@ export function drawMomentsBrief(r, u) {
     label(r, 'DAY STREAK', 220, 172, C.STEEL, 1);
     label(r, String(u.dayStreak), 286, 172, u.dayStreak > 0 ? C.YELLOW : C.SLATE, 1);
   }
-  labelC(r, day ? 'A NEW ONE EVERY DAY AT MIDNIGHT UTC, THE SAME FOR EVERYONE' : 'R RETRIES AT ANY TIME. MOMENTS DO NOT COUNT AS MATCHES', CX, 188, C.STEEL, 1);
+  labelC(r, day ? 'A NEW ONE EVERY DAY AT MIDNIGHT UTC, THE SAME FOR EVERYONE' : padUi() ? 'R3 (RIGHT STICK) RETRIES. MOMENTS DO NOT COUNT AS MATCHES' : 'R RETRIES AT ANY TIME. MOMENTS DO NOT COUNT AS MATCHES', CX, 188, C.STEEL, 1);
   footer(r, u, 'ENTER - PLAY', 'ESC - BACK');
 }
 

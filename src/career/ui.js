@@ -370,6 +370,19 @@ export function createCareerUi(opts) {
     go('prematch');
     return true;
   }
+  // A pro's CONTROL row (docs/specs/career-control.md): LEFT / RIGHT (or UP / DOWN) switches
+  // between only his own player and the whole team; the choice is saved with the career and the
+  // preview rebuilt from it (the OK guard is not re-armed: the screen has not changed).
+  function switchControl() {
+    const r = F.setControl(u.state, u.state.pro.team === 1 ? 0 : 1);
+    if (!r.ok) { bad(r.why); return; }
+    blip(false);
+    save();
+    const tmp = clone(u.state);
+    F.closeWindow(tmp);
+    const sp = F.matchSpec(tmp);
+    if (sp) { u.preview = sp; u.previewState = tmp; }
+  }
   function updPrematch(k) {
     if (k.back) { blip(false); u.preview = null; u.previewState = null; toHub(false); return null; }
     if (k.left && u.state.mode === 'manager') {
@@ -378,6 +391,7 @@ export function createCareerUi(opts) {
       toSquad('prematch');
       return null;
     }
+    if (u.state.mode === 'player' && (k.left || k.right || k.up || k.down)) { switchControl(); return null; }
     if (!k.ok) return null;
     const s = u.state;
     F.closeWindow(s);                      // window rounds: before matchSpec (no-op otherwise)

@@ -12,7 +12,7 @@ import { buildAtlas, buildPitch, applyExternalArt, captureDefaultKits, paintKits
 import { createMatch, stepMatch, makeInputSlot, matchOver, padContext, stageFoul, setTactic, queueSub, unqueueSub, queuedFor, subWhy, SUB_WHY, benchStats, benchPerson, NPERS } from './sim/match.js';
 import { ST, EV, PSTAT, PSTAT_N } from './sim/defs.js';
 import { drawHud, drawResult, drawTitle, drawPause, drawDebug, drawToast, drawReplayHud, DIFFS, setTextLog, setTitleRows, hitClear, setTouchUi, setPadUi,
-  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint, drawPossession, drawKeeper } from './ui.js';
+  SKIP_KB, SKIP_KB2, SKIP_PAD, SKIP_TOUCH, pauseRows, PAUSE_ROW, drawSubs, SUB_MSG, TEAM_MSG, TEAM_TEXT, setTeamHint, setProMark, drawPossession, drawKeeper } from './ui.js';
 import { createPossession, trackPossession, createKeeperWatch, trackKeeper } from './possession.js';
 import { Touch, TOUCH } from './touch.js';
 import { createCareerUi } from './career/ui.js';
@@ -1586,6 +1586,8 @@ async function boot() {
     if (app.subStep === 0) {
       const gi = t * 5 + app.subIdx;
       if (queuedFor(m, t, gi) >= 0) { unqueueSub(m, t, gi); subSay(SUB_MSG.CANCELLED); sfx.blip(false); return; }
+      // a career pro who plays the whole team makes the subs, but never takes himself off
+      if (gi % 5 === b.keep[t]) { subSay(SUB_MSG.OWN); sfx.blip(false); return; }
       if (b.made[t] + b.qn[t] >= SUBS.max) { subSay(SUB_WHY.NONE); sfx.blip(false); return; }
       let first = -1;
       for (let j = 0; j < b.n[t] && first < 0; j++) if (subPickWhy(m, t, gi, benchPerson(t, j)) === 0) first = j;
@@ -2034,6 +2036,9 @@ async function boot() {
         trackKeeper(keeperW, cur, app.frames, app.ticks);
         if (!held && !result) drawKeeper(renderer, cur, scene, keeperW);
       }
+      // a career pro playing the whole team: his own player stays marked (lock mode needs none)
+      const csp = career ? app.careerSpec : null;
+      setProMark(csp !== null && csp.proSlot >= 1 && csp.lock[app.side] < 0 ? app.side : -1, csp !== null ? csp.proSlot : -1);
       drawHud(renderer, cur, scene, !held, career ? app.side : app.hudSide);
       if (result && chal) challengeUi.drawResult(renderer, cur, app.time);
       else if (result) {

@@ -54,7 +54,9 @@ const TEXT_CODE = /^Key[A-Z]$/;
 
 // UI actions. TEAM: T (and a pad's BACK) in a match opens the pause menu on TACTIC (src/main.js);
 // the scanlines and vignette it used to toggle are the SETTINGS row SCREEN EFFECTS. RETRY: R,
-// only while no player's binding uses it (a Moments scene starts again, src/moments/ui.js).
+// only while no player's binding uses it (a Moments scene starts again, src/moments/ui.js); a
+// pad's R3 (the right stick pressed in) always. MUTE: M, and a pad's L3 (the left stick pressed
+// in) while a menu is up.
 export const UI = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, OK: 4, BACK: 5, PAUSE: 6, MUTE: 7, TEAM: 8, FULL: 9, DEBUG: 10, QUIT: 11, RETRY: 12 };
 const NUI = 13;
 const K_R = CODE.get('KeyR');
@@ -69,8 +71,11 @@ const K_R = CODE.get('KeyR');
 // A never switches player, LB never passes, RT never tackles.
 // In a menu (padMenu) B is BACK, as ESC is: a step back, and the pause menu closes. That press is
 // not a shot when play goes on: B counts as SHOOT again once let go (bStale).
+// The sticks pressed in: R3 (right) is RETRY, as R is (a Moments scene starts again, at any time);
+// L3 (left) is MUTE, as M is, but only in a menu (padMenu: the pause menu too). In play the left
+// stick steers, and a hard push can press it in: that must not turn the sound off. LT does nothing.
 const PAD_OWN = 1, PAD_SWITCH = 2, PAD_DEFEND = 4;   // padCtx bits (src/sim/match.js PADCTX)
-const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DU: 12, DD: 13, DL: 14, DR: 15 };
+const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, DU: 12, DD: 13, DL: 14, DR: 15 };
 const DEAD = 0.28;
 const NPADB = 17;                           // pad buttons watched for presses (standard mapping)
 
@@ -312,6 +317,10 @@ export class Input {
       if (st && !pv[GP.START]) { u[UI.PAUSE] = 1; u[UI.OK] = 1; this._first(); }
       if (bk && !pv[GP.BACK]) { u[UI.BACK] = 1; u[UI.TEAM] = 1; }   // BACK / View: a step back; TEAM in a match
       pv[GP.A] = a; pv[GP.START] = st; pv[GP.BACK] = bk;
+      const l3 = b.length > GP.R3 && b[GP.L3].pressed ? 1 : 0, r3 = b.length > GP.R3 && b[GP.R3].pressed ? 1 : 0;
+      if (r3 && !pv[GP.R3]) u[UI.RETRY] = 1;                        // R3: again, as R
+      if (l3 && !pv[GP.L3] && this.padMenu) u[UI.MUTE] = 1;         // L3 in a menu: the sound, as M
+      pv[GP.L3] = l3; pv[GP.R3] = r3;
     }
   }
 

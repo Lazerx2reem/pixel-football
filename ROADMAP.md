@@ -50,6 +50,25 @@ Phase 7.2 (rollback) is being built in a worktree and touches src/main.js's onli
 8. **Defenders hold the back when defending.** When the other side pushes, the defenders cover the whole area behind: goal side, spread across the width, no gaps for a runner.
    - **DONE.** Runners (opponents nearer our goal than the ball) are picked up first, each by the nearest free defender, who stands goal side of where his man is going; the rest hold a zonal line goal side of the ball. All-AI sides: a free runner 21% -> 13% of defending ticks, goal side 94% -> 91-96%. Trade-off: the human's mates push up more, so on a counter they are caught upfield more often (casual-human match: goal side 86.5% -> 70%). LEVELS ROOKIE..HARD retuned so `calibrate:difficulty` keeps its bands; the human side is now stronger at NORMAL (casual bot GD -0.18 -> +0.78), and the challenges are easier for the bot; CLEAN HANDS moved to a 4-star side (FENWICK) to stay in its band; with the free kicks the other challenges are much easier for the bot too (GIANT KILLERS 1+ star 30% -> 88%), worth a look. Career manager mates (no mateDefend) pick up runners only, which keeps the career bands; career PAR re-measured. The career PAS band (PAS 85 v 70) fell to about 0 under the marking; PAS now also sets the pass pace (`KICK.pasSpeed`), back to +10.8.
 
+## Career: the user's play-test feedback (31 Dec 2026)
+The user played a player (pro) career and asked for two things.
+
+1. **A choice before every match: play as your own player, or as the whole team.**
+   - **BUILT 31 Dec, committed and pushed as `v33.3` on the user's word (with `v33.2`, the pad's stick buttons); spec `docs/specs/career-control.md`.** A pro's pre-match screen has a CONTROL row: `ONLY <J. SURNAME>` (lock mode, as before) or `THE WHOLE TEAM` (played as a manager's match: switching, the human's subs but never his own player, his player marked in yellow). LEFT / RIGHT or a tap; saved with the career (`state.pro.team`), an older save loads on his own player. Quick sims never read it. No fingerprint or PROTOCOL change (one opt-in engine option, `keep`).
+   - Checks: `npm run test:career` (new check `control`; the pro careers alternate the choice), the new `npm run test:career-control` (the pre-match screen and the HUD marker through their real code in Node, 29 checks), the fingerprint 73/73 unchanged, engine, rollback 42, pad 40.
+   - **Seen once in the hidden test browser (31 Dec, a one-off script, 13/13):** an older save opens on the pro, both pre-match screens palette-exact with clean layout, the choice saved at once and kept after a reload, a whole-team match with no lock, the SUBS panel refusing the pro with YOUR OWN PLAYER STAYS ON and taking a mate off, full XP at full time, no page errors; exact frames of the yellow marker and tick. The tick was made larger after that look (5 px wide). **Not played by a person yet.** The browser suite `test:career-ui` has no whole-team block yet (it passed 162/162 before the push, with `test:controls` 55/55). (The hidden test browser had gone from the Mac; it was downloaded again with the user's yes.)
+   - To feel in the play-test: with the whole team the mates leave the defending to the human, exactly as in a manager's match (the script that stopped playing lost 11-0 on EASY). 1 PLAYER's helping mates (`mateDefend`) could be turned on here if it feels too passive: the user's call.
+2. **More personality between matches** ("it feels very repetitive with just games after games ... cutscenes, awards, messages to reply to or who knows maybe even driving"). **Researched 31 Dec; nothing built: the user picks.** What other games' reviews say, in short: small, funny, reactive moments are liked; the same moment on a loop, meters that need upkeep and scenes that cannot be skipped are not. The shortlist, in the order recommended:
+   1. **The phone.** A message after about one match in two or three, from Mum, the agent, the boss, a team-mate or a rival, written from what just happened (a hat-trick, a red card, a drought, a derby); two replies; some come back weeks later. One small "career event" system that most of the rest plugs into.
+   2. **Milestone scenes and front pages.** Ten-second pixel scenes that each play once (signing, the bus to the debut, the first goal, a cup final's tunnel), and a newspaper page for the big days, kept in a scrapbook.
+   3. **A named rival.** Same age, another club; texts, turns up at key fixtures, races the pro for top scorer; may join his club later.
+   4. **Awards night, and awards between trophies.** Nominees, an envelope, a choice of speech; player of the month, hat-trick balls, the 50th goal.
+   5. **Something to spend the wages on.** A room that fills up (poster, console, dog, a bigger flat, a gift for Mum): cosmetic, never needing upkeep.
+   6. **Bets and oddball matches.** A team-mate's bet on a training drill; a street or cage kickabout with silly rules about twice a season (the CAGE pitch and the drills exist).
+   7. **Driving: a gag at most.** A 20-30 second "late for the match" dodge once a season, skippable, only after the phone and the scenes exist. As a system (a city to drive through) the evidence is poor and it needs new controls, art and touch support. A team bus scene gives most of the charm.
+   - Rules for all of them: rare (never every match), no repeats, triggered by what happened, one screen and under 20 seconds, always skippable, real trade-offs, no meters that decay, spread over the whole career, never a scripted defeat.
+   - Skip: energy / mood bars, a press conference every match, a walkable hub, a casino.
+
 ### Phase 1 and the first play-test fixes
 - **Phase 1 is DONE:** match stats page, commentary ticker, records + 16 achievements, installable app (PWA), and the EXTRAS menu with RECORDS / ACHIEVEMENTS / SETTINGS.
 - **Fixes from the user's play-test, DONE:**
@@ -282,7 +301,8 @@ The user play-tested online with friends in one city, each on home Wi-Fi: every 
 | `npm run test:replay` | replay ring and frame layout | 16 |
 | `npm run calibrate:pens` | shoot-out balance bands | 6 bands PASS |
 | `npm run test:teams` | club data and logic | 28 |
-| `npm run test:career` | career logic (`--extras`: Phase 4 checks only) | 45 |
+| `npm run test:career` | career logic (`--extras`: Phase 4 checks only; `--control`: the pro's CONTROL choice only) | 46 |
+| `npm run test:career-control` | the pro's CONTROL row and marker: the pre-match screen and the HUD through their real code, in Node | 29 |
 | `npm run calibrate` | career balance bands | PASS |
 | `npm run calibrate:difficulty` | 5 club levels evenly spaced | PASS |
 | `npm run test:records` | records/achievements | 52 |

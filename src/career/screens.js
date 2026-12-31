@@ -342,7 +342,7 @@ function drawWizType(r, u) {
   const sel = u.wiz.mode === 'manager' ? 0 : 1;
   const opts = [
     ['MANAGER', 'TAKE ANY CLUB. PICK THE FIVE AND THE TACTIC,', 'BUY AND SELL, MEET THE BOARD OBJECTIVE.', 'PLAY MATCHES WITH THE WHOLE TEAM OR QUICK-SIM.'],
-    ['PRO', 'CREATE A 17-YEAR-OLD FORWARD OR DEFENDER AT A', 'SMALL CLUB. YOU CONTROL ONLY HIM: ' + keyLabel(0, 'pass') + ' CALLS', 'FOR THE BALL. EARN XP, SPEND SKILL POINTS.'],
+    ['PRO', 'CREATE A 17-YEAR-OLD FORWARD OR DEFENDER AT A', 'SMALL CLUB. PLAY EACH MATCH AS HIM ALONE OR AS', 'THE WHOLE TEAM. EARN XP, SPEND SKILL POINTS.'],
   ];
   for (let i = 0; i < 2; i++) {
     const y = 44 + i * 78;
@@ -602,6 +602,7 @@ function scoreLineVs(r, h, a, cx, y) {
 }
 
 // ---- pre-match ----------------------------------------------------------------------------
+const CTL_X = 22, CTL_W = 108;       // a pro's CONTROL row: its left edge, the width of the choice
 function drawPrematch(r, u, t) {
   const sp = u.preview, ps = u.previewState;
   frame(r, sp.label + ' - ' + KIND_NAME[sp.kind], 'SEASON ' + sp.season + '/' + SEASONS);
@@ -632,11 +633,20 @@ function drawPrematch(r, u, t) {
       labelR(r, String(p.fit), x + 180, y, fitTint(p.fit));
     }
   }
-  // footer info
-  const youRow = u.state.mode === 'manager'
-    ? 'YOU CONTROL THE WHOLE TEAM - ' + keyLabel(0, 'pass') + ' SWITCHES PLAYER'
-    : 'YOU CONTROL ONLY ' + F.dispName(ps.players[ps.proId]) + ' - ' + keyLabel(0, 'pass') + ' CALLS FOR IT';
-  labelFit(r, youRow, 10, 162, SW - 20, C.PALE, 1);
+  // footer info. A pro has the CONTROL row here (docs/specs/career-control.md): '<' the choice
+  // '>' (only his own player, or the whole team: LEFT / RIGHT, or a tap on the row) and what
+  // the pass key does with it.
+  if (u.state.mode === 'manager') {
+    labelFit(r, 'YOU CONTROL THE WHOLE TEAM - ' + keyLabel(0, 'pass') + ' SWITCHES PLAYER', 10, 162, SW - 20, C.PALE, 1);
+  } else {
+    const team = F.teamControl(ps);
+    label(r, 'CONTROL', CTL_X, 162, C.WHITE, 1);
+    label(r, '<', CTL_X + 50, 162, C.YELLOW, 1);
+    labelFit(r, team ? 'THE WHOLE TEAM' : 'ONLY ' + F.dispName(ps.players[ps.proId]), CTL_X + 60, 162, CTL_W, team ? C.G5 : C.YELLOW, 1);
+    label(r, '>', CTL_X + 62 + CTL_W, 162, C.YELLOW, 1);
+    labelFit(r, keyLabel(0, 'pass') + (team ? ' SWITCHES PLAYER' : ' CALLS FOR THE BALL'), CTL_X + 76 + CTL_W, 162, SW - 10 - (CTL_X + 76 + CTL_W), C.PALE, 0);
+    hitKey(CTL_X - 4, 157, 74 + CTL_W + 8, 17, UI.RIGHT);
+  }
   // tactics: 'TACTIC BALANCED  -  CAS ATTACKING'
   const me = sp.human === 0 ? sp.home : sp.away, opp = sp.human === 0 ? sp.away : sp.home;
   const tMe = TACTICS[ps.clubs[me].tactic] || '-', tOpp = TACTICS[ps.clubs[opp].tactic] || '-';
@@ -654,6 +664,7 @@ function drawPrematch(r, u, t) {
     label(r, 'ENTER - KICK OFF', ML, FY, ready && (Math.floor(t * 2) & 1) ? C.WHITE : C.CHALK, 1);
     hitPrompt('ENTER - KICK OFF', ML, FY);
     if (u.state.mode === 'manager') { label(r, 'LEFT - SQUAD', 136, FY, C.PALE, 1); hitPrompt('LEFT - SQUAD', 136, FY); }
+    else label(r, 'LEFT/RIGHT - CONTROL', 136, FY, C.PALE, 1);
   }
 }
 export function tacticTint(t) { return t === 0 ? C.SKY : t === 2 ? C.ORANGE : C.WHITE; }
