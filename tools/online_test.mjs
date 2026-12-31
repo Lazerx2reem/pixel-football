@@ -470,10 +470,21 @@ try {
   // The GPU (Metal), as the other browser suites: the default launch draws both pages in
   // software (SwiftShader), which took about 8 CPU cores for the length of this suite.
   // (the direct link's flow: this computer's own addresses as they are, not as multicast names
-  // another page would have to look up)
-  browser = await chromium.launch({
-    args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--disable-background-timer-throttling', '--disable-features=WebRtcHideLocalIpsWithMdns'],
-  });
+  // another page would have to look up. The switch for that is --disable-features, which the
+  // test library passes as well, and a second one on a command line replaces the first: so a
+  // browser is started once only to be asked for the library's own, and the suite's browser gets
+  // the two joined in one switch)
+  const ARGS = ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--disable-background-timer-throttling'];
+  const PLAIN_IPS = 'WebRtcHideLocalIpsWithMdns';
+  let own = '';
+  try {
+    const b0 = await chromium.launch({ args: [...ARGS, '--enable-automation'] });   // (the command line is told only with it)
+    try { own = (await (await b0.newBrowserCDPSession()).send('Browser.getBrowserCommandLine')).arguments.find((x) => x.startsWith('--disable-features=')) || ''; }
+    finally { await b0.close(); }
+  } catch (e) { /* not told: the suite's switch alone, as before */ }
+  browser = await chromium.launch(own !== ''
+    ? { args: [...ARGS, `${own},${PLAIN_IPS}`], ignoreDefaultArgs: [own] }
+    : { args: [...ARGS, `--disable-features=${PLAIN_IPS}`] });
   const H = await newPage(browser);
   const G = await newPage(browser, { hasTouch: true });
   const hp = H.page, gp = G.page;
