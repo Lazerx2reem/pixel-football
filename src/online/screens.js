@@ -3,7 +3,8 @@
 // 211). The picks and the match-up are the team screens' own (drawPick / drawVs, kind
 // 'online'). Also the guest's in-match panels (320x180): HOST PAUSED and its own LEAVE panel.
 // Through the cloud relay (docs/specs/phase7-online-anywhere.md) the host's lobby shows the
-// game's own address for the friend, and the lobby screens the round trip (PING 48 MS).
+// game's own address for the friend, and the lobby screens the round trip (PING 48 MS; DIRECT
+// 12 MS once the two are connected to each other: docs/specs/phase8-5-online-direct.md).
 // Menus may allocate (strings); the in-match panels do not.
 
 import { rect, text, num, label, labelC, labelR, labelFit, hline, panel, hitText, hitKey, touchUi, LEVEL_LABEL, LEVEL_TINT } from '../ui.js';
@@ -48,13 +49,19 @@ const REFUSED = {
 
 function dots(t) { return '...'.slice(0, 1 + (Math.floor(t * 3) % 3)); }
 
-// PING 48 MS (net.rtt, once known) in the header strip, quiet, right-aligned left of the
-// header's own right-hand text (frame's: title, right), when there is room for it.
-let pingMs = -2, pingStr = '';
+// PING 48 MS in the header strip, quiet, right-aligned left of the header's own right-hand text
+// (frame's: title, right), when there is room for it: the round trip to the relay (net.rtt, once
+// known) until the two are paired, then the round trip between the two players (net.peerRtt) -
+// DIRECT 12 MS when the match's inputs go straight from one to the other, not through the relay.
+let pingMs = -2, pingDirect = false, pingStr = '';
+export function pingText(net) {
+  const peer = net.peerRtt >= 0, ms = peer ? net.peerRtt : net.rtt, direct = peer && net.direct === true;
+  if (!(ms >= 0)) return '';
+  if (ms !== pingMs || direct !== pingDirect) { pingMs = ms; pingDirect = direct; pingStr = (direct ? 'DIRECT ' : 'PING ') + Math.min(9999, ms) + ' MS'; }
+  return pingStr;
+}
 function pingTag(r, u, title, right) {
-  const ms = u.net.rtt;
-  if (!(ms >= 0)) return;
-  if (ms !== pingMs) { pingMs = ms; pingStr = 'PING ' + Math.min(9999, ms) + ' MS'; }
+  if (pingText(u.net) === '') return;
   const mr = touchUi() ? BACK_X - 6 : MR;
   const tw = ML + title.length * 6 + 12;
   const shown = right && (mr === MR || tw <= mr - right.length * 6);
@@ -310,9 +317,13 @@ export function drawWaiting(r) {
 
 // The debug overlay's rollback line (` key), above the frame times: rollbacks, the longest, the
 // frames stalled, desyncs, ticks this side runs ahead, the ping.
-export function drawNetDebug(r, s, rtt) {
+// (rtt: the round trip between the two players; direct: by the direct link; DL: the input delay)
+export function drawNetDebug(r, s, rtt, direct) {
   const y = r.targetH - 18;
-  rect(r, 0, y, 186, 9, C.INK, 1);
+  rect(r, 0, y, 258, 9, C.INK, 1);
+  text(r, 'DL', 190, y + 1, C.G5, 1);
+  num(r, s.delay, 214, y + 1, C.WHITE, 1, 1);
+  text(r, direct ? 'DIRECT' : 'RELAY', 220, y + 1, direct ? C.WHITE : C.G5, 1);
   text(r, 'RB', 2, y + 1, C.G5, 1);
   num(r, s.rollbacks, 44, y + 1, C.WHITE, 1, 1);
   text(r, 'MX', 50, y + 1, C.G5, 1);

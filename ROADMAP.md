@@ -230,6 +230,17 @@ How the lanes work:
    - **Measured** (`npm run measure:chips`, new): breakaway chips (0.4-0.8) 29% -> 72%, driven shots there 72% -> 55%; keeper 30+ px out at the strike 0% -> 100%; chips v a keeper normally placed 25% -> 14% (driven 22-24%); RUSH KEEPER reaches a carrier 80 px out in 0.77 s, a chip over him scores 67%. Every target MET.
    - **A deliberate sim change:** fingerprint 73/73 and sim_reference rewritten; demo goals 1.38 -> 0.90 a match (keepers stop breakaways). Retuned: career DIFF hard speed 1.03 -> 1.055, LEVELS HARD 1.021 -> 1.03, EXPERT 1.028 -> 1.05; calibrate, calibrate:difficulty and calibrate:pens pass. New engine check (aa); state codec +4 doubles a player. sim cost about +1% a tick (sim_matches 3.18 -> 3.21 us). No breakaway rush in training drills. The new keeper code is shaped for V8 (the spec's "Code shape": no fractional argument to a call V8 does not inline, nothing hot it never ran; it inlines the same functions as main): test:online's host check passes at main's level again (best window 20-26 B/frame on a quiet machine; main and branch both miss 32 at times under heavy load). sw v31.
 
+## Phase 8.5: online that stays smooth (31 Dec 2026, DONE and verified; not play-tested)
+The user play-tested online with friends in one city, each on home Wi-Fi: every match lagged and stuttered. Spec docs/specs/phase8-5-online-direct.md, with the measurements and "Decisions taken".
+   - **Why it lagged:** the relay is a long way round for some providers (a round trip of 110-280 ms between two players a few kilometres apart), and 7.2's rollback stopped at 200 ms. Several pairs at once is not a cause (a room is its own object).
+   - **Stage 1, the netcode:** an input delay of 2-4 ticks chosen at kick-off from the players' round trip (`start` carries `dl`); ROLLBACK_MAX 12 -> 16; every input message repeats all unacknowledged inputs (MAX_SEND 64) and is sent again while any is owed; the clock eases from 11 ticks ahead (slow motion before a stop); the host holds its first tick for the guest's start; the online tick clock starts half a tick in; corrections are eased on screen (render-time offsets, the match untouched).
+   - **Stage 2, the direct link:** new src/online/rtc.js - one unordered, no-retransmit WebRTC data channel between the two browsers for the input messages only; the relay passes its signalling (`{ t: 'rtc' }`) and stays the control plane (lobby, pause, the host's state, leaving). Public STUN only. The path is chosen by measured round trip (K_PING / K_PONG on each); "doubt" sends by both paths; a dead link is closed and the host tries again (3, 10, 30 s; counted afresh after a link that held a minute). The lobby says DIRECT n MS or PING n MS.
+   - **Reviewed and hardened (two independent reviews, then fixes with a check for each):** a resync is a rollback on the guest, never a jump (the host sends the tick the guest has reached; 26 saved states); a hash from before a resync is not compared (no false second desync on a link that reorders); resends back off to four a second while the other page runs no frames; the tick clock keeps its half-tick offset after a replay and a stall; a direct link that turns 45 ms slower than the relay hands the inputs back and is retaken when it is not (the relay measured afresh first, so a home network's bad moment keeps the link); doubt counted in ticks (as fast on a 30 Hz screen); the other page cannot replay the relay's own words, flood offers or candidates, or fake a pong.
+   - **Numbers:** PROTOCOL 7 (6 is the countries build's). sw.js v34 here. `relay/` and `server/` unchanged: nothing to deploy.
+   - **Privacy:** with a direct link each browser learns the other's public IP address, and two public STUN servers see the players' addresses (README, Online).
+   - **Not done (stage 3):** relayed media for pairs that cannot connect directly (Cloudflare TURN or a small regional server); to be decided after a play-test.
+   - **For the play-test:** two homes on different providers: does the lobby say DIRECT, what the number is, and how the match feels; then the same with one player on a phone's hotspot.
+
 ## Working rules (apply to every phase)
 - **Process:**
   - Deliver phase by phase. At the end of each phase:
@@ -286,14 +297,15 @@ How the lanes work:
 | `npm run test:tournament-ui` (8151) | SUMMER CUP screens | 35 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
 | `npm run test:touch` (8155) | touch controls (phone contexts) | 40 |
-| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow; rollback (latency, desyncs, replays, message rate) and the snap fallback | 83 |
+| `npm run test:online` (8157, plus 8158 python) | host + guest pages, server on 127.0.0.1 only; the static-site + relay flow; rollback (the input delay, latency, desyncs, replays, message rate) and the snap fallback; a direct link between two pages (taken, eased corrections, cut and remade) | 92 |
 | `npm run test:controls` (8159) | key rebinding, hints, rumble, the 1b keys and OK guards, replay hold | 50 |
 | `npm run test:saves` (8161) | save export / import | 47 |
 | `npm run test:music` (8165) | title and menu music (writes .playtest/music/*.wav) | 37 |
 | `npm run test:challenge` | challenge rules, stars, daily seed (bot-daily: 20 games a day) | 19 |
 | `npm run test:challenge-ui` (8163) | challenge screens and matches | 28 |
 | `npm run test:snap` | online snapshot format, adaptive guest delay, net.js relay choice, rollback dispatch | 46 |
-| `npm run test:rollback` | online rollback: state codec coverage / round trips / hidden classes, two peers through a fake link, stall, desync recovery, time sync, cost | 42 |
+| `npm run test:rollback` | online rollback: state codec coverage / round trips / hidden classes, two peers through a fake link, stall, desync recovery, time sync, the input delay, a lossy / repeating / reordering link, the session's rules one at a time (message size, stale messages, a jump, the tick a resync is sent for, resending), cost | 66 |
+| `npm run test:direct` | online play's direct link with a fake clock, relay and WebRTC: signalling, the path the inputs take, doubt, a dead link, the retries, a slow link handed back to the relay, what a hostile page may send; two real sessions over both paths (cut both ways; one way with a 30 Hz guest) | 39 |
 | `npm run test:xengine` (127.0.0.1, a port the system picks) | dmath's bits and 34 whole matches: the same fingerprint in Node and a Chromium page | 5 |
 | `npm run icons` (8148) | regenerates icons | – |
 | `npm run measure:feel` | feel numbers per level (not a pass/fail) | – |

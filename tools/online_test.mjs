@@ -47,6 +47,16 @@
 //     guest playing (rollbacks and all); at most about 60 input messages a second each way;
 //   - the snapshot mode (ONLINE_MODE 'snap', __pf.app.onlineMode) still plays: snapshots and the
 //     guest's input flowing.
+//   (8.5, docs/specs/phase8-5-online-direct.md: the input delay, the direct link:)
+//   - every page gets window.__pfIce (an init script): false (no direct link) for the flows above,
+//     so they test the relay as before; [] (a direct link, no STUN server: this computer's own
+//     addresses only, nothing leaves it) for the direct link's own flow;
+//   - the input delay: the host's start carries it, both sessions use it, own input shows on own
+//     screen the delay plus 1-2 ticks after it is read;
+//   - the direct link: open and taken in the lobby (DIRECT n MS on both), a match whose inputs
+//     all go by it (none through the relay, whose socket still carries the pause and the other
+//     player leaving), no desync, corrections eased on screen with the match untouched, nothing
+//     allocated per frame by the sending.
 //   The test's own shortcuts (__pf.step, forceFoul, __pf.rb.edit / until) change the host's match
 //   outside its inputs: a rebase, the guest takes the host's state.
 // Replays and weather are off (init scripts) except where a check is about them.
@@ -64,7 +74,7 @@ import { frameRecord, frameSummary } from './frame_check.mjs';
 import { ROW, toTitleRow, extrasRow } from './menu_rows.mjs';
 import { OP, encodeFrame, FrameParser, acceptKey } from '../server/ws.mjs';
 import { PROTOCOL } from '../src/online/net.js';
-import { ROLLBACK_MAX } from '../src/online/rollback.js';
+import { ROLLBACK_MAX, DELAY_MIN, DELAY_MAX } from '../src/online/rollback.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] || resolve(ROOT, '.playtest/online'));
@@ -86,6 +96,7 @@ const PY_URL = `${PY_ORIGIN}/index.html?debug=1`;
 const PAGES_ORIGIN = 'https://lazerx2reem.github.io';
 const PAGES_URL = `${PAGES_ORIGIN}/pixel-football/?debug=1`;
 const PING_RE = /PING \d+ MS/;
+const DIRECT_RE = /DIRECT \d+ MS/;
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
@@ -247,13 +258,15 @@ function makeRun(page, tag) {
 }
 
 // A page in its own context. opts.relay: window.__pfRelay (default NO_RELAY, a closed port: no
-// test ever reaches the real cloud relay); opts.pages: serve this folder as GitHub Pages would.
+// test ever reaches the real cloud relay); opts.pages: serve this folder as GitHub Pages would;
+// opts.ice: window.__pfIce (default false: no direct link, the relay carries everything; []: a
+// direct link with no STUN server, so no test ever reaches one).
 async function newPage(browser, opts) {
   const o = Object.assign({}, opts || {});
-  const relay = o.relay === undefined ? NO_RELAY : o.relay, pages = o.pages === true;
-  delete o.relay; delete o.pages;
+  const relay = o.relay === undefined ? NO_RELAY : o.relay, pages = o.pages === true, ice = o.ice === undefined ? false : o.ice;
+  delete o.relay; delete o.pages; delete o.ice;
   const ctx = await browser.newContext(Object.assign({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }, o));
-  await ctx.addInitScript((r) => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; window.__pfRelay = r; }, relay);
+  await ctx.addInitScript(([r, i]) => { window.__pfReplaysOff = true; window.__pfWeatherOff = true; window.__pfRelay = r; window.__pfIce = i; }, [relay, ice]);
   if (pages) await routePages(ctx);
   const page = await ctx.newPage();
   const errors = [];
@@ -456,8 +469,10 @@ try {
   // ---- two pages: host and guest ----------------------------------------------------------------
   // The GPU (Metal), as the other browser suites: the default launch draws both pages in
   // software (SwiftShader), which took about 8 CPU cores for the length of this suite.
+  // (the direct link's flow: this computer's own addresses as they are, not as multicast names
+  // another page would have to look up)
   browser = await chromium.launch({
-    args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--disable-background-timer-throttling'],
+    args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--disable-background-timer-throttling', '--disable-features=WebRtcHideLocalIpsWithMdns'],
   });
   const H = await newPage(browser);
   const G = await newPage(browser, { hasTouch: true });
@@ -612,7 +627,8 @@ try {
     await RG.frames(20);
     const mh = await matchState(hp), mg = await matchState(gp);
     const slots = () => ({ two: __pf.input.twoPlayer, c1: __pf.match.teams[1].ctrl === __pf.rbSlots[1], c0: __pf.match.teams[0].ctrl === __pf.rbSlots[0],
-      rb: __pf.app.rb ? { mid: __pf.app.rb.mid, me: __pf.app.rb.me } : null, p: __pf.net.protocol });
+      rb: __pf.app.rb ? { mid: __pf.app.rb.mid, me: __pf.app.rb.me, delay: __pf.app.rb.delay } : null, p: __pf.net.protocol,
+      rtc: __pf.net.rtc, direct: __pf.net.direct, peer: __pf.net.peerRtt });
     const two = await hp.evaluate(slots), twoG = await gp.evaluate(slots);
     check('ENTER on the host kicks off on both: host mode online, guest mode guest; same clubs, 20 s halves, the same weather (RAIN)',
       ok && mh.mode === 'online' && mh.online === 1 && mg.mode === 'guest' && mg.online === 2 && !two.two &&
@@ -621,6 +637,10 @@ try {
     check(`rollback (protocol ${PROTOCOL}): both computers run the match - a session on each (host 0, guest 1, the same match number), the match's own slots on both (team 0 the host's, team 1 the guest's)`,
       two.rb && twoG.rb && two.rb.me === 0 && twoG.rb.me === 1 && two.rb.mid === twoG.rb.mid && two.c0 && two.c1 && twoG.c0 && twoG.c1 && two.p === PROTOCOL && twoG.p === PROTOCOL,
       JSON.stringify({ two, twoG }));
+    check(`the input delay: the host's start carries it, both sessions use the same (${DELAY_MIN} to ${DELAY_MAX} ticks by the players' round trip: ${DELAY_MIN} on this computer); ` +
+      'the direct link is off for these pages (window.__pfIce false): the relay carries the match',
+      two.rb && twoG.rb && two.rb.delay === twoG.rb.delay && two.rb.delay >= DELAY_MIN && two.rb.delay <= DELAY_MAX && two.rtc === 'none' && twoG.rtc === 'none' && !two.direct && !twoG.direct,
+      `delay ${two.rb && two.rb.delay}/${twoG.rb && twoG.rb.delay}, round trip ${two.peer}/${twoG.peer} ms, rtc ${two.rtc}/${twoG.rtc}`);
     const lanH = await hp.evaluate(() => ({ via: __pf.net.viaCloud, lan: __pf.net.triedLan, cloud: __pf.net.triedCloud, inMatch: __pf.net.inMatch }));
     const lanG = await gp.evaluate(() => ({ via: __pf.net.viaCloud, cloud: __pf.net.triedCloud, inMatch: __pf.net.inMatch, rtt: __pf.net.rtt }));
     check('the LAN server\'s pages: their own /ws, first (viaCloud false, the cloud never tried though __pfRelay is set); inMatch on',
@@ -660,7 +680,8 @@ try {
     check('a tap of PASS on the guest is exactly one press, in its input on both computers (latched, never lost or doubled)', ppG === 1 && ppH === 1, `presses guest ${ppG} host ${ppH}`);
   }
 
-  // each player's own input on their own screen within 2 ticks (no wait for the other computer)
+  // each player's own input on their own screen the input delay plus 1-2 ticks after it is read
+  // (no wait for the other computer)
   {
     const ownLatency = async (page, ti) => {
       const t0 = await page.evaluate((ti) => {
@@ -675,9 +696,10 @@ try {
       return page.evaluate((t0) => {
         __pf.app.tickHook = null;
         const s = __pf.app.rb, log = window.__lat.log;
-        // the first tick stepped with RIGHT in this computer's input, then the first state after
-        // it with the player's velocity turned right (the screen shows each tick's state as soon
-        // as it is stepped); log entry [cur, vx]: the state before tick cur
+        // the first tick stepped with RIGHT in this computer's input (read s.delay ticks before
+        // it), then the first state after it with the player's velocity turned right (the screen
+        // shows each tick's state as soon as it is stepped); log entry [cur, vx]: the state
+        // before tick cur
         let tIn = -1;
         for (let t = t0; t < s.cur; t++) { const a = s.localInput(t)[0]; if (((a << 16) >> 16) > 16000) { tIn = t; break; } }
         let base = null, tMove = -1;
@@ -685,15 +707,16 @@ try {
           if (cur === tIn) base = vx;
           if (base !== null && cur > tIn && vx - base > 1) { tMove = cur; break; }
         }
-        return { tIn, tMove, ticks: tIn >= 0 && tMove >= 0 ? tMove - tIn : -1, rollbacks: s.rollbacks, max: s.maxRollback };
+        return { tIn, tMove, ticks: tIn >= 0 && tMove >= 0 ? tMove - tIn : -1, delay: s.delay, rollbacks: s.rollbacks, max: s.maxRollback };
       }, t0);
     };
     await RH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 8000);
     const lg = await ownLatency(gp, 1);
     const lh = await ownLatency(hp, 0);
-    check('own input on own screen within 2 ticks, on both computers (RIGHT: the player turns right on the tick it is pressed, never waiting for the other side)',
-      lg.ticks >= 1 && lg.ticks <= 2 && lh.ticks >= 1 && lh.ticks <= 2,
-      `guest ${lg.ticks} tick(s), host ${lh.ticks} tick(s) (${(lg.ticks * 1000 / 60).toFixed(1)} / ${(lh.ticks * 1000 / 60).toFixed(1)} ms); rollbacks so far guest ${lg.rollbacks} (max ${lg.max}), host ${lh.rollbacks} (max ${lh.max})`);
+    check('own input on own screen the input delay plus 1-2 ticks after it is read, on both computers (RIGHT: the player turns right on the tick his input acts, never waiting for the other side)',
+      lg.ticks >= 1 && lg.ticks <= 2 && lh.ticks >= 1 && lh.ticks <= 2 && lg.delay === lh.delay && lg.delay >= DELAY_MIN && lg.delay <= DELAY_MAX,
+      `the delay ${lg.delay} ticks, then guest ${lg.ticks} tick(s), host ${lh.ticks} tick(s) (${((lg.delay + lg.ticks) * 1000 / 60).toFixed(1)} / ${((lh.delay + lh.ticks) * 1000 / 60).toFixed(1)} ms from the key); ` +
+      `rollbacks so far guest ${lg.rollbacks} (max ${lg.max}), host ${lh.rollbacks} (max ${lh.max})`);
   }
 
   // the same clock and score on the guest
@@ -1052,10 +1075,16 @@ try {
     await play(16);
     // per message, sound or key (not per frame): the message handler, audio nodes, key events
     // (and net.js send: a JSON control message, a pause or a replay skip)
+    // (and the players' pings: a timer's, every two seconds)
     const isEvent = (k) => k.startsWith('audio.js') || k.startsWith('input.js:(anon)') || k.startsWith('online/net.js:onMessage') ||
-      k.startsWith('online/net.js:ws.onmessage') || k.startsWith('online/snap.js:take') || k.startsWith('online/net.js:send:');
-    const windows = [];
-    for (let i = 0; i < 3; i++) {
+      k.startsWith('online/net.js:ws.onmessage') || k.startsWith('online/snap.js:take') || k.startsWith('online/net.js:send:') ||
+      /^online\/net\.js:(peerTick|schedulePeer|sendPing|gotPing|gotPong|relayBin):/.test(k);
+    // Three windows, and up to three more while none is under the limit: what is made per frame
+    // shows in every window, while the engine's own work on a function that has just met
+    // something new (a branch real play takes and the warm-up did not) shows in one and is gone.
+    const windows = [], ALLOC_LIMIT = 32;
+    for (let i = 0; i < 6; i++) {
+      if (i >= 3 && windows.some((w) => w.perFrame < ALLOC_LIMIT)) break;
       await cdp.send('HeapProfiler.collectGarbage');
       await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
       const fr0 = await hp.evaluate(() => __pf.app.frames);
@@ -1075,7 +1104,7 @@ try {
       const hot = all.filter(([k]) => !isEvent(k)).reduce((t, e) => t + e[1], 0);
       const ev = all.filter(([k]) => isEvent(k)).reduce((t, e) => t + e[1], 0);
       const frames = Math.max(1, fr1 - fr0);
-      windows.push({ frames, perFrame: hot / frames, ev, top: all.filter(([k]) => !isEvent(k)).slice(0, 4), evTop: all.filter(([k]) => isEvent(k)).slice(0, 3) });
+      windows.push({ frames, perFrame: hot / frames, ev, all: all.filter(([k]) => !isEvent(k)), top: all.filter(([k]) => !isEvent(k)).slice(0, 4), evTop: all.filter(([k]) => isEvent(k)).slice(0, 3) });
     }
     for (const [i, w] of windows.entries()) {
       console.log(`      host window ${i + 1}: ${w.frames} frames, ${f1(w.perFrame)} B/frame, messages/sounds/keys ${w.ev} B`);
@@ -1086,8 +1115,13 @@ try {
     const st = () => { const s = __pf.app.rb; return { rollbacks: s.rollbacks, rolled: s.rolledTicks, max: s.maxRollback, stalls: __pf.rb.stalls, desyncs: s.desyncs, checked: s.checked,
       resyncs: s.resyncs, cur: s.cur, skipped: __pf.rb.skipped, nd: __pf.net.desyncs }; };
     const sh = await hp.evaluate(st), sg = await gp.evaluate(st);
-    check('no per-frame allocation on the host\'s online match path (rollback: the inputs both ways, rollbacks and re-simulation; best of three windows under 32 B/frame)',
-      rates[0] < 32, `B/frame best ${f1(rates[0])}, median ${f1(rates[1])}, worst ${f1(rates[2])}; host rollbacks ${sh.rollbacks} (${sh.rolled} ticks re-simulated, longest ${sh.max})`);
+    // (the online path's own code, apart from the match's and the drawing's: the frame loop's online part, the session, the connection)
+    const ownOf = (w) => w.all.filter(([k]) => /^online\/(rollback|state|net|rtc)\.js:/.test(k) || /^main\.js:(rbFrame|rbTick|rbOnTick|ease\w+):/.test(k)).reduce((t, e) => t + e[1], 0) / w.frames;
+    const own = windows.map(ownOf).sort((a, b) => a - b);
+    check(`no per-frame allocation on the host's online match path (rollback: the inputs both ways, rollbacks and re-simulation; the best window under ${ALLOC_LIMIT} B/frame - three windows, ` +
+      'up to six while none is under it)',
+      rates[0] < ALLOC_LIMIT, `B/frame best ${f1(rates[0])}, median ${f1(rates[rates.length >> 1])}, worst ${f1(rates[rates.length - 1])} of ${rates.length} windows; the online code's own share: best ${f1(own[0])}, ` +
+      `worst ${f1(own[own.length - 1])}; host rollbacks ${sh.rollbacks} (${sh.rolled} ticks re-simulated, longest ${sh.max})`);
     check('no desyncs in natural play (both keyboards, about a minute): every checkpoint hash compared equal on both computers',
       sh.desyncs === 0 && sg.desyncs === 0 && sh.checked > 20 && sg.checked > 20 && sh.resyncs === 0 && sg.resyncs === 0,
       `checkpoints compared host ${sh.checked} guest ${sg.checked}; desyncs ${sh.desyncs}/${sg.desyncs}; rollbacks host ${sh.rollbacks} (max ${sh.max}) guest ${sg.rollbacks} (max ${sg.max}); stalled frames ${sh.stalls}/${sg.stalls}; events not presented twice ${sh.skipped}/${sg.skipped}`);
@@ -1463,6 +1497,216 @@ try {
     RH.pals.push(...RCH.pals, ...RCG.pals);
     extraErrors.push(...CH.errors, ...CG.errors);
     await CH.ctx.close(); await CG.ctx.close();
+  }
+
+  // ---- the direct link (8.5): two pages that may connect to each other (window.__pfIce = []) ----
+  {
+    const DH = await newPage(browser, { ice: [] });
+    const DG = await newPage(browser, { ice: [] });
+    // (the test's handle on each page's peer connections: to cut the link from outside the game)
+    const grab = () => {
+      const RTC = window.RTCPeerConnection;
+      window.__pcs = [];
+      if (RTC) window.RTCPeerConnection = function (c) { const pc = new RTC(c); window.__pcs.push(pc); return pc; };
+    };
+    await DH.ctx.addInitScript(grab); await DG.ctx.addInitScript(grab);
+    const dh = DH.page, dg = DG.page;
+    const RDH = makeRun(dh, 'direct-host'), RDG = makeRun(dg, 'direct-guest');
+    await dh.goto(URL); await dg.goto(URL);
+    await RDH.boot(); await RDG.boot();
+    await RDH.toOnline();
+    await RDH.press('Enter');                      // HOST A MATCH
+    await RDH.waitFor(() => __pf.net.status === 'room', null, 8000);
+    const code = await dh.evaluate(() => __pf.net.code);
+    await RDG.toOnline();
+    await RDG.onlineRow(1);
+    await RDG.press('Enter');
+    await dg.keyboard.type(code);
+    await RDG.press('Enter');
+    const okM = await RDH.waitFor(() => __pf.online.screen === 'mode', null, 8000) && await RDG.waitFor(() => __pf.online.screen === 'mode', null, 8000);
+    const taken = () => __pf.net.direct === true && __pf.net.peerRtt >= 0;
+    const okD = await RDH.waitFor(taken, null, 12000) && await RDG.waitFor(taken, null, 12000);
+    await RDH.frames(3); await RDG.frames(3);
+    const nst = () => { const n = __pf.net; return { st: n.status, rtc: n.rtc, direct: n.direct, shaky: n.shaky, peer: n.peerRtt, relay: n.relayRtt, dir: n.directRtt, rtt: n.rtt, tries: n.rtcTries, pcs: window.__pcs.length }; };
+    const nh = await dh.evaluate(nst), ng = await dg.evaluate(nst);
+    const tdh = await RDH.litTexts(), tdg = await RDG.litTexts();
+    await RDH.pal('mode');
+    await RDG.pal('mode');
+    check('the direct link: once paired and checked the host offers one, the relay passes its signalling, and it opens between the two pages (one connection each, the host\'s first try); ' +
+      'measured and taken for the inputs on both; the relay\'s socket stays (paired, its ping known); the mode screens say DIRECT n MS',
+      okM && okD && nh.st === 'paired' && ng.st === 'paired' && nh.rtc === 'open' && ng.rtc === 'open' && nh.direct && ng.direct && nh.dir >= 0 && ng.dir >= 0 && nh.peer === nh.dir && ng.peer === ng.dir &&
+      nh.relay >= 0 && nh.tries === 1 && ng.tries === 0 && nh.pcs === 1 && ng.pcs === 1 && nh.rtt >= 0 && DIRECT_RE.test(tdh) && DIRECT_RE.test(tdg) && !PING_RE.test(tdh),
+      `host ${JSON.stringify(nh)}; guest ${JSON.stringify(ng)}; ${[DIRECT_RE.exec(tdh), DIRECT_RE.exec(tdg)].map((m) => m && m[0]).join(' / ')}`);
+
+    // VERSUS, both pick, the match-up, a match
+    await RDH.press('Enter');
+    await RDH.waitFor(() => __pf.online.screen === 'pick');
+    await RDH.press('Enter');
+    await RDG.waitFor(() => __pf.online.screen === 'pick', null, 8000);
+    await RDG.press('Enter');
+    const okVs = await RDH.waitFor(() => __pf.online.screen === 'vs', null, 8000) && await RDG.waitFor(() => __pf.online.screen === 'vs', null, 8000);
+    await RDG.frames(3);
+    const tvs = await RDG.litTexts();
+    await RDG.pal('vs');
+    await dh.evaluate(() => { __pf.app.onlineHalf = 200; });
+    await RDH.press('Enter');
+    const okK = await RDG.waitFor(() => __pf.app.screen === 1 && __pf.app.online === 2, null, 8000);
+    await RDH.waitFor(() => __pf.match.state === __pf.ST.PLAY, null, 10000);
+    const cnt = () => {
+      const n = __pf.net, r = __pf.app.rb;
+      return { sd: n.sentDirect, sr: n.sentRelay, rd: n.recvDirect, rr: n.recvRelay, frames: __pf.app.frames, cur: r.cur, delay: r.delay, desyncs: r.desyncs, checked: r.checked, resyncs: r.resyncs,
+        rollbacks: r.rollbacks, max: r.maxRollback, stalls: __pf.rb.stalls, eased: __pf.rb.eased, doubts: n.doubts, direct: n.direct, shaky: n.shaky, rtc: n.rtc, tries: n.rtcTries };
+    };
+    const both = async () => [await dh.evaluate(cnt), await dg.evaluate(cnt)];
+    // (the host's allocations while it sends by the direct link: sampled over the next two steps,
+    // after a second of play - the engine's own one-off work on a function new to it is not a frame's cost)
+    await sleep(1000);
+    const cdp = await DH.ctx.newCDPSession(dh);
+    await cdp.send('HeapProfiler.enable');
+    await cdp.send('HeapProfiler.collectGarbage');
+    await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+    const [h0, g0] = await both();
+    await dg.keyboard.down('KeyD');
+    await dh.keyboard.down('KeyA');
+    await sleep(1200);
+    const held = await dh.evaluate(() => __pf.match.teams[1].ctrl.mx);
+    await dg.keyboard.up('KeyD');
+    await dh.keyboard.up('KeyA');
+    await sleep(400);
+    const [h1, g1] = await both();
+    const mh = await matchState(dh), mg = await matchState(dg);
+    await RDH.pal('match');
+    const fh = h1.frames - h0.frames, fg = g1.frames - g0.frames;
+    const quietRelay = (a, b) => (b.doubts === a.doubts ? b.sr === a.sr : b.sr - a.sr < 40);
+    check('the direct link: the match-up says DIRECT; a match - every input message goes by the link (about one a frame each way, none through the relay), RIGHT held on the guest moves team 1 ' +
+      'on the host; the same input delay on both, the same clubs and clock, no desync',
+      okVs && DIRECT_RE.test(tvs) && okK && h1.sd - h0.sd >= 0.6 * fh && g1.sd - g0.sd >= 0.6 * fg && h1.rd - h0.rd >= 0.6 * fg && g1.rd - g0.rd >= 0.6 * fh && quietRelay(h0, h1) && quietRelay(g0, g1) &&
+      h1.rr === h0.rr && g1.rr === g0.rr && held === 1 && h1.delay === g1.delay && h1.delay >= DELAY_MIN && h1.delay <= DELAY_MAX && h1.direct && g1.direct && h1.desyncs === 0 && g1.desyncs === 0 &&
+      mh.info === mg.info && Math.abs(mh.time - mg.time) < 0.5,
+      `host +${h1.sd - h0.sd} direct / +${h1.sr - h0.sr} relay in ${fh} frames (got +${h1.rd - h0.rd} / +${h1.rr - h0.rr}), guest +${g1.sd - g0.sd} / +${g1.sr - g0.sr} in ${fg} frames (got +${g1.rd - g0.rd} / +${g1.rr - g0.rr}); ` +
+      `delay ${h1.delay}/${g1.delay}, mx ${held}, doubts ${h1.doubts}/${g1.doubts}, rollbacks ${h1.rollbacks} (max ${h1.max}) / ${g1.rollbacks} (max ${g1.max}), stalled frames ${h1.stalls}/${g1.stalls}`);
+
+    // A correction eased on screen: the guest's messages are held for 10 frames while its player
+    // turns (a late burst, as a bad moment on Wi-Fi), so the host has guessed wrong for those
+    // ticks and rolls back. Each frame on the host: every player's place in the match and his
+    // offset on screen; and around one drawing, that the match's own values come back exactly.
+    await dg.evaluate(() => { const n = __pf.net, send = n.sendRb; window.__hold = 0; n.sendRb = (v) => (window.__hold > 0 ? (window.__hold--, true) : send(v)); });
+    const sampling = dh.evaluate(() => new Promise((res) => {
+      const m = __pf.match, P = m.players, b = m.ball, off = __pf.rb.ease, N = 80;
+      const x = [], ox = [], y = [], oy = [];
+      const r0 = __pf.app.rb.rollbacks, e0 = __pf.rb.eased;
+      let n = 0, same = true, drawn = 0;
+      const keep = new Float64Array(46);
+      const grabAll = () => { for (let i = 0; i < 10; i++) { const p = P[i]; keep[i * 4] = p.x; keep[i * 4 + 1] = p.px; keep[i * 4 + 2] = p.y; keep[i * 4 + 3] = p.py; }
+        keep[40] = b.x; keep[41] = b.px; keep[42] = b.y; keep[43] = b.py; keep[44] = b.z; keep[45] = b.pz; };
+      const sameAll = () => { for (let i = 0; i < 10; i++) { const p = P[i]; if (keep[i * 4] !== p.x || keep[i * 4 + 1] !== p.px || keep[i * 4 + 2] !== p.y || keep[i * 4 + 3] !== p.py) return false; }
+        return keep[40] === b.x && keep[41] === b.px && keep[42] === b.y && keep[43] === b.py && keep[44] === b.z && keep[45] === b.pz; };
+      const tick = () => {
+        const fx = [], fy = [], gx = [], gy = [];
+        let up = false;
+        for (let i = 0; i < 10; i++) { fx.push(P[i].x); fy.push(P[i].y); gx.push(off[i * 3]); gy.push(off[i * 3 + 1]); if (off[i * 3] !== 0 || off[i * 3 + 1] !== 0) up = true; }
+        x.push(fx); y.push(fy); ox.push(gx); oy.push(gy);
+        if (up && drawn < 6) { grabAll(); __pf.render(); if (!sameAll()) same = false; drawn++; }
+        if (++n < N) { requestAnimationFrame(tick); return; }
+        // the player moved furthest by a correction: his largest step from one frame to the next
+        // in the match (the jump) and as drawn (the match's place plus the offset)
+        let who = -1, peak = 0, peakAt = -1;
+        for (let f = 0; f < N; f++) for (let i = 0; i < 10; i++) { const d = Math.hypot(ox[f][i], oy[f][i]); if (d > peak) { peak = d; who = i; peakAt = f; } }
+        let raw = 0, shown = 0, zeroAt = -1;
+        if (who >= 0) {
+          for (let f = 1; f < N; f++) {
+            raw = Math.max(raw, Math.hypot(x[f][who] - x[f - 1][who], y[f][who] - y[f - 1][who]));
+            shown = Math.max(shown, Math.hypot(x[f][who] + ox[f][who] - x[f - 1][who] - ox[f - 1][who], y[f][who] + oy[f][who] - y[f - 1][who] - oy[f - 1][who]));
+          }
+          for (let f = peakAt; f < N; f++) { let any = false; for (let i = 0; i < 10; i++) if (ox[f][i] !== 0 || oy[f][i] !== 0) any = true; if (!any) { zeroAt = f; break; } }
+        }
+        res({ who, peak, peakAt, zeroAt, raw, shown, same, drawn, rollbacks: __pf.app.rb.rollbacks - r0, eased: __pf.rb.eased - e0, max: __pf.app.rb.maxRollback });
+      };
+      requestAnimationFrame(tick);
+    }));
+    await dg.evaluate(() => { window.__hold = 10; });
+    await dg.keyboard.down('KeyD');
+    const es = await sampling;
+    await dg.keyboard.up('KeyD');
+    await sleep(700);
+    const [h2, g2] = await both();
+    // the host's allocations over those two steps, by function
+    const prof = await cdp.send('HeapProfiler.stopSampling');
+    await cdp.detach();
+    const mine = new Map();
+    (function walk(n) {
+      const cf = n.callFrame;
+      if (cf.url.includes('/src/') && n.selfSize > 0) {
+        const k = `${cf.url.split('/src/')[1]}:${cf.functionName || '(anon)'}:${cf.lineNumber + 1}`;
+        mine.set(k, (mine.get(k) || 0) + n.selfSize);
+      }
+      for (const c of n.children || []) walk(c);
+    })(prof.profile.head);
+    const sendB = [...mine.entries()].filter(([k]) => k.startsWith('online/net.js:sendRb:') || k.startsWith('online/rtc.js:send:')).reduce((t, e) => t + e[1], 0);
+    // (the connection's own files only: the match's are measured, after a warm-up, further up)
+    const onlineB = [...mine.entries()].filter(([k]) => k.startsWith('online/net.js') || k.startsWith('online/rtc.js')).sort((a, b) => b[1] - a[1]);
+    for (const [k, v] of onlineB.slice(0, 4)) console.log(`        ${String(v).padStart(7)} B  ${k} (the host, ${h2.frames - h0.frames} frames by the direct link: per message or ping)`);
+    check('the direct link: a correction is eased on screen - the guest\'s inputs arrive in one late burst, the host rolls back, and the player it had guessed wrong is drawn sliding to his place ' +
+      '(his largest step on screen well under his jump in the match), the offsets gone within half a second; the drawing leaves the match\'s own values exactly as they were; no desync after it',
+      es.rollbacks >= 1 && es.eased >= 1 && es.who >= 0 && es.peak > 1 && es.peak <= 40 && es.raw > 2 && es.shown < 0.7 * es.raw && es.zeroAt > es.peakAt && es.zeroAt - es.peakAt <= 30 &&
+      es.same && es.drawn >= 1 && h2.desyncs === 0 && g2.desyncs === 0 && h2.resyncs === 0 && g2.resyncs === 0 && h2.checked > h1.checked && g2.checked > g1.checked,
+      `player ${es.who}: offset up to ${es.peak.toFixed(1)} px (frame ${es.peakAt}), gone at frame ${es.zeroAt}; largest step in the match ${es.raw.toFixed(1)} px, on screen ${es.shown.toFixed(1)} px; ` +
+      `rollbacks +${es.rollbacks} (longest ${es.max}), eased +${es.eased}; ${es.drawn} drawings checked, values kept ${es.same}; checkpoints compared ${h2.checked}/${g2.checked}; doubts ${h2.doubts}/${g2.doubts}`);
+    check('the direct link: sending by it allocates nothing per frame (net.js sendRb and rtc.js send: under 2 B a frame sampled over the two steps above - anything made per frame would be 16 B a frame or more)',
+      sendB < 2 * (h2.frames - h0.frames), `${sendB} B in sendRb / send over ${h2.frames - h0.frames} host frames; net.js and rtc.js in all ${onlineB.reduce((t, e) => t + e[1], 0)} B (the message handlers and the pings: per message, per ping)`);
+
+    // the control messages still go by the relay: the host pauses, the guest holds; back again
+    await RDH.press('Escape');
+    const okP = await RDG.waitFor(() => __pf.app.hostPaused === true, null, 4000);
+    const tp = await RDG.texts();
+    await RDH.press('Enter');
+    const okR = await RDG.waitFor(() => __pf.app.hostPaused === false, null, 4000);
+    const [h3, g3] = await both();
+    check('the direct link: a pause still goes by the relay (the host pauses: HOST PAUSED on the guest; ENTER: both play on), the link kept',
+      okP && /HOST PAUSED/.test(tp) && okR && h3.direct && g3.direct && h3.rtc === 'open' && g3.rtc === 'open', `paused ${okP}, resumed ${okR}, ${h3.rtc}/${g3.rtc}`);
+
+    // The link is cut from outside the game (the guest's connection closed under it): the relay
+    // carries the inputs at once and the match goes on; the host makes a new link and it is taken.
+    await sleep(300);
+    const [h4, g4] = await both();
+    const tCut = Date.now();
+    await dg.evaluate(() => { for (const pc of window.__pcs) pc.close(); });
+    await dg.keyboard.down('KeyS');
+    const okOff = await RDH.waitFor(() => __pf.net.direct === false, null, 9000) && await RDG.waitFor(() => __pf.net.direct === false, null, 9000);
+    const offMs = Date.now() - tCut;
+    const [h5, g5] = await both();
+    await sleep(1000);
+    const [h6, g6] = await both();
+    const heldS = await dh.evaluate(() => __pf.match.teams[1].ctrl.my);
+    await dg.keyboard.up('KeyS');
+    check('the direct link is cut mid-match (the guest\'s connection closed under the game): both sides are off it within seconds and the match goes on by the relay ' +
+      '(the inputs both ways through it, DOWN held on the guest moves team 1 on the host, both clocks running, hardly a stalled frame), no desync',
+      okOff && !h6.direct && !g6.direct && h6.sr - h5.sr >= 0.6 * (h6.frames - h5.frames) && g6.sr - g5.sr >= 0.6 * (g6.frames - g5.frames) && h6.rr > h5.rr && g6.rr > g5.rr && h6.sd === h5.sd && g6.sd === g5.sd &&
+      heldS === 1 && h6.cur - h4.cur > 30 && g6.cur - g4.cur > 30 && h6.stalls - h4.stalls < 45 && g6.stalls - g4.stalls < 45 && h6.desyncs === 0 && g6.desyncs === 0,
+      `off the link after ${offMs} ms; in the next second host +${h6.sr - h5.sr} by the relay (got +${h6.rr - h5.rr}), guest +${g6.sr - g5.sr} (got +${g6.rr - g5.rr}); ticks since the cut ${h6.cur - h4.cur}/${g6.cur - g4.cur}, ` +
+      `stalled frames ${h6.stalls - h4.stalls}/${g6.stalls - g4.stalls}, doubts ${h6.doubts}/${g6.doubts}, rtc ${h6.rtc}/${g6.rtc}, my ${heldS}`);
+    const okBack = await RDH.waitFor(() => __pf.net.direct === true && __pf.net.rtcTries === 2, null, 14000) && await RDG.waitFor(() => __pf.net.direct === true, null, 6000);
+    const backMs = Date.now() - tCut;
+    const [h7, g7] = await both();
+    await sleep(1000);
+    const [h8, g8] = await both();
+    const pcs = [await dh.evaluate(() => window.__pcs.length), await dg.evaluate(() => window.__pcs.length)];
+    check('...and the host tries again by itself: a second link (a new connection on each side) is measured and taken, the inputs are back on it (none through the relay), ' +
+      'every checkpoint since the kick-off compared equal',
+      okBack && h8.direct && g8.direct && h8.tries === 2 && pcs[0] === 2 && pcs[1] === 2 && h8.sd - h7.sd >= 0.6 * (h8.frames - h7.frames) && g8.sd - g7.sd >= 0.6 * (g8.frames - g7.frames) &&
+      quietRelay(h7, h8) && quietRelay(g7, g8) && h8.desyncs === 0 && g8.desyncs === 0 && h8.resyncs === 0 && g8.resyncs === 0 && h8.checked > h4.checked && g8.checked > g4.checked,
+      `back after ${backMs} ms (try ${h8.tries}); in the next second host +${h8.sd - h7.sd} direct / +${h8.sr - h7.sr} relay, guest +${g8.sd - g7.sd} / +${g8.sr - g7.sr}; checkpoints compared ${h8.checked}/${g8.checked}, ` +
+      `desyncs ${h8.desyncs}/${g8.desyncs}, stalled frames in all ${h8.stalls}/${g8.stalls}`);
+    // the guest leaves: the host is told by the relay, and its link is closed
+    await RDG.press('Escape');
+    await RDG.press('KeyQ');
+    const okL = await RDH.waitFor(() => __pf.app.screen === 7 && __pf.online.screen === 'left', null, 6000);
+    const end = await dh.evaluate(() => ({ rtc: __pf.net.rtc, direct: __pf.net.direct, states: window.__pcs.map((pc) => pc.connectionState).join() }));
+    check('the direct link: the guest leaves (ESC, Q): the host sees OPPONENT LEFT, told by the relay; its connections are closed',
+      okL && end.direct === false && end.rtc === 'off' && end.states === 'closed,closed', JSON.stringify(end));
+    RH.pals.push(...RDH.pals, ...RDG.pals);
+    extraErrors.push(...DH.errors, ...DG.errors);
+    await DH.ctx.close(); await DG.ctx.close();
   }
 
   // ---- the game on GitHub Pages (routed from this folder): no own /ws, the address line --------

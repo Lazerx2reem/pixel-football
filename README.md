@@ -721,7 +721,9 @@ NEW CUP asks before replacing it.
 
 Two people on two devices (computers, tablets or phones) can play each other from the
 website, with nothing to install or run: in different homes, or on the same Wi-Fi. The two
-games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay)).
+games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay)) and then,
+where your two networks allow it, connect straight to each other for the match (see
+**The connection** below).
 
 1. One of you opens the game and picks **ONLINE → HOST A MATCH**, and gets a
    four-letter code. The screen also shows the game's address, for the friend.
@@ -734,20 +736,45 @@ games meet through a small relay on Cloudflare (see [The relay](#the-relay-relay
 4. Both see the match-up; the host chooses the weather, the time of day and the pitch (grass
    or the cage) and kicks off.
 
-- **Playing.** Both devices run the match, so your own player answers your keys at once,
-  the same as playing on one computer, for the host and the friend alike. Each device sends
-  its player's input to the other one 60 times a second. Until the other player's input
-  arrives, a device assumes they are still doing what they were doing. When their real input
-  turns out different, the match quietly corrects itself ("rollback").
+- **Playing.** Both devices run the match, for the host and the friend alike, and each sends
+  its player's input to the other one 60 times a second. Your own keys act a moment after
+  you press them: 2 to 4 sixtieths of a second (0.03 to 0.07 s), the same for both of you and
+  set at kick-off from how long a message takes between you. That moment is what lets the
+  other player's input usually arrive before it is needed. When it has not arrived, a device
+  assumes they are still doing what they were doing, and when their real input turns out
+  different the match quietly corrects itself ("rollback").
   - On a good connection you will not notice. On a slow one, the other player's runner may
-    sometimes jump a step.
-  - If the other device falls more than 0.2 s behind, the match waits for it, and after half
-    a second shows WAITING FOR THE OTHER PLAYER.
+    slide a step to where he really is (a correction is eased over a few frames, never a
+    jump, unless it is a large one).
+  - If the other device falls behind, the match slows down for a moment so it can catch up.
+    Only when it is more than a quarter of a second behind does the match wait for it, and
+    after half a second of waiting it shows WAITING FOR THE OTHER PLAYER.
   - The two matches compare notes twice a second. If they ever differ (two browsers can round
     a number differently), the host's match puts the friend's right.
+- **The connection.** As soon as the friend has joined, the two browsers try to connect
+  straight to each other (a browser-to-browser link, as video calls use). It takes a second
+  or two, and the lobby then says **DIRECT 24 MS** instead of **PING 180 MS**: the number is
+  the round trip between the two of you. On a direct link the match's inputs go straight from
+  one device to the other, which is the shortest way there is; the relay only carries the
+  lobby, a pause and a player leaving.
+  - Whether a direct link can be made depends on the two networks. Most home lines allow it;
+    some mobile networks, offices and campuses do not. Then the lobby keeps saying PING and
+    everything goes through the relay, as it always could: the match plays the same, with
+    the longer round trip the lobby shows.
+  - If a direct link drops in the middle of a match, the relay carries the inputs from that
+    moment (it was connected all along) and the game makes a new direct link by itself.
+  - If a direct link ever turns out the slower way of the two, the inputs go back through the
+    relay until it is the quicker again. (When your own network is having a bad moment both
+    ways are slow, and the match stays on the direct link.)
+  - **Your internet address.** With a direct link, each of your browsers learns the other's
+    public internet (IP) address, as in any direct connection between two devices. To find
+    that path, each browser also asks two public address-lookup servers (Cloudflare's and
+    Google's) what its own address is; they see the address and nothing of the game. Through
+    the relay alone the two of you never learn each other's address. Only someone you gave
+    your code to can join you.
 
   Each of you plays with player 1's controls on your own device: the keyboard (WASD or the
-  arrows), a pad, or touch. The lobby shows the connection's round trip (PING 48 MS). Goal
+  arrows), a pad, or touch. Goal
   replays (the host's REPLAYS setting) play on both screens, and either of you can skip them.
   Half-time can be skipped by either of you. Together, the host is P1 (the WHITE marker with
   a 1) and the friend is P2 (YELLOW, with a 2), as when two play together on one computer.
@@ -831,10 +858,19 @@ leaving checks against it.
    push: the website then plays online with nothing to run.
 
 **The free plan's limits** (Workers Free: 100,000 Durable Object requests and 13,000 GB-s a
-day; WebSocket messages count 20 to a request) come to about 4.5 hours of online matches a
-day in total, across everyone using the relay. A match sends about 120 messages a second
-through it: 60 each way, one per tick. Past that, new connections fail until 00:00 UTC and the game says CAN'T REACH THE GAME
-SERVER; `npm run server` still works on a Wi-Fi.
+day; WebSocket messages count 20 to a request) come to about 4.5 hours a day, in total across
+everyone, of matches that go *through* the relay: such a match sends about 120 messages a
+second through it, 60 each way. A match on a direct link sends next to nothing through it (a
+keep-alive every 20 seconds, a pause, a player leaving), so those hardly count. Past the
+limit, new connections fail until 00:00 UTC and the game says CAN'T REACH THE GAME SERVER;
+`npm run server` still works on a Wi-Fi.
+
+**Where the relay is.** Cloudflare runs a room in one of its data centres, and a player's
+messages reach it through whichever of Cloudflare's sites their provider is connected to.
+For some providers that site is in another country even when both players are in one city,
+which is why a match through the relay can have a round trip of 150 to 300 ms between two
+neighbours. The direct link exists for exactly that case; the relay is then only how the two
+browsers find each other.
 
 ## Deploy to GitHub Pages
 
@@ -881,9 +917,12 @@ src/
   weather.js     weather and time of day: physics multipliers, pitch look, particles, light
                  (and the cage's: always CLEAR, the INDOOR hall light)
   online/        online play (the title's ONLINE): net.js the WebSocket to a relay (the page's
-                 own server, else the cloud relay) and the protocol check; rollback.js both
-                 computers run the match (numbered inputs both ways, prediction, rollback and
-                 re-simulation, the stall, time sync, state hashes and the host's resync);
+                 own server, else the cloud relay), the protocol check, the round trip
+                 between the players and which path the inputs take; rtc.js the direct link
+                 between the two browsers (one WebRTC data channel, the relay passing its
+                 signalling); rollback.js both computers run the match (numbered inputs both
+                 ways with an input delay, prediction, rollback and re-simulation, the eased
+                 clock and the stall, time sync, state hashes and the host's resync);
                  state.js the match state codec it saves, restores and resyncs with; snap.js
                  the older snapshot mode (ONLINE_MODE 'snap' in main.js: the host's snapshots,
                  60 a second, and the guest's input); ui.js / screens.js the lobby (VERSUS /
@@ -963,10 +1002,11 @@ tools/
   career_season_sim.mjs whole simulated manager careers with and without injuries and bans (npm run measure:career)
   ws_test.mjs          the online server's WebSocket framing (npm run test:ws)
   snap_test.mjs        online play's snapshot layout, the protocol check and net.js's connection, under Node (npm run test:snap)
-  rollback_test.mjs    online rollback under Node: the state codec (coverage, round trips, hidden classes), two peers through a fake link, stalls, desync recovery, time sync, cost (npm run test:rollback)
+  rollback_test.mjs    online rollback under Node: the state codec (coverage, round trips, hidden classes), two peers through a fake link, stalls, desync recovery, time sync, the input delay, a link that loses, repeats and reorders, cost (npm run test:rollback)
+  direct_test.mjs      online play's direct link under Node, with a fake clock, relay and WebRTC: the link, its signalling, the path the inputs take, doubt, a dead link, the retries (npm run test:direct)
   rollback_modes.mjs   its match modes and seeded human-like inputs
   relay_test.mjs       the cloud relay under Node with fakes of the Workers runtime (npm run test:relay; --live <ws url>)
-  online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page
+  online_test.mjs      online play end to end: the server on 127.0.0.1 and a host and a guest page (through the relay, then over a direct link between the two pages)
   menu_rows.mjs        shared by the browser suites: the title's and EXTRAS' rows found by id, never by number
   playtest_career.mjs  headless browser run through every career screen
   gen_teams.mjs        made the club squads in src/teams/data.js (run once, fixed seed)
@@ -1056,9 +1096,10 @@ npm run test:saves               # save files: export, import, refusals, rollbac
 npm run test:music               # the title and menu music; writes .playtest/music/title.wav and menus.wav
 npm run test:ws                  # the online server's WebSocket framing, under a second
 npm run test:snap                # online play's snapshots (co-op, shoot-outs, fouls), the protocol check, net.js's relays and ping
-npm run test:rollback            # online rollback: the state codec, two peers through a fake link, desync recovery, cost (Node, about a minute)
+npm run test:rollback            # online rollback: the state codec, two peers through a fake link, desync recovery, the input delay, a lossy link, cost (Node, about a minute)
+npm run test:direct              # online play's direct link: its signalling, the path the inputs take, a dead link, the retries (Node with fakes, a few seconds)
 npm run test:relay               # the cloud relay (relay/) under Node, no network, under a second
-npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest
+npm run test:online              # online play: the server on 127.0.0.1:8157 and two pages, host and guest (the relay's way, then a direct link)
 npm run test:share               # sharing: the lines and every outcome of share() with fakes (Node, instant)
 npm run icons                    # re-render icons/ (only when the art changes)
 npm run social                   # re-render assets/social.png, the link preview (only when the art changes)
@@ -1107,9 +1148,11 @@ prompts, costs and the log of every generation.
 - Needs WebGL2. Without it the page shows a message instead of the game.
 - No offside, and restarts other than free kicks are simple resets, by design. Fouls are
   lenient and give no cards (the FOULS setting turns them off).
-- Online play is for two players. It goes through the cloud relay once it is deployed (its
-  free plan allows about 4.5 hours of matches a day in total); until then, and on a Wi-Fi with
-  no internet, the host's computer runs `npm run server` (see Online).
+- Online play is for two players. They meet through the cloud relay (its free plan allows
+  about 4.5 hours a day, in total, of matches that have to go through it) and play over a
+  direct link where their networks allow one; where they do not, the match goes through the
+  relay, which for some providers is a long way round (see The relay). On a Wi-Fi with no
+  internet, the host's computer runs `npm run server` (see Online).
 - Career mode has injuries, suspensions (from bookings drawn after each match, not shown
   as cards on the pitch), contracts and a youth academy, but no loans and no substitutions
   during a match. One save slot.

@@ -7,19 +7,31 @@
 // re-simulated to now with the corrected inputs. No DOM: runs under Node (tools/rollback_test.mjs).
 // Everything is allocated in createSession; nothing per tick or per message.
 //
-//   const s = createSession({ m, me, slots })   m: the match (built from the same options on both
-//                                computers); me: 0 the host, 1 the guest; slots: [host's, guest's]
-//                                input slots of m (createMatch ctrl0 / ctrl1 / ctrl0b)
+// The input delay (docs/specs/phase8-5-online-direct.md): this side's input read at tick t acts
+// at tick t + delay, on both computers, and is sent at once - so it reaches the other side up to
+// `delay` ticks before it is needed, and a link faster than that needs no prediction at all.
+// The messages may be lost, repeated or arrive out of order (a direct, unreliable link): each
+// one carries every input the other side has not acknowledged, and one is sent again while any
+// is unacknowledged and no new tick is stepped.
+//
+//   const s = createSession({ m, me, slots, delay })   m: the match (built from the same options
+//                                on both computers); me: 0 the host, 1 the guest; slots: [host's,
+//                                guest's] input slots of m (createMatch ctrl0 / ctrl1 / ctrl0b);
+//                                delay: the input delay in ticks (0 when left out)
 //   s.canStep()                  a tick may be stepped now (false: the other side is more than
-//                                ROLLBACK_MAX ticks behind - stall - or a resync is due)
+//                                ROLLBACK_MAX ticks behind, or has not acknowledged this side's
+//                                inputs of MAX_SEND ticks - a stall)
 //   s.step(src)                  one tick: src (an input slot: mx, my, the buttons and presses)
-//                                is this side's input for it; s.cmd bits (CMD_*) go with it
+//                                is this side's input, acting `delay` ticks on; s.cmd bits
+//                                (CMD_*) go with it
 //   s.receive(msg)               a message from the other side (K_RB or K_STATE): an Int32Array
 //                                over all of it (an ArrayBuffer is taken too: tests)
 //   s.update()                   once a frame, before stepping: the inputs received since are
 //                                checked against what was used (a rollback when one differs),
 //                                the confirmed checkpoints hashed and compared
-//   s.message()                  the input message to send now (a preallocated view), or null
+//   s.message()                  the input message to send now (a preallocated view), or null;
+//                                called once a frame (a frame with no new tick: the last one
+//                                again every RESEND frames while inputs are unacknowledged)
 //   s.stateMessage()             host: the full-state message due (a desync seen), or null
 //   s.rebase()                   host, tests: the match was changed outside stepMatch; it is the
 //                                truth at this tick - sent to the guest in full, never rolled back
@@ -52,12 +64,16 @@ import { ST } from '../sim/defs.js';
 import { createStateCodec } from './state.js';
 
 export const K_RB = 3, K_STATE = 4;
-export const ROLLBACK_MAX = 12;           // ticks (200 ms): the most a side predicts ahead
+export const ROLLBACK_MAX = 16;           // ticks (267 ms): the most a side predicts ahead
 export const HASH_EVERY = 30;             // confirmed ticks between two state hashes
-export const MAX_SEND = 32;               // inputs a message carries at most (the newest)
+export const MAX_SEND = 64;               // inputs a message carries at most: every unacknowledged one
+export const RESEND = 4;                  // frames between two sends of the same inputs (none new)
+export const RESEND_FAST = 15;            // such sends with no acknowledgement in between: then slower,
+export const RESEND_SLOW = 15;            // a send every this many frames (the other side runs no frames)
+export const DELAY_LIMIT = 8;             // ticks: the longest input delay a session takes
 export const CMD_SKIP = 256;
 const IN_RING = 512;                      // ticks of inputs kept (both sides, and what was used)
-const RING = ROLLBACK_MAX + 2;            // saved states
+const RING = ROLLBACK_MAX + DELAY_LIMIT + 2;   // saved states (the window, and the host's resync tick: stateMessage)
 const HEAD = 12;
 const H_RING = 16;                        // checkpoint hashes kept per side
 const Q = 32767;
@@ -104,6 +120,32 @@ export function clockRateTo(ahead, out, i) {
   out[i] = !(ahead > 0.75) ? 1 : 1 - (k < SYNC_MAX ? k : SYNC_MAX);
 }
 
+// The tick clock's rate for the window: `lead` ticks ahead of the other side's inputs (s.cur -
+// s.remoteN). Near the window's end the clock eases off, so a late link shows as a moment of slow
+// motion (the frames between two ticks are drawn in between) where it would freeze and jump; at
+// ROLLBACK_MAX the session stalls as before. Into out[i] (see clockRateTo).
+export const SLOW_FROM = ROLLBACK_MAX - 5;
+const SLOW = new Float64Array([1, 0.92, 0.82, 0.7, 0.55, 0.4]);
+export function leadRate(lead) {
+  const k = lead - SLOW_FROM;
+  return k <= 0 ? 1 : SLOW[k < 5 ? k : 5];
+}
+export function leadRateTo(lead, out, i) {
+  const k = lead - SLOW_FROM;
+  out[i] = k <= 0 ? 1 : SLOW[k < 5 ? k : 5];
+}
+
+// The input delay for a link: rtt, the round trip between the two players in ms (-1: not known).
+// The delay covers the one-way trip when it can (no prediction, no correction to see), from
+// DELAY_MIN (33 ms, under what a player notices) to DELAY_MAX (67 ms) on a slow link: a tick more
+// about halves the corrections a link of that speed shows (measured: the spec's table).
+export const DELAY_MIN = 2, DELAY_MAX = 4;
+export const DELAY_RTT = 60, DELAY_RTT2 = 110;       // ms: round trips up to these take DELAY_MIN, DELAY_MIN + 1
+export function inputDelayFor(rtt) {
+  if (!(rtt >= 0)) return DELAY_MIN + 1;
+  return rtt <= DELAY_RTT ? DELAY_MIN : rtt <= DELAY_RTT2 ? DELAY_MIN + 1 : DELAY_MAX;
+}
+
 // Sounds and effects after a rollback: an event already presented is not presented again when
 // its tick is re-simulated, or when it lands a few ticks away (the other side's real input moved
 // it): the same type within DEDUPE_TICKS ticks, or the same type and the same actor (`who`: the
@@ -138,6 +180,7 @@ export function createEventDedupe() {
 export function createSession(o) {
   const m = o.m, me = o.me === 1 ? 1 : 0, other = 1 - me;
   const slots = o.slots;
+  const D = o.delay > 0 ? (o.delay < DELAY_LIMIT ? o.delay | 0 : DELAY_LIMIT) : 0;     // the input delay, ticks
   const codec = o.codec || createStateCodec(m);
   const size = codec.size;
   const states = new Float64Array(RING * size);
@@ -159,13 +202,13 @@ export function createSession(o) {
 
   const s = {
     m, me, codec, mid: o.mid | 0,
-    cur: m.tick, remoteN: m.tick, floor: m.tick, cmd: 0,
-    peerAck: m.tick, peerCur: m.tick, sentEnd: m.tick,
+    cur: m.tick, remoteN: m.tick, floor: m.tick, cmd: 0, delay: D,
+    peerAck: m.tick, peerCur: m.tick, sentEnd: m.tick, idle: 0, ackDue: false, resends: 0,
     pending: false, checkFrom: m.tick,       // inputs received since update(): from this tick
     lastHash: -1, lastMyHash: -1, lastMyHashV: 0,
     syncOut: 0, syncIn: 0, peerSync: 0, stateDue: false,
     rollbacks: 0, rolledTicks: 0, maxRollback: 0, stalls: 0, desyncs: 0, resyncs: 0, rebases: 0, checked: 0,
-    sent: 0, received: 0, gaps: 0,
+    sent: 0, resent: 0, received: 0, gaps: 0,
     ahead: 0.5, resimMs: 0.5,
     onTick: null, onRewind: null, onJump: null,
     timing: true,                            // time each rollback (resimMs; performance.now allocates)
@@ -175,7 +218,12 @@ export function createSession(o) {
   };
   s.ahead = 0; s.resimMs = 0;
 
-  function canStep() { return s.cur - s.remoteN < ROLLBACK_MAX; }
+  // (the second: every message must hold all the other side has not acknowledged - from the floor
+  // on, after a rebase - which is MAX_SEND ticks at most)
+  function canStep() {
+    if (s.cur - s.remoteN >= ROLLBACK_MAX) return false;
+    return s.cur + D - (s.peerAck > s.floor ? s.peerAck : s.floor) < MAX_SEND;
+  }
 
   // The remote input used for tick t into W[0], W[1]: known, or predicted (the last known one,
   // W[2], W[3], presses and commands dropped; nothing known yet: still).
@@ -206,7 +254,8 @@ export function createSession(o) {
   }
 
   function step(src) {
-    const t = s.cur, k = (t & (IN_RING - 1)) * 2;
+    // the input read now acts at tick t + D (the ticks before the first: still)
+    const t = s.cur, k = ((t + D) & (IN_RING - 1)) * 2;
     encodeInput(src, s.cmd, localIn, k);
     s.cmd = 0;
     simTick(t, false);
@@ -248,11 +297,17 @@ export function createSession(o) {
     const first = I[2], n = I[3];
     if (!(n >= 0 && n <= MAX_SEND) || I.length < HEAD + n * 2) return false;
     s.received++;
-    if (I[4] > s.peerAck) s.peerAck = I[4];
-    s.peerCur = I[5];
-    T[1] = I[6] / 16;
-    if (me === 1) s.peerSync = I[9];                    // (the host's resyncs sent)
-    else if (I[9] > s.syncIn) s.syncIn = I[9];          // (the guest's resyncs applied)
+    // it starts before what this side has: the other side has not had this side's acknowledgement
+    // (its message() answers with one even when there is no new tick to send)
+    if (first < s.remoteN) s.ackDue = true;
+    if (I[4] > s.peerAck) { s.peerAck = I[4]; s.resends = 0; }
+    // (the other side's clock: from its newest message only - one may arrive after a later one)
+    if (I[5] >= s.peerCur) {
+      s.peerCur = I[5];
+      T[1] = I[6] / 16;
+      if (me === 1) s.peerSync = I[9];                  // (the host's resyncs sent)
+    }
+    if (me === 0 && I[9] > s.syncIn) s.syncIn = I[9];   // (the guest's resyncs applied)
     // inputs: contiguous from remoteN (older ones are known; a gap waits for a resend)
     const before = s.remoteN;
     for (let j = 0; j < n; j++) {
@@ -267,9 +322,10 @@ export function createSession(o) {
       if (!s.pending || before < s.checkFrom) s.checkFrom = before;
       s.pending = true;
     }
-    // the other side's checkpoint hash (the host ignores the guest's until its resync is applied)
+    // the other side's checkpoint hash (the host ignores the guest's until its resync is applied:
+    // by this message's own count, as one sent before the resync may arrive after a later one)
     const ht = I[7];
-    if (ht > peerLast && (me === 1 || s.syncIn >= s.syncOut)) {
+    if (ht > peerLast && (me === 1 || I[9] >= s.syncOut)) {
       peerLast = ht;
       const r = (ht / HASH_EVERY | 0) % H_RING;
       peerHT[r] = ht; peerHH[r] = I[8] >>> 0;
@@ -294,7 +350,9 @@ export function createSession(o) {
     // the checkpoints so far are moot: hashed again from here
     myHT.fill(-1); peerHT.fill(-1); s.lastHash = X - (X % HASH_EVERY); s.lastMyHash = -1; peerLast = -1;
     if (X > s.cur) {
-      // ahead of this side (a rebase only): jump there; the ticks between are never played here
+      // ahead of this side (a rebase; a resync, by the input delay at most): jump there; the ticks
+      // between are never played here (inputs read so far stand; up to X + D with none: still)
+      for (let t = s.cur + D; t < X + D; t++) { const k = (t & (IN_RING - 1)) * 2; localIn[k] = 0; localIn[k + 1] = 0; }
       codec.restore(m, stF, 4);
       s.cur = X; s.sentEnd = X; s.floor = X;
       stTick.fill(-1);
@@ -364,8 +422,20 @@ export function createSession(o) {
 
   // ---- sending ----
   function message() {
-    const end = s.cur;
-    if (end <= s.sentEnd) return null;          // nothing new (a stall, a pause, a replay)
+    const end = s.cur + D;                      // this side's inputs are read up to here
+    if (end <= s.sentEnd) {
+      // nothing new (a stall, a pause, a replay): the last inputs again every RESEND frames while
+      // the other side has not acknowledged them (a message can be lost on a direct link), or an
+      // acknowledgement alone when the other side is still sending what this side has. After
+      // RESEND_FAST such sends with no acknowledgement at all (the other side's page is hidden
+      // and runs no frames): every RESEND_SLOW frames.
+      const owed = s.peerAck < end;
+      if (!owed && !s.ackDue) return null;
+      if (++s.idle < (s.ackDue || s.resends < RESEND_FAST ? RESEND : RESEND_SLOW)) return null;
+      s.resent++;
+      if (owed && s.resends < RESEND_FAST) s.resends++;
+    } else s.resends = 0;
+    s.idle = 0; s.ackDue = false;
     // from the oldest the other side still needs (its ack), the newest MAX_SEND at most
     let from = s.peerAck > s.floor ? s.peerAck : s.floor;
     if (from < end - MAX_SEND) from = end - MAX_SEND;
@@ -385,11 +455,14 @@ export function createSession(o) {
     return outViews[n];
   }
 
-  // Host: the full state at its newest confirmed tick, when a desync was seen (or a rebase).
+  // Host: the full state at its newest confirmed tick the guest has reached (its cur as last
+  // heard: with an input delay its inputs are known past it, and a state ahead of the guest would
+  // be a jump there, not a correction), when a desync was seen (or a rebase).
   function stateMessage() {
     if (me !== 0 || !s.stateDue) return null;
     s.stateDue = false;
     let X = s.cur < s.remoteN ? s.cur : s.remoteN, flags = 0;
+    if (X > s.peerCur) X = s.peerCur;
     if (rebaseAt >= 0) { X = rebaseAt; flags = 1; rebaseAt = -1; }
     if (X < s.floor) X = s.floor;
     const r = X % RING;

@@ -40,7 +40,7 @@ import { conditions, cageConditions, pickWeather, pitchKey, WEATHER, TIMES, INDO
 import { createNet, ROLE } from './online/net.js';
 import { createOnlineUi } from './online/ui.js';
 import { drawHostPaused, drawGuestMenu, drawWaiting, drawNetDebug } from './online/screens.js';
-import { createSession, createEventDedupe, eventWho, clockRateTo, CMD_SKIP } from './online/rollback.js';
+import { createSession, createEventDedupe, eventWho, clockRateTo, leadRateTo, inputDelayFor, CMD_SKIP, DELAY_LIMIT } from './online/rollback.js';
 import { createHostSnap, createGuestInput, SNAP_HZ, DELAY, DELAY_CLOUD, X_FLAGS, X_RPROG, X_EVN, X_EV, EV_F, F_PAUSED, F_REPLAY, F_SLOW } from './online/snap.js';
 import { TITLE_ROWS, TITLE_N } from './titlemenu.js';
 
@@ -57,6 +57,16 @@ const SNAP_DT = 1 / SNAP_HZ - 0.004;   // s between the online host's snapshots 
 // shows them; src/online/snap.js). The host's choice: its 'start' message tells the guest.
 const ONLINE_MODE = 'rollback';
 const WAIT_SHOW = 0.5;                 // s of a rollback stall before WAITING FOR THE OTHER PLAYER shows
+// ONLINE, rollback: a correction (the other player's real input moved someone) is not drawn as
+// a jump: what is drawn slides from where it was to where it is, EASE_TAU s to close most of the
+// gap. A move past EASE_MAX px (EASE_MAX_BALL: the ball) is a cut (a kick-off's places, a restart).
+const EASE_TAU = 0.07, EASE_MAX = 40, EASE_MAX_BALL = 96, EASE_MIN = 0.2;
+const KICK_WAIT = 0.25;                // s at most the host holds its first tick for the guest's start
+// Online (rollback): the tick clock starts half a tick in. A match starts, and a pause ends, in a
+// frame; on a 60 Hz screen each frame then adds one tick's time to the clock, and a clock that
+// stood on a tick's edge would step none in one frame and two in the next whenever a frame's
+// time came a hair short (an input read a frame late, two ticks' inputs in one message).
+const RB_PHASE = DT / 2;
 
 const canvas = document.getElementById('game');
 const msgEl = document.getElementById('msg');
@@ -164,6 +174,12 @@ async function boot() {
   const rbDedupe = createEventDedupe();
   const rbEvCount = new Uint32Array(32);           // events presented this match, by type (tests)
   let rbDesyncs = 0;
+  // the corrections eased on screen: per player (0..9) and the ball (10), x, y and (the ball) z
+  const EASE_N = 11;
+  const easeOff = new Float64Array(EASE_N * 3);    // added to what is drawn (px), fading out
+  const easeWas = new Float64Array(EASE_N * 3);    // the positions as last stepped
+  const easeKeep = new Float64Array(EASE_N * 6);   // the match's own x, px, y, py, z, pz while a frame is drawn
+  let easeOn = false, easeRb = 0, easeRs = 0;      // an offset is up; the rollbacks and resyncs counted so far
   // the name being typed (career surname, club / code / player rename), for touch's hidden field
   touch.textNow = () => {
     if (app.screen === SCREEN.CAREER && careerUi.screen === 'wiz-name') return careerUi.ui.wiz.name;
@@ -297,7 +313,9 @@ async function boot() {
     rbSkipG: -1,          // a replay skipped on the other computer: the goal count it showed
     rbStalls: 0,          // frames stalled (waiting for the other side's inputs) this match
     rbReplays: false,     // goal replays in this match: the host's REPLAYS setting (both computers)
+    rbEased: 0,           // corrections eased on screen this match (tests)
     onlineMode: ONLINE_MODE,   // the host's choice for the next match (tests: __pf.app.onlineMode)
+    onlineDelay: -1,      // the next match's input delay in ticks; -1: from the players' round trip (tests set one)
   };
   app.subMsgT = 0; app.teamMsgT = 0;
   const frameMs = new Float32Array(FT_RING);     // rAF-to-rAF interval
@@ -753,20 +771,22 @@ async function boot() {
 
   // ROLLBACK: the session of the match just built (me 0 the host, 1 the guest; mid the match's
   // number), its presentation hooks, and the rumble's slots (this computer's own only).
-  function rbStart(m, me, mid, replays) {
-    const s = createSession({ m, me, slots: rbSlots, mid });
+  function rbStart(m, me, mid, replays, delay) {
+    const s = createSession({ m, me, slots: rbSlots, mid, delay });
     s.onTick = rbOnTick; s.onRewind = rbOnRewind; s.onJump = rbOnJump;
     s.timing = false;
     s.warm(400);                        // (about a millisecond: no cold first rollback)
     app.rb = s; net.rb = s; rbDesyncs = 0;
     app.rbReplays = replays === true;
     rbDedupe.reset(); rbEvCount.fill(0);
-    app.rbPauseSent = false; app.rbSkipG = -1; app.rbStalls = 0;
+    app.rbPauseSent = false; app.rbSkipG = -1; app.rbStalls = 0; app.rbEased = 0;
     T[RBW] = 0;
+    easeReset(m);
     padSlots[0] = rbSlots[me]; padSlots[1] = noSlot;
   }
   function rbEnd() {
     app.rb = null; net.rb = null;
+    easeOff.fill(0); easeOn = false;
     padSlots[0] = input.slots[0]; padSlots[1] = input.slots[1];
     for (let i = 0; i < 2; i++) {
       const s1 = rbSlots[i];
@@ -813,13 +833,21 @@ async function boot() {
     hostSnap.mid = app.onlineMid;
     hostSnap.clear();
     T[OT] = 0; T[OS] = 1;                               // the first snapshot goes with the first frame
+    // rollback: the input delay for this link (both computers use it: rollback.js), from the
+    // players' round trip as measured in the lobby
+    const od = app.onlineDelay;
+    const dl = !rb ? 0 : Number.isInteger(od) && od >= 0 ? (od < DELAY_LIMIT ? od : DELAY_LIMIT) : inputDelayFor(net.peerRtt);
     net.send({
       t: 'start', v: net.protocol, mid: app.onlineMid, home: spec.home, away: spec.away, diff: spec.difficulty, seed,
-      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0, cage, coop, pens, fouls, rb, auto, replays,
+      weather: o.weather.weather, time: o.weather.time, half: o.halfSeconds || 0, cage, coop, pens, fouls, rb, auto, replays, dl,
     });
-    if (rb) rbStart(app.match, 0, app.onlineMid, replays);
+    if (rb) rbStart(app.match, 0, app.onlineMid, replays, dl);
     scene.snap(app.match, focusOf(app.match));
-    T[ACC] = 0;
+    // rollback: the guest starts when this message reaches it (the relay's way: half the round
+    // trip through it): the host holds its first tick that long (in whole ticks), so the two
+    // start level
+    const way = net.relayRtt > 0 ? net.relayRtt / 2000 : 0;
+    T[ACC] = rb ? RB_PHASE - Math.round((way < KICK_WAIT ? way : KICK_WAIT) / DT) * DT : 0;
   }
 
   // The guest's copy of the match the host started (s: the host's 'start' message). The match
@@ -839,7 +867,7 @@ async function boot() {
     const bool = (v) => v === true || v === false;
     const ok = s && int(s.home, 0, 15) && int(s.away, 0, 15) && int(s.diff, 0, Teams.LEVELS.length - 1) &&
       int(s.seed, 1, 0x7fffffff) && int(s.mid, 1, 1e9) &&
-      bool(s.cage) && bool(s.coop) && bool(s.pens) && bool(s.fouls) && bool(s.rb) && bool(s.auto) && bool(s.replays) &&
+      bool(s.cage) && bool(s.coop) && bool(s.pens) && bool(s.fouls) && bool(s.rb) && bool(s.auto) && bool(s.replays) && int(s.dl, 0, DELAY_LIMIT) &&
       (s.cage ? s.weather === 'CLEAR' && s.time === INDOOR : WEATHER.indexOf(s.weather) >= 0 && TIMES.indexOf(s.time) >= 0) &&
       typeof s.half === 'number' && s.half >= 0 && s.half <= 3600;
     const edits = onlineUi.edits || Teams.defaultEdits();
@@ -865,9 +893,9 @@ async function boot() {
     net.snaps.adapt = true;
     guestIn.reset();
     app.guestEvPending = false;
-    if (rb) rbStart(app.match, 1, s.mid, s.replays);
+    if (rb) rbStart(app.match, 1, s.mid, s.replays, s.dl);
     scene.snap(app.match, focusOf(app.match));
-    T[ACC] = 0;
+    T[ACC] = rb ? RB_PHASE : 0;
   }
 
   // The other player left (or the connection went) during a match: OPPONENT LEFT, then the title.
@@ -985,9 +1013,12 @@ async function boot() {
   // Once a frame: the other computer's control messages (pause, a replay skipped), the inputs
   // received checked against the ones used (a rollback restores and re-simulates; rbOnTick
   // presents the corrected ticks), then this computer's ticks on its clock (a few percent slower
-  // while it runs ahead of the other: the time sync), none while paused or a replay plays, none
+  // while it runs ahead of the other: the time sync; slower still near the window's end, so a late
+  // link is a moment of slow motion before it is a stop), none while paused or a replay plays, none
   // past ROLLBACK_MAX ticks ahead of the other side's inputs (a stall: WAITING after WAIT_SHOW
-  // s), and the new inputs sent (one message a frame at most; the host's full state after a desync).
+  // s), and the new inputs sent (one message a frame at most, by the direct link when there is
+  // one: net.sendRb; the host's full state after a desync, by the relay).
+  // A correction is eased on screen (easeTake / easeDraw): the match itself is never touched.
   // Each computer plays its own goal replays: the sim never depends on when one plays (a side
   // that stops for one just runs ahead of the other less), and a replay starts REPLAY.startDelay
   // after the goal, past the rollback window, so every frame it shows is confirmed.
@@ -997,6 +1028,7 @@ async function boot() {
     s.timing = app.showDebug || app.profile;
     s.update();
     if (s.desyncs !== rbDesyncs) { net.desyncs += s.desyncs - rbDesyncs; rbDesyncs = s.desyncs; }
+    easeTake(s, m);
     let stalled = false;
     if (app.replay) {
       replay.dt = dt;
@@ -1004,11 +1036,12 @@ async function boot() {
       if (replay.active) scene.alpha = replay.alpha;
       else { endReplay(); scene.alpha = 0; }
     } else if (app.paused || app.hostPaused) {
-      T[ACC] = 0;
+      T[ACC] = RB_PHASE;
       scene.alpha = 1;
     } else {
       clockRateTo(s.ahead, T, RATE);
-      T[ACC] += dt * T[RATE];
+      leadRateTo(s.cur - s.remoteN, T, LEAD);
+      T[ACC] += dt * T[RATE] * T[LEAD];
       let steps = 0;
       while (T[ACC] >= DT && steps < MAX_STEPS_PER_FRAME) {
         if (!s.canStep()) { stalled = true; break; }
@@ -1019,15 +1052,86 @@ async function boot() {
           else if (m.stateT >= REPLAY.startDelay) { startReplay(); if (app.replay) break; }
         }
       }
-      if (T[ACC] > DT) T[ACC] = DT;
-      scene.alpha = app.replay ? replay.alpha : T[ACC] / DT;
+      // (a stall, or a long frame: the time kept is a tick and RB_PHASE, so the clock comes out of
+      // it half a tick in, not on a tick's edge)
+      if (T[ACC] > DT + RB_PHASE) T[ACC] = DT + RB_PHASE;
+      // (the host's first tick held for the guest's start: the kick-off as it stands)
+      scene.alpha = app.replay ? replay.alpha : T[ACC] > 0 ? (T[ACC] < DT ? T[ACC] / DT : 1) : 0;
     }
     if (stalled) { T[RBW] += dt; app.rbStalls++; } else T[RBW] = 0;
+    easeGrab(m);
     if (app.online === ROLE.HOST) rbPauseSync();
     const v = s.message();
-    if (v !== null) net.sendBin(v);
+    if (v !== null) net.sendRb(v);
     const st = s.stateMessage();
     if (st !== null) net.sendBin(st);
+  }
+
+  // ---- online rollback: corrections eased on screen -----------------------------------------
+  // easeGrab (after a frame's ticks): where everyone is. easeTake (the next frame, after the
+  // session's update): a rollback or a resync since then moved them at the same tick - the
+  // difference is added to the offsets, so what is drawn does not jump; the offsets fade out.
+  // easeDraw / easeDone (around the frame's drawing): the offsets are added to the players' and
+  // the ball's current and previous positions (every drawing reads them, interpolated), then
+  // the match's own values are put back exactly: the simulation never sees them.
+  function easeGrab(m) {
+    const P = m.players, b = m.ball;
+    for (let i = 0; i < 10; i++) { const p = P[i], k = i * 3; easeWas[k] = p.x; easeWas[k + 1] = p.y; }
+    easeWas[30] = b.x; easeWas[31] = b.y; easeWas[32] = b.z;
+  }
+  function easeReset(m) {
+    easeOff.fill(0); easeOn = false;
+    easeRb = app.rb !== null ? app.rb.rollbacks : 0; easeRs = app.rb !== null ? app.rb.resyncs : 0;
+    easeGrab(m);
+  }
+  // (the frame's time is read here: a fractional number passed to a function is boxed on the heap)
+  function easeTake(s, m) {
+    const dt = T[FDT];
+    if (s.rollbacks !== easeRb || s.resyncs !== easeRs) {
+      easeRb = s.rollbacks; easeRs = s.resyncs;
+      const P = m.players, b = m.ball;
+      let any = false;
+      for (let i = 0; i < 10; i++) {
+        const p = P[i], k = i * 3;
+        easeOff[k] += easeWas[k] - p.x; easeOff[k + 1] += easeWas[k + 1] - p.y;
+        const d2 = easeOff[k] * easeOff[k] + easeOff[k + 1] * easeOff[k + 1];
+        if (d2 > EASE_MAX * EASE_MAX) { easeOff[k] = 0; easeOff[k + 1] = 0; } else if (d2 > 0) any = true;
+      }
+      easeOff[30] += easeWas[30] - b.x; easeOff[31] += easeWas[31] - b.y; easeOff[32] += easeWas[32] - b.z;
+      const bd = easeOff[30] * easeOff[30] + easeOff[31] * easeOff[31] + easeOff[32] * easeOff[32];
+      if (bd > EASE_MAX_BALL * EASE_MAX_BALL) { easeOff[30] = 0; easeOff[31] = 0; easeOff[32] = 0; } else if (bd > 0) any = true;
+      if (any) { easeOn = true; app.rbEased++; }
+    }
+    if (!easeOn) return;
+    // fade: each offset loses the same share a frame (dt / EASE_TAU of it), and ends under EASE_MIN px
+    const keep = dt < EASE_TAU ? 1 - dt / EASE_TAU : 0;
+    let left = false;
+    for (let k = 0; k < EASE_N * 3; k++) {
+      const v = easeOff[k] * keep;
+      if (v > EASE_MIN || v < -EASE_MIN) { easeOff[k] = v; left = true; } else easeOff[k] = 0;
+    }
+    easeOn = left;
+  }
+  function easeDraw(m) {
+    const P = m.players, b = m.ball;
+    for (let i = 0; i < 10; i++) {
+      const p = P[i], k = i * 6, o = i * 3;
+      easeKeep[k] = p.x; easeKeep[k + 1] = p.px; easeKeep[k + 2] = p.y; easeKeep[k + 3] = p.py;
+      p.x += easeOff[o]; p.px += easeOff[o]; p.y += easeOff[o + 1]; p.py += easeOff[o + 1];
+    }
+    easeKeep[60] = b.x; easeKeep[61] = b.px; easeKeep[62] = b.y; easeKeep[63] = b.py; easeKeep[64] = b.z; easeKeep[65] = b.pz;
+    b.x += easeOff[30]; b.px += easeOff[30]; b.y += easeOff[31]; b.py += easeOff[31];
+    // (the ball never under the pitch)
+    const z = b.z + easeOff[32], pz = b.pz + easeOff[32];
+    b.z = z > 0 ? z : 0; b.pz = pz > 0 ? pz : 0;
+  }
+  function easeDone(m) {
+    const P = m.players, b = m.ball;
+    for (let i = 0; i < 10; i++) {
+      const p = P[i], k = i * 6;
+      p.x = easeKeep[k]; p.px = easeKeep[k + 1]; p.y = easeKeep[k + 2]; p.py = easeKeep[k + 3];
+    }
+    b.x = easeKeep[60]; b.px = easeKeep[61]; b.y = easeKeep[62]; b.py = easeKeep[63]; b.z = easeKeep[64]; b.pz = easeKeep[65];
   }
 
   // One tick: this computer's input (the guest's own menu up: its player stands) into the session.
@@ -1083,6 +1187,7 @@ async function boot() {
     rbDedupe.reset();
     commentary.rewind(m);
     scene.snap(m, focusOf(m));
+    easeReset(m);
   }
 
   // The other computer's control messages: the host paused / resumed (to the guest); a goal
@@ -1360,7 +1465,7 @@ async function boot() {
     app.replay = true;
     app.replays++;
     armSkip();
-    T[ACC] = 0;
+    T[ACC] = app.rb !== null ? RB_PHASE : 0;
   }
 
   // The replay's skip hold starts afresh: a key, pad A or touch held now (a shot charging as the
@@ -1387,7 +1492,7 @@ async function boot() {
     input.clearLatches();
     input.dropOk();
     scene.snap(app.match, focusOf(app.match));
-    T[ACC] = 0;
+    T[ACC] = app.rb !== null ? RB_PHASE : 0;
   }
 
   // ---- the pause menu ----------------------------------------------------------
@@ -1792,11 +1897,12 @@ async function boot() {
   // ---- frame loop -----------------------------------------------------------
   // Loop timing lives in a typed array: fractional numbers stored to closure variables
   // are boxed on the heap by the engine, once per store.
-  const T = new Float64Array(9);      // [LAST] previous rAF timestamp (ms), [ACC] unsimulated seconds
+  const T = new Float64Array(10);     // [LAST] previous rAF timestamp (ms), [ACC] unsimulated seconds
   const LAST = 0, ACC = 1, T0 = 2;    // [T0] frame start, when profiling
   const FDT = 3, OT = 4, OS = 5;      // [FDT] this frame's dt; online: [OT] host time since kick-off, [OS] since the last snapshot
   const RBW = 6, RATE = 7;            // rollback: [RBW] seconds stalled now, [RATE] this frame's clock rate
   const MENU_T = 8;                   // seconds a menu (not live play) has been up, for a pad's B
+  const LEAD = 9;                     // rollback: this frame's clock rate for the window (leadRateTo)
   let started = false;
 
   // What a touch does this frame (src/touch.js): play (the stick and buttons on the pitch), a
@@ -1817,7 +1923,13 @@ async function boot() {
   // Every frame starts the touch hit regions afresh (the screens register them as they draw).
   function render() {
     hitClear();
-    renderView();
+    // ONLINE, rollback: a correction's offsets on the players and the ball while the match is
+    // drawn (not a replay's frames, which are the recorded ones), and off again whatever happens
+    if (easeOn && app.rb !== null && app.screen === SCREEN.MATCH && !app.replay) {
+      const m = app.match;
+      easeDraw(m);
+      try { renderView(); } finally { easeDone(m); }
+    } else renderView();
     touch.draw(renderer, atlas);
   }
 
@@ -1944,7 +2056,7 @@ async function boot() {
     }
     if (app.showDebug) {
       drawDebug(renderer, stat.fps, stat.msAvg, stat.msMax);
-      if (app.rb !== null) drawNetDebug(renderer, app.rb, net.rtt);
+      if (app.rb !== null) drawNetDebug(renderer, app.rb, net.peerRtt >= 0 ? net.peerRtt : net.rtt, net.direct);
     }
     renderer.flush(atlas);
     renderer.present();
@@ -2177,6 +2289,9 @@ async function boot() {
         get stalls() { return app.rbStalls; },
         get skipped() { return rbDedupe.skipped; },
         get rate() { return T[RATE]; },
+        get lead() { return T[LEAD]; },
+        get eased() { return app.rbEased; },
+        ease: easeOff,
         ev: rbEvCount,
         // the host's ticks (this computer's input) until fn(m) or n ticks, then one rebase
         until(fn, n) {
