@@ -1,5 +1,6 @@
-// Career story drawing (docs/specs/career-story.md, "The screens"): the phone (messages and the
-// scrapbook), one message as a chat, a front page and a scene. Draw-only, in the style of
+// Career story drawing (docs/specs/career-story.md and career-rival-awards.md, "The screens"): the
+// phone (messages, scrapbook, awards), one message as a chat, a front page, a scene and the awards
+// night (the hints and the speech, over night_draw.js's picture). Draw-only, in the style of
 // screens.js: the 400x225 menu view, palette-index tints, the 6x8 font.
 //
 // (screens.js and this file import each other: functions only, so the order does not matter;
@@ -8,14 +9,15 @@
 import { rect, label, labelC, labelR, labelFit, hline, hitRow, hitKey, logGfx, padUi, touchUi } from '../ui.js';
 import { UI } from '../input.js';
 import { C } from '../palette.js';
-import { LOOKS, SEASONS } from './data.js';
+import { CLUBS, LOOKS, SEASONS } from './data.js';
 import { frame, footer, bar, tabs, head, SW, SH, CX, ML, MR, FOOT } from './screens.js';
-import { FX, BET, TEXT } from './story_defs.js';
+import { FX, BET, TEXT, AWARD } from './story_defs.js';
 import { drawPage as drawFrontPage } from './page_draw.js';
-import { drawScene as drawSceneOf } from './scenes.js';
+import { drawScene as drawSceneOf, K } from './scenes.js';
+import { drawNight as drawNightOf } from './night_draw.js';
 
-export const PHONE_TABS = ['MESSAGES', 'SCRAPBOOK'];
-export const PHONE_ROWS = 6;                 // rows shown at once, both tabs
+export const PHONE_TABS = ['MESSAGES', 'SCRAPBOOK', 'AWARDS'];
+export const PHONE_ROWS = 6;                 // rows shown at once, every tab
 const ROW_H = 26, ROW_Y = 43;
 
 // ---- words ---------------------------------------------------------------------------------
@@ -72,24 +74,33 @@ function mark(v) {
   return null;
 }
 
+// What an empty tab says.
+const EMPTY = [
+  ['NO MESSAGES YET', 'PLAY A MATCH OR TWO: SOMEBODY WILL WRITE.'],
+  ['NO FRONT PAGES YET', 'THE BIG DAYS END UP IN HERE.'],
+  ['NOTHING ON THE SHELF YET', 'WHAT YOU WIN IS KEPT IN HERE.'],
+];
+
 // ---- the phone -----------------------------------------------------------------------------
 export function drawPhone(r, u, t) {
-  const s = u.state, ph = u.ph, book = ph.tab === 1, list = book ? ph.book : ph.list;
+  const s = u.state, ph = u.ph, tab = ph.tab, list = tab === 2 ? ph.shelf : tab === 1 ? ph.book : ph.list;
   frame(r, 'PHONE', u.unread > 0 ? u.unread + ' NEW' : 'SEASON ' + s.season + '/' + SEASONS, u.unread > 0 ? C.YELLOW : undefined);
   tabs(r, PHONE_TABS, ph.tab, 8, 22, true);
   hline(r, 6, ROW_Y - 4, SW - 12, C.NAVY);
   if (!list.length) {
-    labelC(r, book ? 'NO FRONT PAGES YET' : 'NO MESSAGES YET', CX, 96, C.CHALK, 1);
-    labelC(r, book ? 'THE BIG DAYS END UP IN HERE.' : 'PLAY A MATCH OR TWO: SOMEBODY WILL WRITE.', CX, 112, C.PALE, 1);
+    labelC(r, EMPTY[tab][0], CX, 96, C.CHALK, 1);
+    labelC(r, EMPTY[tab][1], CX, 112, C.PALE, 1);
   }
-  const top = ph.top[ph.tab], sel = ph.sel[ph.tab];
+  const top = ph.top[tab], sel = ph.sel[tab];
   for (let k = 0; k < PHONE_ROWS && top + k < list.length; k++) {
     const v = list[top + k], y = ROW_Y + k * ROW_H, on = sel === top + k;
     hitRow(6, y, SW - 12, ROW_H, on, 0);
     if (on) { bar(r, 6, y + 9, SW - 12, undefined, ROW_H - 1); label(r, '>', 9, y + 9, C.YELLOW, 1); }
-    if (book) drawBookRow(r, v, y, on); else drawMsgRow(r, v, y, on, t);
+    if (tab === 2) drawShelfRow(r, v, y, on, t + k * 0.6, CLUBS[s.userClub].kit);
+    else if (tab === 1) drawBookRow(r, v, y, on);
+    else drawMsgRow(r, v, y, on, t);
   }
-  const parts = (list.length ? 'ENTER - ' + (book ? 'READ' : 'OPEN') + '   ' : '') + 'LEFT/RIGHT - TAB   ESC - BACK';
+  const parts = (list.length && tab < 2 ? 'ENTER - ' + (tab ? 'READ' : 'OPEN') + '   ' : '') + 'LEFT/RIGHT - TAB   ESC - BACK';
   footer(r, u, parts, list.length > PHONE_ROWS ? (sel + 1) + ' OF ' + list.length : '');
 }
 
@@ -115,6 +126,91 @@ function drawBookRow(r, v, y, on) {
   label(r, v.head, 42, y + 3, on ? C.WHITE : C.CREAM, 1);
   labelR(r, when(v), MR - 4, y + 3, C.STEEL);
   labelFit(r, v.deck, 42, y + 14, MR - 46, C.PALE, 0);
+}
+
+// The awards' small pictures, 16 wide, standing on their last row: a letter is a tint, '.' nothing.
+const INKS = {
+  k: C.INK, y: C.YELLOW, o: C.ORANGE, c: C.CREAM, w: C.WHITE, h: C.CHALK, s: C.SILVER, t: C.STEEL,
+  r: C.RED, m: C.MAROON, b: C.BLUE, n: C.NAVY, d: C.G3, g: C.G5, u: C.BROWN1, v: C.BROWN0,
+};
+const ART = {
+  // a gold medal with a star, on a red ribbon
+  [AWARD.POTM]: [
+    '..kkkk....kkkk..', '..krrmk..krrmk..', '...krrmkkrrmk...', '....krrmrrmk....', '.....krrrmk.....',
+    '.....kkkkkk.....', '....kyyyyyyk....', '...kycccccyok...', '..kyccckkccyok..', '..kyckkkkkkyok..',
+    '..kycckkkkcyok..', '..kycckcckcyok..', '..kycccccccyok..', '...kyyyyyyyok...', '....kooooook....', '.....kkkkkk.....',
+  ],
+  // a clipboard with a line-up on it
+  [AWARD.MOTM]: [
+    '......kkkk......', '..kkkkksskkkkk..', '..kuuksssskuuk..', '..kuhkkkkkkhuk..', '..kuhhhhhhhhuk..',
+    '..kuhhhrrhhhuk..', '..kuhhhrrhhhuk..', '..kuhhhhhhhhuk..', '..kuttttttttuk..', '..kuhhhhhhhhuk..',
+    '..kubbhhhhbbuk..', '..kubbhhhhbbuk..', '..kuhhhbbhhhuk..', '..kuhhhbbhhhuk..', '..kuhhhhhhhhuk..',
+    '..kuuuuuuuuuuk..', '..kkkkkkkkkkkk..',
+  ],
+  // the golden boot on its plinth
+  [AWARD.BOOT]: [
+    '.kkkkkk.........', '.kycyyok........', '.kycyyok........', '.kycyyykk.......', '.kycyywywkk.....',
+    '.kyyyyywywykkk..', '.kyyyyyyyyyyyok.', '.kyyyyyyyyyyyyok', '.kooooooooooookk', '.kkokkokkkokkokk',
+    '...k..k...k..k..', '..kkkkkkkkkkkk..', '..kuuuuuuuuuuk..', '..kvvvyyyyvvvk..', '..kvvvvvvvvvvk..',
+    '.kkkkkkkkkkkkkk.',
+  ],
+  // the golden ball on a stand
+  [AWARD.BEST]: [
+    '.....kkkkkk.....', '...kkyyyyyykk...', '..kyyccyyyyyyk..', '..kyccyykkyyok..', '.kyycyykkkkyyok.',
+    '.kyyyyykkkkyyok.', '.kykyyyykkyyykk.', '.kykkyyyyyyykkk.', '.kyykyyyyyyykok.', '..kyyyykkyyyok..',
+    '..kyyykkkkyook..', '...kkooooookk...', '.....kkkkkk.....', '......kyok......', '......kyok......',
+    '.....kyyook.....', '...kkkkkkkkkk...', '...knnnyynnnk...', '..kkkkkkkkkkkk..',
+  ],
+  // a silver star growing on a green foot
+  [AWARD.YOUNG]: [
+    '.......kk.......', '......kwsk......', '......kwsk......', '.....kwhssk.....', '.kkkkkwhsskkkkk.',
+    '.kwwwwhhhsssstk.', '..kwhhhhhhsstk..', '...kwhhhhsstk...', '...kwhhhhsstk...', '..kwhhhssssstk..',
+    '..kwhsstkksstk..', '..kskkkddkkktk..', '..kk..kddk..kk..', '......kddk......', '....kkkddkkk....',
+    '...kgggddgggk...', '...kddddddddk...', '..kkkkkkkkkkkk..',
+  ],
+  // a gold tactics board on a plinth, as on the night
+  [AWARD.MOTS]: [
+    '.kkkkkkkkkkkkkk.', '.kyyyyyyyyyyyok.', '.kyddddwwddddok.', '.kydrddwwdyddok.', '.kyddddwwddddok.',
+    '.kydddrwwydddok.', '.kyddddwwddddok.', '.kydrddwwdyddok.', '.kyddddwwddddok.', '.kooooooooooook.',
+    '.kkkkkkkkkkkkkk.', '......kyok......', '......kyok......', '....kkkkkkkk....', '...kvvyyyyvvk...',
+    '...kkkkkkkkkk...',
+  ],
+  // the net, with the ball in it
+  [AWARD.GOALS]: [
+    'kkkkkkkkkkkkkkkk', 'kwwwwwwwwwwwwwwk', 'kwkkkkkkkkkkkkwk', 'kwktktktktktkkwk', 'kwkktktktktktkwk',
+    'kwktktktktktkkwk', 'kwkktktktktktkwk', 'kwktkkkkktktkkwk', 'kwkkwwhhkktktkwk', 'kwkkwkkhhktktkwk',
+    'kwkkwkkhhktkkkwk', 'kwkkhhhhkktktkwk', 'kwkkkkkkktktkkwk', 'kddddddddddddddk', 'kkkkkkkkkkkkkkkk',
+  ],
+  // a winner's rosette
+  [AWARD.WINS]: [
+    '.....kkkkkk.....', '...kkbbbbbbkk...', '..kbbnbbbbnbbk..', '..kbnhhhhhhnbk..', '.kbbhhhhhhhhbbk.',
+    '.kbbhrhhhhrhbbk.', '.kbbhrhrrhrhbbk.', '.kbbhrrrrrrhbbk.', '.kbbhhrhhrhhbbk.', '..kbnhhhhhhnbk..',
+    '..kbbnbbbbnbbk..', '...kkbbbbbbkk...', '...kbbkkkkbbk...', '..kbbnk..knbbk..', '..kbbnk..knbbk..',
+    '.kbbnk....knbbk.', '.kkkkk....kkkkk.',
+  ],
+};
+// An award's picture in a row whose top is y (26 px a row): x 19..34.
+function drawAward(r, k, y, t, kit) {
+  const foot = y + 23;
+  logGfx(18, y + 1, 18, 23, 'award');
+  if (k === AWARD.LEAGUE || k === AWARD.CUP) { K.trophy(r, k === AWARD.CUP ? 0 : 1, 27, foot + 1, 1, t); return; }
+  if (k === AWARD.BALL) { K.ball(r, 27, foot - 2, 2, 0); return; }
+  if (k === AWARD.APPS) { K.shirt(r, kit, 27, y + 6, 1); return; }
+  const a = ART[k];
+  if (!a) return;
+  for (let j = 0; j < a.length; j++) {
+    const s = a[j], yy = foot - a.length + j;
+    for (let i = 0, e; i < s.length; i = e) {
+      for (e = i + 1; e < s.length && s[e] === s[i];) e++;
+      if (s[i] !== '.') rect(r, 19 + i, yy, e - i, 1, INKS[s[i]], 1);
+    }
+  }
+}
+
+function drawShelfRow(r, v, y, on, t, kit) {
+  drawAward(r, v.k, y, t, kit);
+  label(r, v.text, 42, y + 9, on ? C.WHITE : C.CREAM, 1);
+  labelR(r, when(v), MR - 4, y + 9, C.STEEL);
 }
 
 // ---- a message -----------------------------------------------------------------------------
@@ -282,4 +378,50 @@ export function drawScene(r, u) {
   rect(r, x, 4, w, 12, C.INK, 1);
   label(r, s, x + 4, 6, C.STEEL, 1);
   hitKey(0, 0, SW, SH, UI.OK);         // a tap anywhere
+}
+
+// ---- the awards night ----------------------------------------------------------------------------
+// The picture is night_draw.js's (told where the night is); over it the hints, and in y 150..204
+// the speeches to choose from, then what the room made of the one given.
+const SPY = 150, SPH = 55;                    // the speech panel
+function speechPanel(r, title) {
+  rect(r, 4, SPY, SW - 8, SPH, C.SLATE, 1);
+  rect(r, 5, SPY + 1, SW - 10, SPH - 2, C.INK, 1);
+  rect(r, 0, SPY + SPH, SW, FOOT - SPY - SPH, C.INK, 1);        // no sliver of the picture under it
+  label(r, title, 20, SPY + 5, C.YELLOW, 1);
+}
+export function drawNight(r, u) {
+  const n = u.nt;
+  if (!n) return;
+  const v = n.view, sp = v.speech;
+  const at = { part: n.part, cat: n.cat, t: Math.max(0, u.now - n.p0), pick: n.pick };
+  drawNightOf(r, v, at, Math.max(0, u.now - n.t0), n.ctx);
+  rect(r, 0, FOOT, SW, SH - FOOT, C.INK, 1);
+  if (n.part === 'speech') {
+    speechPanel(r, 'WHAT DO YOU SAY?');
+    for (let i = 0; i < sp.options.length; i++) {
+      const q = sp.options[i], y = SPY + 18 + i * 13, on = n.pick === i, no = q.ok === false;
+      hitRow(6, y - 3, SW - 12, 13, on, 0);
+      if (on) { bar(r, 6, y, SW - 12); label(r, '>', 10, y, C.YELLOW, 1); }
+      label(r, q.t, 20, y, no ? (on ? C.STEEL : C.SLATE) : on ? C.WHITE : C.CHALK, 1);
+      const x = fxRight(r, q.fx, MR - 4, y, no);
+      // (a refused one says why beside it too, where there is room)
+      if (no && q.why && 20 + q.t.length * 6 + 12 <= x - 12 - q.why.length * 6) labelR(r, q.why, x === MR - 4 ? x : x - 12, y, on ? C.STEEL : C.SLATE);
+    }
+    footer(r, u, 'UP/DOWN - CHOOSE   ENTER - SAY IT   ESC - SAY NOTHING');
+    return;
+  }
+  hitKey(0, 0, SW, SH, UI.OK);                // a tap anywhere (the footer's own keys go over it)
+  if (n.part === 'said') {
+    const q = sp.options[sp.pick];
+    speechPanel(r, q ? q.t : '');
+    fxRight(r, sp.fx, MR - 4, SPY + 5, false);
+    const l = wrap(sp.say, 58);
+    for (let i = 0; i < l.length && i < 2; i++) label(r, l[i], 20, SPY + 22 + i * 12, C.CHALK, 1);
+    footer(r, u, 'ENTER - CONTINUE');
+    return;
+  }
+  // Both hints stand in the footer: a long award's title takes the corner where a scene has its own.
+  // (never SKIP TO YOUR SPEECH: that would give the winner away)
+  footer(r, u, (touchUi() ? 'TAP' : 'ENTER') + ' - NEXT   ESC - TO THE END', n.cat >= 0 ? 'AWARD ' + (n.cat + 1) + ' OF ' + v.cats.length : 'SEASON ' + v.season);
 }

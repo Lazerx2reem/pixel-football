@@ -311,14 +311,17 @@ export const FOUL = {
 // clock runs (ST.PLAY), per second of play: sprinting (the sprint button on and moving faster
 // than runFrom, or sliding / diving) drains `sprint`, running (faster than runFrom) drains `run`,
 // anything slower recovers `rest`. Keepers drain x `keeper`. Half time gives back `half` of what
-// is missing. Tuned with `npm run measure:stamina` (tools/stamina_measure.mjs): a player who
-// sprints nearly all the time reaches the floor around the hour mark of a full match, one who
-// mixes running and sprinting ends near 0.92-0.95 (the CPU's forwards about 0.93, its defenders,
-// who sprint less, about 0.98).
+// is missing. Tuned with `npm run measure:stamina` (tools/stamina_measure.mjs). Slowed on the
+// user's word after playing a career ("decreases very quickly ... it should be a bit gradual or
+// slower"): sprint was 0.0019 and run 0.00012, which emptied a constant sprinter's bar by half
+// time and again by the hour. Now a player who sprints nearly all the time has about half his bar
+// at half time and a fifth of it at the end (0.93, then 0.88: he never reaches the floor in a
+// match), one who mixes running and sprinting ends near 0.98, the CPU's outfielders between 0.96
+// (CPU v CPU) and 0.98 (against a human).
 export const STAMINA = {
   floor: 0.85,           // a fully tired player is 15% slower
-  sprint: 0.0019,        // drain per second of sprinting
-  run: 0.00012,          // drain per second of running
+  sprint: 0.0010,        // drain per second of sprinting
+  run: 0.00007,          // drain per second of running
   rest: 0.0007,          // recovery per second walking or standing
   runFrom: 40,           // px/s: faster than this is running (or sprinting, with the button on)
   keeper: 0.25,          // keepers drain this fraction
@@ -348,14 +351,16 @@ export const TACTIC = {
 // `chance` at each stoppage (one m.rng roll per side and stoppage with a candidate), one at a time.
 // bench: players a side at most (each with his own kit sheet: procgen KIT_COUNT). noteTicks: how
 // long the HUD shows "SUB: <IN> ON, <OUT> OFF". Measured (tools/subs_measure.mjs, club 1P at NORMAL
-// with the casual human): a CPU forward is near 0.98 from the hour (its defenders near 0.99+), a
-// match has about 2 restarts after 54'; with these values the CPU makes a sub in 4 matches of 5
-// (0.8 a match, median minute 66; a second one is rare: its bench has one man of each role).
+// with the casual human, after STAMINA's drain was slowed): a CPU outfielder is near 0.988 at the
+// hour and 0.981 at the end, a match has 1 or 2 restarts after 54'; with these values the CPU makes
+// 0.75 (fouls off) to 1.1 (fouls on) subs a match, at least one in 3 matches of 5 to 3 of 4, median
+// minute 72, the man going off at about 0.98. (`tired` was 0.985 with the faster drain: 0.8 to 0.9
+// a match.)
 export const SUBS = {
   max: 3,
   bench: 3,
   lateFrom: 0.60,        // share of the match played (both halves)
-  tired: 0.985,
+  tired: 0.990,
   chance: 0.75,
   noteTicks: 180,        // 3 s
 };

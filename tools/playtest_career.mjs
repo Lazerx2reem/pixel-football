@@ -18,7 +18,9 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from '../src/career/flow.js';
-import { encode, SAVE_KEY } from '../src/career/save.js';
+import * as STORY from '../src/career/story.js';
+import { SCENE } from '../src/career/story_defs.js';
+import { encode, SAVE_KEY, UNSEEN_KEY } from '../src/career/save.js';
 import { FIRST_NAMES } from '../src/career/data.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -108,7 +110,19 @@ function buildLateStates() {
     if (s.review.renewals.length === 3 && s.academy.prospects.length === 3 && s.clubs[5].squad.length === 8 &&
       s.review.renewals.every((x) => x.fee <= s.clubs[5].budget / 3)) mgrReview1 = s;
   }
-  return { proReview, mgrReview5, mgrMid, mgrDone: m.phase === 'done' ? m : null, cupTie, mgrInj, mgrReview1, ms: Date.now() - t0 };
+  // a pro whose next match is the first against his rival's club since the rivalry began (THE
+  // RIVAL plays before it; the bus ride is taken as had: these rounds were simulated)
+  let proRival = null;
+  for (let k = 0; k < 3 && !proRival; k++) {
+    const s = F.newCareer({ seed: 909090 + k * 13, mode: 'player', difficulty: 1, club: 7,
+      pro: { first: FIRST_NAMES[1], name: 'RIVALSON', pos: 2, look: 2 } });
+    s.story.seen[SCENE.BUS] = 1;
+    for (let i = 0; i < 16 && s.phase === 'season' && !proRival; i++) {
+      const b = STORY.preMatch(s);
+      if (b && b.id === SCENE.RIVAL) proRival = s; else F.playRound(s, null);
+    }
+  }
+  return { proReview, mgrReview5, mgrMid, mgrDone: m.phase === 'done' ? m : null, cupTie, mgrInj, mgrReview1, proRival, ms: Date.now() - t0 };
 }
 
 // ---- page helpers ----------------------------------------------------------------------
@@ -146,15 +160,39 @@ function makeRun(page, tag) {
   // Scenes and front pages on the way to a screen: each is checked (palette, layout) a moment in
   // and left with OK. Returns whether the screen was reached; R.beatsSeen lists what was shown.
   R.beatsSeen = [];
+  // The awards night: every part is checked a moment in and left with OK (the opening, the
+  // nominees and the envelope would also end by themselves); a speech that is owed is given, the
+  // first of the three. R.nightSeen lists the parts shown ('noms0', 'win0', ...), R.nightCats how
+  // many awards the night had.
+  R.nightSeen = [];
+  R.nightCats = 0;
+  R.passNight = async () => {
+    const where = () => page.evaluate(() => {
+      const n = __pf.career.ui.nt;
+      return __pf.app.screen === 2 && __pf.career.screen === 'night' && n ? { at: n.part + (n.cat >= 0 ? n.cat : ''), cats: n.view.cats.length } : null;
+    });
+    for (let i = 0; i < 24; i++) {
+      const a = await where();
+      if (!a) break;
+      R.nightCats = a.cats;
+      await sleep(650);                                  // past the moment a part cannot be left
+      const b = await where();
+      if (!b || b.at !== a.at) continue;                 // (it ended by itself meanwhile)
+      await R.pal('night-' + a.at);
+      R.nightSeen.push(a.at);
+      await R.press('Enter', 1, 150);
+    }
+  };
   R.passBeats = async (want) => {
     for (let i = 0; i < 8; i++) {
-      await page.waitForFunction((w) => __pf.app.screen === 1 || (__pf.app.screen === 2 && !__pf.career.ui.pending && ['scene', 'page', w].includes(__pf.career.screen)),
+      await page.waitForFunction((w) => __pf.app.screen === 1 || (__pf.app.screen === 2 && !__pf.career.ui.pending && ['scene', 'page', 'night', w].includes(__pf.career.screen)),
         want, { timeout: 8000 }).catch(() => {});
       const b = await page.evaluate(() => {
         const u = __pf.career.ui, s = __pf.app.screen === 2 ? __pf.career.screen : '';
-        return s === 'scene' && u.sc ? 'scene-' + u.sc.id : s === 'page' && u.pg ? 'page-' + u.pg.page.k : '';
+        return s === 'scene' && u.sc ? 'scene-' + u.sc.id : s === 'page' && u.pg ? 'page-' + u.pg.page.k : s === 'night' && u.nt ? 'night' : '';
       });
       if (!b) break;
+      if (b === 'night') { await R.passNight(); R.beatsSeen.push(b); continue; }
       await sleep(900);                                  // past the moment a beat cannot be left
       await R.pal(b);
       R.beatsSeen.push(b);
@@ -836,11 +874,14 @@ async function runSuite(browser, run, late) {
       await R.press('ArrowRight');
       const tab = await page.evaluate(() => __pf.career.ui.ph.tab);
       await R.pal('scrapbook');
+      await R.press('ArrowRight');
+      const tab2 = await page.evaluate(() => __pf.career.ui.ph.tab);
+      await R.pal('awards');
       await R.press('Escape');
       const home = await R.waitScreen('hub');
-      R.check('story: the hub has a PHONE row; the phone lists the messages, one opens, a reply is sent and saved, the scrapbook tab, back to the hub',
-        hub.ids.includes('phone') && ph && tab === 1 && home && (hub.n === 0 || (msg && back && (sent === null || (sent.pick === 0 && sent.st === 1 && sent.saved && sent.screen === 'msg')))),
-        `rows ${hub.ids.join(',')}; messages ${hub.n}, unread ${hub.unread}; reply ${sent ? JSON.stringify(sent) : 'none to send'}`);
+      R.check('story: the hub has a PHONE row; the phone lists the messages, one opens, a reply is sent and saved, the scrapbook and awards tabs, back to the hub',
+        hub.ids.includes('phone') && ph && tab === 1 && tab2 === 2 && home && (hub.n === 0 || (msg && back && (sent === null || (sent.pick === 0 && sent.st === 1 && sent.saved && sent.screen === 'msg')))),
+        `rows ${hub.ids.join(',')}; tabs ${tab},${tab2}; messages ${hub.n}, unread ${hub.unread}; reply ${sent ? JSON.stringify(sent) : 'none to send'}`);
     }
     await R.hubGo('pro');
     const proScr = await R.waitScreen('pro');
@@ -1246,6 +1287,51 @@ async function runSuite(browser, run, late) {
       `season ${s6.season}${d ? '; first difference ' + d : ''}`);
     await R.press('Escape', 1, 150);
   } else R.check('late: Node built a manager review with three renewals', false);
+  // The rival and the awards (docs/specs/career-rival-awards.md), with the story's beats on.
+  if (late.proRival) {
+    await R.beats(true);
+    R.beatsSeen.length = 0;
+    await inject(late.proRival);
+    await R.press('Enter');
+    const hub = await R.passBeats('hub');
+    const w = await page.evaluate(() => { const u = __pf.career.ui, w = u.S.world(u.state), st = u.state.story; return { rival: w.rival, club: w.rivalClubNow, pid: st.rival, seen: st.seen.slice() }; });
+    const before = R.beatsSeen.length;
+    await R.hubGo('play');
+    const pm = await R.waitScreen('prematch');
+    await R.waitGuard();
+    await R.press('Enter', 1, 150);
+    const inMatch = await R.passBeats('match');
+    const after = await page.evaluate((k) => { const sv = JSON.parse(localStorage.getItem(k)); return { seen: __pf.career.state.story.seen.slice(), saved: sv ? sv.story.seen.slice() : null }; }, SAVE_KEY);
+    R.check('story: THE RIVAL (scene 9) plays between KICK OFF and the first match against the rival\'s club, once, saved',
+      hub && pm && inMatch && R.beatsSeen.slice(before).join() === 'scene-' + SCENE.RIVAL && w.seen[SCENE.RIVAL] === 0 && after.seen[SCENE.RIVAL] === 1 &&
+      w.pid >= 0 && w.club >= 0 && typeof w.rival === 'string' && w.rival.length > 0,
+      `rival ${w.rival} (player ${w.pid}, club ${w.club}); shown ${R.beatsSeen.slice(before).join(',') || 'nothing'}, seen ${w.seen[SCENE.RIVAL]} -> ${after.seen[SCENE.RIVAL]}, in the match ${inMatch}`);
+    await R.beats(false);
+    // (leaving a match that is under way finishes it and saves: let that happen now, so that the
+    // next state put into the storage is not written over when the page goes; and its report,
+    // marked as not yet seen, belongs to this career, not to the next state)
+    await reload();
+    await page.evaluate((k) => localStorage.removeItem(k), UNSEEN_KEY);
+  } else R.check('late: Node built a pro one match from his rival', false, 'no seed met the rival\'s club');
+  if (late.proReview) {
+    await R.beats(true);
+    R.beatsSeen.length = 0; R.nightSeen.length = 0; R.nightCats = 0;
+    await inject(late.proReview);
+    await R.press('Enter');
+    const rv = await R.passBeats('review');
+    const want = STORY.night(late.proReview);
+    const st = await page.evaluate((k) => {
+      const s = __pf.career.state, sv = JSON.parse(localStorage.getItem(k));
+      return { beats: s.story.beats.length, saved: sv !== null && JSON.stringify(sv.story) === JSON.stringify(s.story), shelf: __pf.career.ui.S.shelf(s).length };
+    }, SAVE_KEY);
+    const parts = R.nightSeen, n = want ? want.cats.length : 0;
+    let all = parts[0] === 'open';
+    for (let c = 0; c < n; c++) all = all && parts.includes('noms' + c) && parts.includes('win' + c);
+    R.check('story: the awards night plays before the season review (the opening, then the nominees and the winner of each award), once, saved',
+      rv && n > 0 && R.nightCats === n && R.beatsSeen.includes('night') && R.beatsSeen.filter((b) => b === 'night').length === 1 && all && st.beats === 0 && st.saved,
+      `awards ${n} (${want ? want.cats.map((c) => c.title).join(', ') : 'no night'}); parts ${parts.join(' ') || 'none'}; shown ${R.beatsSeen.join(',') || 'nothing'}; beats waiting ${st.beats}; saved ${st.saved}; on the shelf ${st.shelf}`);
+    await R.beats(false);
+  }
   if (late.proReview) {
     const ids = await inject(late.proReview);
     await R.press('Enter');

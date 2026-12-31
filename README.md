@@ -269,10 +269,12 @@ none of these.
 
 - **Fatigue.** Sprinting tires a player, running only a little, and walking or standing
   lets him recover slowly. A tired player is slower, down to 85% of his speed. Half time
-  gives back about a third of what was lost, and keepers tire much less. A player who
-  sprints everywhere is at his slowest around the hour mark; one who mixes running and
-  sprinting ends the match about 5% slower. A small bar above your player shows what he has
-  left (green, then yellow, then orange). It lasts one match: career fitness is separate.
+  gives back about a third of what was lost, and keepers tire much less. It goes down
+  gradually: a player who sprints the whole match still has about half his bar at half
+  time and a fifth of it at the end (about 12% slower by then), and one who mixes running
+  and sprinting ends the match about 2% slower. A small bar above your player shows what
+  he has left (green, then yellow, then orange). It lasts one match: career fitness is
+  separate.
 - **Tactics.** The pause menu has a **TACTIC** row: DEFENSIVE, BALANCED or ATTACKING (`←`
   `→` or `Enter` change it; it takes effect when play resumes). A club starts on the tactic
   set in TEAMS or on the career squad screen. Attacking pushes up and presses more; defensive
@@ -589,15 +591,40 @@ automatically after every change; CONTINUE picks it up, NEW CAREER replaces it.
   later. A message can be answered until the next round is played; the big days (a debut,
   a trophy, a move) always bring one. The phone never changes a result: the same career
   gives the same scores with or without it.
-- **Scenes.** Eight short pixel scenes mark the big days, each about ten seconds and each
+- **Scenes.** Nine short pixel scenes mark the big days, each about ten seconds and each
   shown once: the signing (a pro's new club), the first day in the office (a manager's),
-  the bus to the first match, the first goal, the first hat-trick, the tunnel before a cup
-  final, the trophy lift (the cup, and the league) and the farewell after the last season.
-  They use the game's own players and kits. `Enter` or `Esc` skips one. A quick sim never
-  plays a scene about a match (the bus, the goal, the hat-trick, the tunnel).
+  the bus to the first match, the first goal, the first hat-trick, the rival face to face
+  before the first match against his club, the tunnel before a cup final, the trophy lift
+  (the cup, and the league) and the farewell after the last season. They use the game's
+  own players and kits. `Enter` or `Esc` skips one. A quick sim never plays a scene about
+  a match (the bus, the goal, the hat-trick, the rival, the tunnel).
 - **Front pages.** The big days also make the front page of THE GAZETTE (a debut, a
-  hat-trick, a cup upset, a final, a title, a move, the last day of a career): a few a
-  season at most. Every page is kept in the **SCRAPBOOK** tab of the phone (the last 24).
+  hat-trick, a cup upset, a final, a title, a move, a derby with the rival, an award, the
+  last day of a career): a few a season at most. Every page is kept in the **SCRAPBOOK**
+  tab of the phone (the last 24).
+- **The rival.** From the third round on, a career has a rival. A pro's is a player of
+  another club in his own position and about his age: a real player of the league, so his
+  goals, his club and his moves are whatever the career makes them (he may even sign for
+  your club and become a team-mate). A manager's is the manager of the club nearest to
+  his own in stars. He texts (`J. ROWE - YOUR RIVAL`), the paper keeps the score between
+  you, and the first match you play against his club opens with a scene.
+- **Awards.** The season has four months (they end after rounds 4, 9, 13 and 17): a pro
+  with at least 3 matches at an average of 7.5 (a forward also needs 2 goals) is the
+  player of the month, a manager with at least 3 league matches at 2.3 points a match or
+  better the manager of the month. Round numbers count too: a pro's 10th, 25th, 50th,
+  75th and 100th goal, his 25th, 50th and 100th match, a manager's 10th, 25th and 50th
+  win, every hat-trick's match ball, every trophy. Everything won is kept in the
+  **AWARDS** tab of the phone.
+- **The awards night.** Every season ends with one, before the review: THE GOLDEN BOOT,
+  YOUNG PLAYER OF THE SEASON (21 or under), MANAGER OF THE SEASON (the club that finished
+  furthest above where its stars rank it) and PLAYER OF THE SEASON, each with up to three
+  nominees, an envelope and a winner. The winners are worked out from the season: the
+  boot and the player of the season are the ones the season review names. If you win one
+  yourself you give a speech: three to choose from, each with its own reaction from the
+  room, two of them with a small effect as well (a pro's XP, on top of the phone's 30 a
+  season, or cash; a manager's budget). `Enter` moves the night on; `Esc` goes straight to
+  the speech (or ends the night when there is none to give), and `Esc` on the speech gives
+  none.
 - **Five seasons.** The career ends after season 5 with a summary and a legacy grade
   (S, A, B, C, D). The grade weighs finishes against expectations and trophies by how
   small the club was: a title with a 1-star club is worth far more than one with a
@@ -984,10 +1011,14 @@ src/
     story_defs.js   its contract: senders, effects and their limits, text budgets, the facts
                  a message can be fired by
     msgs_pro_a.js, msgs_pro_b.js, msgs_mgr.js   the messages (a pro's, a manager's)
+    msgs_rival.js, msgs_rival_mgr.js     the rival's messages, and what is said about him
+    msgs_awards.js, msgs_awards_mgr.js   the messages about the month, the milestones and
+                 the awards night
     pages.js, page_draw.js   the front pages of THE GAZETTE and their drawing
     scenes.js, scene_*.js    the milestone scenes: the shared drawing kit, one file a scene
-    story_ui.js, story_screens.js   the phone, a message, a front page and a scene: input
-                 and drawing
+    awards.js, night_draw.js   the awards night: its speeches and titles, and its drawing
+    story_ui.js, story_screens.js   the phone, a message, a front page, a scene and the
+                 awards night: input and drawing
   teams/         club teams for 1 player / 2 players
     data.js      the 16 clubs, two leagues, kits and fixed squads
     teams.js     the user's edits (names, codes, line-ups, tactics), saving, match setup
@@ -1112,9 +1143,9 @@ npm run test:engine              # engine career hooks, auto-switch, shoot-outs,
 npm run measure:feel             # space on the ball / passing evidence per level, feel off v on (no bands), about 10 seconds
 npm run test:career              # career logic, about 2 minutes
 npm run test:career-control      # a pro's CONTROL choice on the screens (own player / whole team), in Node
-npm run lint:story               # the career story's messages and front pages against their contract
-npm run test:story               # the career story's engine (the phone, bets, scenes, front pages), about a minute
-npm run test:story-ui            # the phone and the scenes on the screens, in Node
+npm run lint:story               # the career story's messages, front pages and speeches against their contract
+npm run test:story               # the career story's engine (the phone, bets, scenes, front pages, the rival, the awards), about two minutes
+npm run test:story-ui            # the phone, the scenes and the awards night on the screens, in Node
 npm run calibrate                # career model bands, about 30 seconds on 10 cores
 npm run measure:career           # 3-season manager careers with and without injuries/bans (no bands), about 5 minutes on 10 cores
 npm run calibrate:difficulty     # the 5 difficulty levels' bands, about 30 seconds on 10 cores (--vs-cpu: fatigue and tactics on)

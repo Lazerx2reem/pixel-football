@@ -31,8 +31,8 @@
 // (a round, recovering an abandoned match) draw one 'PLAYING THE ROUND...' frame and run
 // on the next frame.
 //
-// The story (docs/specs/career-story.md; story_ui.js has its screens: phone, msg, page, scene):
-// the scenes and front pages waiting are shown by playBeats before the hub, the review or the
+// The story (docs/specs/career-story.md, career-rival-awards.md; story_ui.js has its screens: phone,
+// msg, page, scene, night): the scenes, front pages and awards night waiting are shown by playBeats before the hub, the review or the
 // summary (after the report, a new career, a new season, a loaded save), and the scene before a
 // match between KICK OFF and the match.
 
@@ -172,7 +172,7 @@ export function createCareerUi(opts) {
     }
     return null;
   }
-  // Where a loaded or advanced state belongs, after the story's waiting scenes and front pages.
+  // Where a loaded or advanced state belongs, after the story's waiting scenes, front pages and awards night.
   function enterState() { story.playBeats(land); }
   function land() {
     const s = u.state;

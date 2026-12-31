@@ -320,48 +320,48 @@
   "ticks": 10040
  },
  "stamina/1p": {
-  "hash": "448f8a39",
+  "hash": "647bc477",
   "score": "0-12",
-  "ticks": 14596
+  "ticks": 14544
  },
  "tactics/1p": {
-  "hash": "03f7a7e4",
-  "score": "0-13",
-  "ticks": 15377
+  "hash": "a6275228",
+  "score": "0-15",
+  "ticks": 15868
  },
  "tactics/coop": {
-  "hash": "ab6ccc2d",
-  "score": "1-9",
-  "ticks": 14028
+  "hash": "512e1a25",
+  "score": "2-8",
+  "ticks": 13924
  },
  "tactics/demo": {
-  "hash": "5b86b62b",
-  "score": "1-2",
-  "ticks": 11936
+  "hash": "400c8185",
+  "score": "1-1",
+  "ticks": 11652
  },
  "tactics/club": {
-  "hash": "b9ca9ffb",
-  "score": "0-12",
-  "ticks": 14700
+  "hash": "b383d0f8",
+  "score": "0-4",
+  "ticks": 12220
  },
  "subs/club": {
-  "hash": "67e89080",
-  "score": "0-10",
-  "ticks": 14238
+  "hash": "78d7045b",
+  "score": "0-7",
+  "ticks": 13438
  },
  "subs/1p": {
-  "hash": "bec0e5e4",
-  "score": "0-17",
-  "ticks": 16168
+  "hash": "d62d563a",
+  "score": "0-13",
+  "ticks": 15334
  },
  "subs/coop": {
-  "hash": "9a838899",
-  "score": "0-10",
-  "ticks": 14028
+  "hash": "e1637b22",
+  "score": "0-17",
+  "ticks": 16068
  },
  "subs/lock": {
-  "hash": "20447aca",
-  "score": "0-2",
-  "ticks": 11704
+  "hash": "5fbdde01",
+  "score": "0-4",
+  "ticks": 12482
  }
 }

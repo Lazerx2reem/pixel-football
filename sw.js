@@ -11,7 +11,7 @@
 // FILES is exactly the game's files (index.html, src/**/*.js, the atlas, manifest, icons). The
 // online server (server/) is not a game file and is not cached.
 
-const VERSION = 'v34.1';
+const VERSION = 'v34.2';
 const CACHE = 'floodlight-fives-' + VERSION;
 
 const FILES = [
@@ -23,13 +23,19 @@ const FILES = [
   'assets/atlas.json',
   'assets/atlas.png',
   'src/audio.js',
+  'src/career/awards.js',
   'src/career/data.js',
   'src/career/extras.js',
   'src/career/flow.js',
   'src/career/model.js',
+  'src/career/msgs_awards.js',
+  'src/career/msgs_awards_mgr.js',
   'src/career/msgs_mgr.js',
   'src/career/msgs_pro_a.js',
   'src/career/msgs_pro_b.js',
+  'src/career/msgs_rival.js',
+  'src/career/msgs_rival_mgr.js',
+  'src/career/night_draw.js',
   'src/career/page_draw.js',
   'src/career/pages.js',
   'src/career/save.js',
@@ -38,6 +44,7 @@ const FILES = [
   'src/career/scene_goal.js',
   'src/career/scene_hat.js',
   'src/career/scene_office.js',
+  'src/career/scene_rival.js',
   'src/career/scene_signing.js',
   'src/career/scene_trophy.js',
   'src/career/scene_tunnel.js',

@@ -6,7 +6,7 @@
 // the page is shown, so an arg holds everything the text needs, the club included (the pro may
 // have moved since). The body is written as one running text: page_draw.js wraps it again into
 // its column, so a line may end in the middle of a sentence.
-import { PHOTO } from './story_defs.js';
+import { MONTH_NAME, PHOTO } from './story_defs.js';
 
 const WORD = ['NO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE'];
 const word = n => (n >= 0 && n < WORD.length ? WORD[n] : String(n));
@@ -19,6 +19,12 @@ const level = n => Math.floor(n / 100) === n % 100;   // level after 90 minutes:
 // one of a few headlines, by an arg
 const pick = (n, list) => list[(n > 0 ? n : 0) % list.length];
 const goals = n => (n === 1 ? '1 GOAL' : n + ' GOALS');
+// The rival: a pro's is one man for the whole career, a manager's the manager of the club in a[0].
+// A RIVALS page keeps in a[3] who the two are: 1 managers (page_draw.js puts them in coats), 0 players.
+const boss = f => (f.mode === 'manager' ? 1 : 0);
+const rv = (a, w) => (w.mode === 'manager' ? w.boss(a[0]) : w.rival);
+const rvSur = (a, w) => (w.mode === 'manager' ? w.bossSur(a[0]) : w.rivalSur);
+const month = n => MONTH_NAME[n] || 'THE MONTH';
 
 export const PAGES = [
   // ---- the pro's days ----
@@ -242,5 +248,145 @@ export const PAGES = [
     head: (a, w) => pick(a[0], ['THE LAST TEAM TALK', 'GAFFER HANGS UP THE COAT', 'LIGHTS OUT, BOSS']),
     deck: (a, w) => 'THE BOSS BOWS OUT AT ' + w.club(a[0]),
     body: (a, w) => ['THE DUGOUT WILL NOT BE THE SAME. THE FANS', 'STAYED LONG AFTER THE FINAL WHISTLE TO', 'SAY THANK YOU.'],
+  },
+  // ---- the rival ----
+  {
+    k: 28, mode: 'both', once: true, w: 8, photo: PHOTO.RIVALS,
+    when: f => f.rivalIntro && f.rivalClub >= 0,
+    args: f => [f.rivalClub, f.club, f.fw ? 1 : 0, boss(f)],
+    head: (a, w) => (a[3] === 1 ? 'THIS TOWN AIN\'T BIG...' : w.sur + ' OR ' + w.rivalSur + '?'),
+    deck: (a, w) => (a[3] === 1 ? rvSur(a, w) + ' FANCIES A SCRAP WITH ' + w.code(a[1]) : 'ONE LEAGUE, TWO BIG ' + (a[2] === 1 ? 'STRIKERS' : 'DEFENDERS')),
+    body: (a, w) => (a[3] === 1
+      ? [rv(a, w) + ' OF', w.club(a[0]) + ' HAS PICKED A RIVAL:', 'OUR OWN GAFFER. FETCH THE POPCORN.']
+      : ['EVERY PUB HAS A VIEW. HALF SAY', w.pro + ', HALF SAY ' + w.rival, 'OF ' + w.club(a[0]) + '.']),
+  },
+  {
+    k: 29, mode: 'both', w: 6, photo: PHOTO.RIVALS,
+    when: f => f.vsRival && f.res === 1,
+    args: f => [f.rivalClub, pack(f), f.club, boss(f)],
+    head: (a, w) => pick(a[1], ['ONE UP ON ' + rvSur(a, w), 'BRAGGING RIGHTS: OURS', 'SORRY, ' + rvSur(a, w)]),
+    deck: (a, w) => w.club(a[2]) + ' SEE OFF ' + w.club(a[0]),
+    body: (a, w) => [(level(a[1]) ? 'PENALTIES, AFTER ' : 'IT ENDED ') + score(a[1]) + '.', rv(a, w) + ' SHOOK HANDS, SAID', 'LITTLE AND WAS FIRST ON THE BUS.'],
+  },
+  {
+    k: 30, mode: 'both', w: 5, photo: PHOTO.RIVALS,
+    when: f => f.vsRival && f.res === -1,
+    args: f => [f.rivalClub, pack(f), f.club, boss(f)],
+    head: (a, w) => pick(a[1], [rvSur(a, w) + ' LAUGHS LAST', 'ANYONE BUT THEM', 'HE WON\'T LET THIS GO']),
+    deck: (a, w) => w.club(a[2]) + ' LOSE TO ' + w.club(a[0]),
+    body: (a, w) => [(level(a[1]) ? 'PENALTIES, AFTER ' : 'IT ENDED ') + score(a[1]) + '.', rv(a, w) + ' WAS SEEN WHISTLING', 'IN THE CAR PARK. LOUDLY.'],
+  },
+  {
+    k: 31, mode: 'player', w: 6, photo: PHOTO.RIVALS,
+    when: f => f.round === 8 && f.rivalOn && !f.rivalIntro && f.fw && f.sGoals + f.rvSGoals >= 4,
+    args: f => [f.sGoals, f.rvSGoals, f.season, 0],
+    head: (a, w) => (a[0] > a[1] + 3 ? w.sur + ' MILES AHEAD' : a[0] > a[1] ? w.sur + ' BY A NOSE' : a[0] < a[1] ? 'CATCH ' + w.rivalSur + ' QUICK' : 'NECK AND NECK'),
+    deck: (a, w) => w.sur + ' ' + a[0] + ', ' + w.rivalSur + ' ' + a[1] + ' AT HALFWAY',
+    body: (a, w) => ['HALF A SEASON GONE IN THE GREAT GOAL RACE.', a[0] === a[1] ? 'NOBODY CAN SPLIT THEM. EACH ONE' : (a[0] > a[1] ? w.pro : w.rival) + ' LEADS. THE OTHER ONE', 'SAYS HE HAS NOT LOOKED. HE HAS LOOKED.'],
+  },
+  {
+    k: 32, mode: 'player', on: 'season', w: 9, photo: PHOTO.RIVALS,
+    when: f => f.rivalJoined,
+    args: f => [f.club, f.moved ? 1 : 0, f.season, 0],
+    head: (a, w) => pick(a[2], ['AWKWARD!', 'ROOM FOR TWO?', 'IF YOU CAN\'T BEAT THEM']),
+    deck: (a, w) => w.sur + ' AND ' + w.rivalSur + ' ON THE SAME SIDE',
+    body: (a, w) => [(a[1] === 1 ? w.pro : w.rival) + ' HAS SIGNED FOR', w.club(a[0]) + '. OLD RIVALS, ONE', 'DRESSING ROOM. WHO GETS THE GOOD PEG?'],
+  },
+  {
+    k: 33, mode: 'player', on: 'review', w: 6, photo: PHOTO.RIVALS,
+    when: f => f.rivalOn && f.beatRival,
+    args: f => [f.sGoals, f.rvSGoals, f.fw && f.sGoals > f.rvSGoals ? 1 : 0, 0],
+    head: (a, w) => pick(a[0], [w.sur + ' WINS THE DUEL', 'EAT YOUR HEART OUT', 'READ IT, ' + w.rivalSur]),
+    deck: (a, w) => (a[2] === 1 ? a[0] + ' GOALS TO ' + a[1] + ' OVER THE SEASON' : 'THE BETTER SEASON OF THE TWO'),
+    body: (a, w) => ['ALL YEAR THEY ASKED: ' + w.sur, 'OR ' + w.rivalSur + '? THE SUMS ARE DONE.', 'PIN THIS PAGE UP WHERE HE CAN SEE IT.'],
+  },
+  {
+    k: 34, mode: 'player', on: 'review', w: 5, photo: PHOTO.RIVALS,
+    when: f => f.rivalOn && !f.beatRival && f.rivalClub >= 0 && (f.fw ? f.race < 0 : f.raceRat < 0),
+    args: f => [f.sGoals, f.rvSGoals, f.fw ? 1 : 0, 0],
+    head: (a, w) => pick(a[1], ['ROUND ONE TO ' + w.rivalSur, w.rivalSur + ' HAS THE EDGE', 'SECOND BEST, FOR NOW']),
+    deck: (a, w) => (a[2] === 1 ? a[1] + ' GOALS TO ' + a[0] + ' OVER THE SEASON' : w.rivalSur + ' HAD THE BETTER SEASON'),
+    body: (a, w) => ['A LONG SUMMER FOR ' + w.pro + ',', 'WITH ONE NAME PINNED OVER THE KETTLE:', w.rival + '. ROLL ON AUGUST.'],
+  },
+  {
+    k: 35, mode: 'manager', on: 'review', w: 6, photo: PHOTO.RIVALS,      // (6: it shares the day with the board's page, k22)
+    when: f => f.rivalOn && f.beatRival,
+    args: f => [f.rivalClub, f.club, f.finalPos * 10 + f.rivalFinal, 1],
+    head: (a, w) => pick(a[2], ['LOOK DOWN, WAVE', 'VIEW FROM ABOVE', 'MIND GAMES: NO CONTEST']),
+    deck: (a, w) => w.club(a[1]) + ' END ABOVE ' + w.club(a[0]),
+    body: (a, w) => [w.code(a[1]) + ' ' + nth(Math.floor(a[2] / 10)) + ', ' + w.code(a[0]) + ' ' + nth(a[2] % 10) + '. ' + rv(a, w), 'SAYS THE TABLE MEANS NOTHING. HE SAID', 'IT THREE TIMES.'],
+  },
+  {
+    k: 36, mode: 'manager', on: 'review', w: 7, photo: PHOTO.RIVALS,
+    when: f => f.rivalOn && !f.beatRival && f.rivalFinal === 1,
+    args: f => [f.rivalClub, f.club, f.season, 1],
+    head: (a, w) => pick(a[2], ['OF ALL THE CLUBS...', 'THEIR PARTY, NOT OURS', 'DRAW THE CURTAINS']),
+    deck: (a, w) => rvSur(a, w) + ' TAKES THE TITLE',
+    body: (a, w) => [w.club(a[0]) + ' ARE CHAMPIONS, AND', rv(a, w) + ' HAS PROMISED TO BE', 'MODEST ABOUT IT. NOBODY IS HOLDING ON.'],
+  },
+  {
+    k: 37, mode: 'player', on: 'review', w: 6, photo: PHOTO.RIVALS,
+    when: f => f.rvBest || f.rvBoot,
+    args: f => [f.rvBest ? 1 : 0, f.rvBoot ? 1 : 0, f.season, 0],
+    head: (a, w) => pick(a[2], [w.rivalSur + ' CLEANS UP', 'NOT HIM. ANYONE BUT HIM', 'CLAP. SMILE. REPEAT.']),
+    deck: (a, w) => w.rivalSur + (a[0] === 1 ? ' IS PLAYER OF THE SEASON' : ' WINS THE GOLDEN BOOT'),
+    body: (a, w) => ['THE CAMERA FOUND ' + w.pro, 'JUST AS THE NAME WAS READ OUT. A VERY', 'BRAVE ROUND OF APPLAUSE.'],
+  },
+  // ---- awards and milestones ----
+  {
+    k: 38, mode: 'player', w: 5, photo: PHOTO.AWARD,
+    when: f => f.potm,
+    args: f => [f.month, f.mGoals, f.club, f.season],
+    head: (a, w) => pick(a[0] + a[3], ['MONTHLY MARVEL', w.sur + '\'S MONTH', 'FLAVOUR OF THE MONTH']),
+    deck: (a, w) => w.sur + ': PLAYER OF THE MONTH',
+    body: (a, w) => [month(a[0]) + ' BELONGED TO ' + w.pro, 'OF ' + w.club(a[2]) + (a[1] > 1 ? ', WITH ' + goals(a[1]) + '.' : '.'), 'THE MANTELPIECE MAY NEED A SECOND SHELF.'],
+  },
+  {
+    k: 39, mode: 'manager', w: 6, photo: PHOTO.AWARD,
+    when: f => f.bossMonth,
+    args: f => [f.month, f.mPts, f.club, f.season],
+    head: (a, w) => pick(a[0] + a[3], ['GAFFER OF THE MONTH', 'THE MIDAS TOUCH', 'THE BOSS IS THE BOSS']),
+    deck: (a, w) => w.code(a[2]) + ' BOSS IS MANAGER OF THE MONTH',
+    body: (a, w) => [a[1] + ' LEAGUE POINTS IN ' + month(a[0]) + ' FOR', w.club(a[2]) + '. THEY SAY THE AWARD', 'IS CURSED. THEY SAY THAT EVERY MONTH.'],
+  },
+  {
+    k: 40, mode: 'player', w: 8, photo: PHOTO.CELEBRATE,
+    when: f => f.goalMark === 50 || f.goalMark === 100,
+    args: f => [f.goalMark, f.opp, f.club, pack(f)],
+    head: (a, w) => (a[0] >= 100 ? 'TON UP, ' + w.sur : 'NIFTY FIFTY, ' + w.sur),
+    deck: (a, w) => a[0] + ' CAREER GOALS AND STILL HUNGRY',
+    body: (a, w) => ['THE LANDMARK CAME AGAINST', w.club(a[1]) + '. ' + w.pro, 'KEPT COUNT. OF COURSE HE DID.'],
+  },
+  {
+    k: 41, mode: 'manager', w: 6, photo: PHOTO.CROWD,
+    when: f => f.winMark >= 25,
+    args: f => [f.winMark, f.opp, f.club, pack(f)],
+    head: (a, w) => (a[0] >= 50 ? 'FIFTY AND COUNTING' : 'SILVER JUBILEE'),
+    deck: (a, w) => 'CAREER WIN NUMBER ' + a[0] + ' FOR THE BOSS',
+    body: (a, w) => [w.club(a[1]) + ' WERE THE LATEST TO GO,', 'BEATEN ' + score(a[3]) + '. THE GAFFER CLAIMED NOT TO', 'KNOW THE NUMBER. THE CAKE GAVE IT AWAY.'],
+  },
+  {
+    k: 42, mode: 'player', on: 'review', w: 8, photo: PHOTO.AWARD,
+    when: f => f.young && !f.best,
+    args: f => [f.boot ? 1 : 0, f.club, f.season, -1],
+    head: (a, w) => pick(a[2], ['BOY WONDER ' + w.sur, 'KID GLOVES OFF', 'THE FUTURE IS HERE']),
+    deck: (a, w) => w.sur + ' IS YOUNG PLAYER OF THE SEASON',
+    body: (a, w) => ['A SPEECH, A SMART JACKET AND A PRIZE FOR', w.pro + (a[0] === 1 ? ', PLUS THE GOLDEN BOOT.' : ' OF ' + w.club(a[1]) + '.'), 'UP PAST BEDTIME, TOO.'],
+  },
+  {
+    k: 43, mode: 'manager', on: 'review', w: 8, photo: PHOTO.AWARD,
+    when: f => f.mots,
+    args: f => [f.club, f.finalPos, f.season, -1],
+    head: (a, w) => pick(a[2], ['BOSS OF BOSSES', 'THE GAFFER TAKES GOLD', 'SPEECH! SPEECH!']),
+    deck: (a, w) => w.code(a[0]) + ' BOSS IS MANAGER OF THE SEASON',
+    body: (a, w) => [w.club(a[0]) + ' FINISHED ' + nth(a[1]) + ' AND', 'THE ROOM STOOD UP. THE GAFFER THANKED', 'EVERYBODY, THEN THE TEA LADY TWICE.'],
+  },
+  {
+    k: 44, mode: 'player', on: 'review', once: true, w: 9, photo: PHOTO.AWARD,
+    when: f => f.boot && f.best && f.young && !f.last,
+    args: f => [f.sGoals, f.club, f.season, -1],
+    head: (a, w) => 'LEAVE SOME FOR US, SON',
+    deck: (a, w) => w.sur + ' WINS ALL THREE AWARDS',
+    body: (a, w) => ['BEST PLAYER, BEST YOUNG PLAYER AND', goals(a[0]) + ' FOR THE GOLDEN BOOT.', w.club(a[1]) + ' SENT A VAN.'],
   },
 ];
