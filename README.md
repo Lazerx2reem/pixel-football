@@ -102,6 +102,11 @@ that confirms does not also shoot when play goes on.
     title shows the pad's buttons instead of player 1's keys. A key press brings the keyboard's
     words back. SHARE and IMPORT still say ENTER: a browser lets only a key press or a tap do
     those.
+  - **The sticks press in, too.** R3 (the right stick pressed in) starts a Moments scene again
+    at any time, as `R` does. L3 (the left stick pressed in) turns the sound on and off, as `M`
+    does, in the menus and on the pause menu only: in play the left stick steers, and a hard
+    push must not turn the sound off. With a controller in use the title reads `L3 SOUND ON`
+    and a Moment's brief names R3. LT does nothing.
 - **Skill moves** (you only; the CPU does not use them yet), with the ball at your feet:
   - **Chip**: hold **skill** and **shoot** together (or press **skill** while charging a
     shot). A slow, high lob that comes down just under the bar where you aim. It beats a
@@ -174,7 +179,7 @@ that confirms does not also shoot when play goes on.
 | `Esc` or `P` | pause; back to the title from the result screen |
 | `T` | in a match against the CPU: **tactic and substitutions** (the pause menu, on its TACTIC row; `T` again carries on). Gamepad: BACK (View / Select) |
 | `Q` | quit to the title (while paused) |
-| `M` | sound on/off |
+| `M` | sound on/off. Gamepad: L3 (the left stick pressed in), in the menus and on the pause menu |
 | `F` | fullscreen |
 | `` ` `` | frame-time overlay |
 
@@ -619,7 +624,8 @@ A scene ends on a goal, when they have had the ball for 0.7 s, when their keeper
 the ball goes out, 2 s after a shot that nobody picks up, or at time up. The result shows the
 stars and which targets were met, then NEXT (the next scene's brief; selected when you won a
 star), RETRY (selected otherwise), SHARE (with a star or more, as for challenges) and LIST. `R`
-starts the scene again at any time, unless you have bound R to something in CONTROLS. Moments
+starts the scene again at any time, unless you have bound R to something in CONTROLS; on a
+gamepad R3 (the right stick pressed in) does, always. Moments
 never count as matches in the records.
 
 **The day's Moment** is the row above the story (DAILY - 31 DEC and what it is): one scene

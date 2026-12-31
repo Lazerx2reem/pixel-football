@@ -1056,7 +1056,7 @@ export function drawTitle(r, menuIndex, diffIndex, scene, muted) {
     labelFit(r, help[0], 47, rule + 2, 226, C.PALE, 1);
     labelFit(r, help[1], 47, rule + 11, 226, C.PALE, 1);
   }
-  label(r, muted ? (TOUCH ? 'SOUND OFF' : 'M SOUND OFF') : (TOUCH ? 'SOUND ON' : 'M SOUND ON'), 3, 171, C.STEEL, 1);
+  label(r, muted ? (TOUCH ? 'SOUND OFF' : PAD ? 'L3 SOUND OFF' : 'M SOUND OFF') : (TOUCH ? 'SOUND ON' : PAD ? 'L3 SOUND ON' : 'M SOUND ON'), 3, 171, C.STEEL, 1);
   hitKey(0, 168, 72, 12, UI_MUTE);
 }
 

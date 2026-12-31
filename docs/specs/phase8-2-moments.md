@@ -9,7 +9,7 @@ Why: something to play in a minute. Twelve short scenes of 10-20 s, told as one 
 - **It ends** on a goal, when the other side controls the ball for 0.7 s, when their keeper holds it, when the ball goes out, or at time up. Defending scenes end on their own terms.
 - **The result:** stars, what was met and what was not, then NEXT (selected when a star was won), RETRY (selected otherwise), SHARE, LIST. Retry is instant, with no reload and no waiting. No energy, no timers, nothing to buy.
 - **Fail fast, retry faster:** from the end of a failed scene to playing again takes one key press and under 1 s once the panel takes input.
-- `R` is free: retries at any time in a scene, if the key is not bound to something else.
+- `R` is free: retries at any time in a scene, if the key is not bound to something else. On a gamepad: R3 (the right stick pressed in), always.
 
 ## The twelve
 Star 1 is the scene itself; 2 and 3 are cumulative, as in challenges. Tune positions, levels, times and the third target freely, but keep each scene about its one idea and write the changes down.

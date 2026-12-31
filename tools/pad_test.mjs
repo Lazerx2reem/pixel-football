@@ -4,11 +4,12 @@
 //   defending   X slide tackle, Y RUSH KEEPER (held)
 //   both        LB switch player (never a pass), RT sprint (never a tackle), RB SKILL (the one-two)
 //   menus       B is BACK; the key hints read A and B (src/ui.js padWords)
+//   the sticks pressed in   R3 RETRY (always), L3 MUTE (in a menu only); LT nothing
 import { createMatch, stepMatch, takeBall, padContext, PADCTX } from '../src/sim/match.js';
 import { ST, EV, PS } from '../src/sim/defs.js';
 import { FIELD, PLAYER } from '../src/config.js';
 
-const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7 };
+const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, L3: 10, R3: 11 };
 const pad = { index: 0, id: 'fake', connected: true, mapping: 'standard', axes: [0, 0, 0, 0],
   buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
 Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => [pad] }, configurable: true, writable: true });
@@ -303,6 +304,39 @@ const NEAR = PLAYER.tackleTrigger - 8, FAR = PLAYER.tackleTrigger + 40;
   check('B in a menu: BACK and PAUSE once per press (as ESC)', back && pause && !again);
   check('B held on as the menu closes: no shot; pressed again it shoots', !shot && kept && fresh, `shot ${shot}, kept ${kept}, fresh ${fresh}`);
   input.padCtx = null;
+}
+
+// ---- the sticks pressed in: R3 is RETRY (as R), L3 is MUTE (as M) in a menu only ---------------------
+{
+  const { UI } = await import('../src/input.js');
+  release(); input.pollPads(); input.tick(); input.endFrame();
+  const edge = (b, menu) => {
+    input.padMenu = menu;
+    press(b, true); input.pollPads();
+    const first = { retry: input.take(UI.RETRY), mute: input.take(UI.MUTE), back: input.take(UI.BACK), ok: input.take(UI.OK), pause: input.take(UI.PAUSE) };
+    input.tick();
+    const s = input.slots[0], play = s.pass || s.shoot || s.sprint || s.skill || s.passPressed || s.shootPressed || s.sprintPressed || s.skillPressed;
+    input.endFrame(); input.pollPads();                     // still held: no second edge
+    const again = input.take(UI.RETRY) || input.take(UI.MUTE);
+    press(b, false); input.pollPads(); input.tick(); input.endFrame();
+    input.padMenu = false;
+    return { ...first, play, again };
+  };
+  const quiet = (e) => !e.back && !e.ok && !e.pause && !e.play && !e.again;
+  const rPlay = edge(GP.R3, false), rMenu = edge(GP.R3, true);
+  check('R3 (the right stick pressed in): RETRY once per press, in play and in a menu; nothing else', rPlay.retry && rMenu.retry && !rPlay.mute && !rMenu.mute && quiet(rPlay) && quiet(rMenu), JSON.stringify([rPlay, rMenu]));
+  const lPlay = edge(GP.L3, false), lMenu = edge(GP.L3, true);
+  check('L3 (the left stick pressed in): MUTE once per press in a menu, nothing in play; never RETRY', lMenu.mute && !lPlay.mute && !lPlay.retry && !lMenu.retry && quiet(lPlay) && quiet(lMenu), JSON.stringify([lPlay, lMenu]));
+  const before = input.lastPad; input.lastPad = false;
+  const t = edge(GP.LT, true);
+  check('LT: nothing (no RETRY, no MUTE), though it counts as a pad press', !t.retry && !t.mute && quiet(t) && input.lastPad === true);
+  input.lastPad = before;
+  // a pad with only 10 buttons has no sticks to press: no error
+  const full = pad.buttons; pad.buttons = full.slice(0, 10);
+  let threw = false;
+  try { input.pollPads(); input.tick(); input.endFrame(); } catch (e) { threw = true; }
+  pad.buttons = full; input.pollPads(); input.tick(); input.endFrame();
+  check('a pad with 10 buttons (no stick buttons): polled without an error', !threw);
 }
 
 // ---- two players, one pad: it is player 2's, and the context asked is slot 1's -------------------
