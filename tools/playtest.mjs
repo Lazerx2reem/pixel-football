@@ -581,13 +581,13 @@ try {
       const fouled = __pf.forceFoul(false, 1);
       let g = 0, mid = 0;
       while (m.bench.made[0] === 0 && m.state !== ST.FULLTIME && g++ < 2000) { if (m.state === ST.HALFTIME) m.skip = true; __pf.step(1); }
-      const spec = __pf.app.teamSpec, kit = spec.benchKits[p.sheet - 10];
+      const spec = __pf.app.teamSpec, kit = spec.benchKits[p.sheet - 10] || null;   // (null: the sub was not made - the check fails, the suite goes on)
       const ctx = __pf.atlasCanvas.getContext('2d'), K = __pf.KIT, c = K.cell[p.sheet];
       const d = ctx.getImageData(K.x[p.sheet], K.y[p.sheet], 12 * c, 3 * c).data;
       const { PAL_U8 } = await import('./src/palette.js');
-      const s = kit.shirt;
+      const s = kit !== null ? kit.shirt : -1;
       let px = 0;
-      for (let j = 0; j < d.length; j += 4) if (d[j + 3] === 255 && d[j] === PAL_U8[s * 3] && d[j + 1] === PAL_U8[s * 3 + 1] && d[j + 2] === PAL_U8[s * 3 + 2]) px++;
+      for (let j = 0; s >= 0 && j < d.length; j += 4) if (d[j + 3] === 255 && d[j] === PAL_U8[s * 3] && d[j + 1] === PAL_U8[s * 3 + 1] && d[j + 2] === PAL_U8[s * 3 + 2]) px++;
       __pf.scene.snap(m, p);
       const L = __pf.layout();
       return { fouled, made: m.bench.made[0], same: m.players[4] === p, sheet: p.sheet, name: m.pname[4], sta: p.sta, state: m.state, px,
@@ -600,8 +600,9 @@ try {
   }
   // The stamina bar (6.6a) over the human's selected player: full at the start, shorter after
   // a long sprint (K held, sim ticks run straight off until he is down to 0.97 or 120 s have gone;
-  // auto-switch off meanwhile, so the selection stays on the one who sprints), its fill the
-  // player's stamina. (0.97: about 35 s of sprinting at STAMINA.sprint 0.0010, as 0.95 was at the
+  // auto-switch off until the bar has been read, so the selection stays on the one who sprints:
+  // put back straight after the sprint, the play of the next moment could move it to a fresher
+  // player before the bar was looked at), its fill the player's stamina. (0.97: about 35 s of sprinting at STAMINA.sprint 0.0010, as 0.95 was at the
   // faster drain before it.)
   {
     const bar = () => page.evaluate(() => {
@@ -623,12 +624,12 @@ try {
         for (const q of t.players) if (!q.keeper && q.sta < low) low = q.sta;
       }
       dn[10] = 0; dn[3] = 0; dn[1] = 0;
-      t.autoSwitch = as;
-      return { low, ticks: i };
+      return { low, ticks: i, as };
     });
     await sleep(100);
     const b1 = await bar();
     await page.screenshot({ path: resolve(OUT, '05d-stamina-bar.png') });
+    await page.evaluate((as) => { __pf.match.teams[0].autoSwitch = as; }, run.as);
     check('stamina bar: one, over the selected player; full at the start, shorter after a long sprint, its fill the stamina',
       b0.n === 1 && b0.fill === 7 && b1.n === 1 && b1.fill === b1.want && b1.fill <= 6 && b1.sta < 0.975,
       `start ${JSON.stringify(b0)}, after ${JSON.stringify(b1)} (${run.ticks} ticks), lowest outfielder ${run.low.toFixed(3)}`);

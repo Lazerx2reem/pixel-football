@@ -82,7 +82,14 @@ function makeRun(page, tag) {
     const f0 = await page.evaluate(() => __pf.app.frames);
     await page.waitForFunction((f) => __pf.app.frames >= f, f0 + n, { timeout: 10000 });
   };
-  R.boot = () => page.waitForFunction(() => window.__pf && window.__pf.app.frames > 2, null, { timeout: 15000 });
+  // The career story's scenes, front pages and awards night (docs/specs/career-story.md,
+  // career-rival-awards.md) are tools/playtest_career.mjs's to check. This suite walks the
+  // career's menus without them, as that one does outside its story blocks; the story itself
+  // (the phone, state.story) stays on. A page load puts them back, so every boot takes them out.
+  R.boot = async () => {
+    await page.waitForFunction(() => window.__pf && window.__pf.app.frames > 2, null, { timeout: 15000 });
+    await page.evaluate(() => { const u = __pf.career.ui; u.S = Object.assign({}, u.S, { nextBeat: () => null, preMatch: () => null }); });
+  };
   // (the frame presented now: 400x225 on the extras / team / career screens, 320x180 on the
   // title and in a match; plus the menu layout check, tools/frame_check.mjs)
   R.pal = async (label) => {

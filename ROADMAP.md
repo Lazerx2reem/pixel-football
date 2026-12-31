@@ -345,7 +345,7 @@ The user play-tested online with friends in one city, each on home Wi-Fi: every 
 | `npm run test:relay` | the cloud relay (`--live <url>`: against a running one) | 29 |
 | `npm run test:career-ui` (8139) | career screens (the story's scenes, front pages and awards night are on only in its pro block and its two story blocks) | 174 |
 | `npm run test:teams-ui` (8145) | club and country screens, co-op menus, PITCH | 116 |
-| `npm run test:extras` (8149) | extras, stats, commentary, settings | 112 |
+| `npm run test:extras` (8149) | extras, stats, commentary, settings | 114 |
 | `npm run test:pwa` (8147, plus 8146) | installable app, offline, updates on the next load | 15 |
 | `npm run test:tournament-ui` (8151) | SUMMER CUP and NATIONS CUP screens | 39 |
 | `npm run test:training-ui` (8153) | tutorial and drills | 26 |
